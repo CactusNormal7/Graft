@@ -13,10 +13,11 @@ import {
   Plus,
   Save,
   Search,
+  Server,
   TriangleAlert,
 } from "lucide-react";
 import { useGraftStore } from "../store/useGraftStore";
-import { basename } from "../domain/paths";
+import { ENGINE_LABEL, describeConnection, isServerConnection } from "../domain/connections";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
 import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 import { shortcutLabel } from "./shortcuts";
@@ -25,20 +26,23 @@ const ICON_SIZE = 15;
 const NEW_BLOCK_OFFSET = { x: 260, y: 150 };
 
 function DatabaseChip() {
-  const dbPath = useGraftStore((s) => s.dbPath);
+  const connection = useGraftStore((s) => s.connection);
   const dbStatus = useGraftStore((s) => s.dbStatus);
   const openSettings = () => useGraftStore.getState().setProjectSettingsOpen(true);
   const isProblem = dbStatus === "missing" || dbStatus === "error";
-  const label = dbPath ? basename(dbPath) : "No database";
+  const label = describeConnection(connection);
+  const EngineIcon = isServerConnection(connection) ? Server : Database;
   const tooltip =
     dbStatus === "missing"
       ? "Database file not found: click to relink it"
       : dbStatus === "error"
-        ? "The database could not be read"
-        : (dbPath ?? "Click to choose a database");
+        ? "The database could not be reached: click to check the connection"
+        : connection
+          ? `${ENGINE_LABEL[connection.engine]} · ${connection.engine === "sqlite" ? connection.path : label}`
+          : "Click to choose a database";
   return (
     <button className={`db-chip${isProblem ? " is-problem" : ""}`} title={tooltip} onClick={openSettings}>
-      {isProblem ? <TriangleAlert size={13} /> : <Database size={13} />}
+      {isProblem ? <TriangleAlert size={13} /> : <EngineIcon size={13} />}
       <span className="db-chip__name">{label}</span>
       {!isProblem && dbStatus === "ok" && <span className="db-chip__dot" />}
     </button>

@@ -1,16 +1,20 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Database, FolderOpen, Sparkles } from "lucide-react";
+import {
+  ENGINE_LABEL,
+  blankServerConnection,
+  findMissingServerField,
+  type DbEngine,
+  type ServerConnection,
+} from "../domain/connections";
 import { pickDirectory, pickSqliteFile } from "../native";
+import type { NewProjectDatabase } from "../store/slices/projectSlice";
 import { useGraftStore } from "../store/useGraftStore";
-import type { DbType } from "../types";
+import { ServerConnectionForm } from "./ServerConnectionForm";
 import { Modal } from "./ui/Modal";
 
-const ENGINES: { value: DbType; label: string; isAvailable: boolean }[] = [
-  { value: "sqlite", label: "SQLite", isAvailable: true },
-  { value: "postgres", label: "PostgreSQL", isAvailable: false },
-  { value: "mysql", label: "MySQL", isAvailable: false },
-];
+const ENGINES = Object.keys(ENGINE_LABEL) as DbEngine[];
 
 type DatabaseChoice = "new" | "existing";
 
@@ -21,8 +25,11 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
 
   const [name, setName] = useState("my-database");
   const [directory, setDirectory] = useState("");
+  const [engine, setEngine] = useState<DbEngine>("sqlite");
   const [databaseChoice, setDatabaseChoice] = useState<DatabaseChoice>("new");
   const [existingDbFile, setExistingDbFile] = useState("");
+  const [server, setServer] = useState<ServerConnection>(() => blankServerConnection("postgres"));
+  const [password, setPassword] = useState("");
   const [withSampleCanvas, setWithSampleCanvas] = useState(true);
   const [isCreating, setCreating] = useState(false);
 
@@ -33,9 +40,24 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
   }, [notify]);
 
   const trimmedName = name.trim();
+  const isServer = engine !== "sqlite";
   const isUsingExisting = databaseChoice === "existing";
-  const canCreate =
-    trimmedName.length > 0 && directory.length > 0 && (!isUsingExisting || existingDbFile.length > 0) && !isCreating;
+  const isDatabaseReady = isServer
+    ? findMissingServerField(server) === null
+    : !isUsingExisting || existingDbFile.length > 0;
+  const canCreate = trimmedName.length > 0 && directory.length > 0 && isDatabaseReady && !isCreating;
+
+  const chooseEngine = (next: DbEngine) => {
+    setEngine(next);
+    if (next !== "sqlite") {
+      setServer((current) => ({
+        ...blankServerConnection(next),
+        ...pickTypedFields(current),
+      }));
+    }
+    // A server database usually holds real data: don't add sample tables to it.
+    setWithSampleCanvas(next === "sqlite" && !isUsingExisting);
+  };
 
   const chooseExistingFile = async () => {
     const file = await pickSqliteFile();
@@ -50,11 +72,24 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
     if (!canCreate) return;
     setCreating(true);
     try {
+      const database: NewProjectDatabase = isServer
+        ? {
+            engine: "server",
+            server: {
+              ...server,
+              host: server.host.trim(),
+              database: server.database.trim(),
+            },
+            password,
+          }
+        : {
+            engine: "sqlite",
+            existingFile: isUsingExisting ? existingDbFile : null,
+          };
       const isCreated = await createProject({
         name: trimmedName,
         directory,
-        dbType: "sqlite",
-        existingDbFile: isUsingExisting ? existingDbFile : null,
+        database,
         withSampleCanvas,
       });
       if (isCreated) onClose();
@@ -113,49 +148,75 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
       <div className="field">
         <span className="field__label">Engine</span>
         <div className="segmented segmented--large">
-          {ENGINES.map((engine) => (
+          {ENGINES.map((option) => (
             <button
-              key={engine.value}
-              className={`segmented__option${engine.value === "sqlite" ? " is-active" : ""}`}
-              disabled={!engine.isAvailable}
-              title={engine.isAvailable ? undefined : "Coming in the next release"}
+              key={option}
+              className={`segmented__option${option === engine ? " is-active" : ""}`}
+              onClick={() => chooseEngine(option)}
             >
-              {engine.label}
-              {!engine.isAvailable && <span className="soon-tag">soon</span>}
+              {ENGINE_LABEL[option]}
             </button>
           ))}
         </div>
       </div>
 
-      <div className="field">
-        <span className="field__label">Database</span>
-        <div className="choice-cards">
-          <button
-            className={`choice-card${databaseChoice === "new" ? " is-active" : ""}`}
-            onClick={() => setDatabaseChoice("new")}
-          >
-            <Sparkles size={16} />
-            <span className="choice-card__title">Create a new database</span>
-            <span className="choice-card__text">{trimmedName || "name"}.db, next to the project file</span>
-          </button>
-          <button
-            className={`choice-card${isUsingExisting ? " is-active" : ""}`}
-            onClick={() => (existingDbFile ? setDatabaseChoice("existing") : void chooseExistingFile())}
-          >
-            <Database size={16} />
-            <span className="choice-card__title">Use an existing file</span>
-            <span className="choice-card__text">{existingDbFile || "Pick a .db / .sqlite file…"}</span>
-          </button>
+      {isServer ? (
+        <ServerConnectionForm
+          connection={server}
+          onChange={setServer}
+          password={password}
+          onPasswordChange={setPassword}
+        />
+      ) : (
+        <div className="field">
+          <span className="field__label">Database</span>
+          <div className="choice-cards">
+            <button
+              className={`choice-card${databaseChoice === "new" ? " is-active" : ""}`}
+              onClick={() => setDatabaseChoice("new")}
+            >
+              <Sparkles size={16} />
+              <span className="choice-card__title">Create a new database</span>
+              <span className="choice-card__text">{trimmedName || "name"}.db, next to the project file</span>
+            </button>
+            <button
+              className={`choice-card${isUsingExisting ? " is-active" : ""}`}
+              onClick={() => (existingDbFile ? setDatabaseChoice("existing") : void chooseExistingFile())}
+            >
+              <Database size={16} />
+              <span className="choice-card__title">Use an existing file</span>
+              <span className="choice-card__text">{existingDbFile || "Pick a .db / .sqlite file…"}</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       <label className="checkbox">
-        <input type="checkbox" checked={withSampleCanvas} onChange={(event) => setWithSampleCanvas(event.target.checked)} />
+        <input
+          type="checkbox"
+          checked={withSampleCanvas}
+          onChange={(event) => setWithSampleCanvas(event.target.checked)}
+        />
         <span>
           Start with a sample canvas
-          <span className="field__hint">Three linked blocks (create tables → seed → report) to see how chains run.</span>
+          <span className="field__hint">
+            Three linked blocks (create tables → seed → report) to see how chains run.
+            {isServer && " They create two small tables in this database when you run them."}
+          </span>
         </span>
       </label>
     </Modal>
   );
+}
+
+/** Keep what the user already typed when switching between server engines;
+ *  the port follows the engine unless it was changed by hand. */
+function pickTypedFields(server: ServerConnection): Partial<ServerConnection> {
+  const isDefaultPort = server.port === blankServerConnection(server.engine).port;
+  return {
+    host: server.host,
+    database: server.database,
+    sslMode: server.sslMode,
+    ...(isDefaultPort ? {} : { port: server.port }),
+  };
 }

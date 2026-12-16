@@ -18,6 +18,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { useGraftStore, type SqlNode } from "../../store/useGraftStore";
+import { sqlDialectOf } from "../../store/projectSnapshot";
 import { SqlEditor } from "../../components/SqlEditor";
 import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
 import { TextPrompt } from "../../components/ui/TextPrompt";
@@ -49,6 +50,7 @@ function anchorBelow(event: React.MouseEvent): { x: number; y: number } {
 /** A SQL block: header (type, title, status, run), editor, and inline result. */
 export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const schema = useGraftStore((s) => s.schema);
+  const engine = useGraftStore(sqlDialectOf);
   const isRunningBatch = useGraftStore((s) => s.isRunningBatch);
   const hasLinksAfter = useGraftStore((s) =>
     s.edges.some((edge) => edge.source === id && edge.data?.kind === "flow"),
@@ -230,6 +232,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
             blockId={id}
             value={data.sql}
             schema={schema}
+            engine={engine}
             onChange={(sql) => actions().updateSql(id, sql)}
             onRun={run}
             onRunChain={runChain}

@@ -318,6 +318,57 @@ pre {
   font-size: var(--text-sm);
 }
 
+/* ---- Server connection form ---------------------------------------------- */
+
+.server-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel-2);
+}
+
+.server-form__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.server-form__row:has(.server-form__port) {
+  grid-template-columns: 1fr 96px;
+}
+
+.server-form__test {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+}
+
+.test-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.test-outcome svg {
+  flex-shrink: 0;
+}
+
+.test-outcome.is-success {
+  color: var(--success);
+}
+
+.test-outcome.is-failure {
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
 .search-field {
   display: flex;
   align-items: center;

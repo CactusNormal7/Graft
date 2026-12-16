@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import {
   sql,
+  MySQL,
+  PostgreSQL,
   SQLite,
   keywordCompletionSource,
   schemaCompletionSource,
@@ -19,13 +21,18 @@ import {
   indentOnInput,
   foldKeymap,
 } from "@codemirror/language";
+import type { DbEngine } from "../domain/connections";
 import { registerEditor, unregisterEditor } from "./editorRegistry";
+
+const CODEMIRROR_DIALECT = { sqlite: SQLite, postgres: PostgreSQL, mysql: MySQL } as const;
 
 interface SqlEditorProps {
   blockId: string;
   value: string;
   /** table/view → columns, for autocompletion. */
   schema: Record<string, string[]>;
+  /** Engine of the project database: drives keywords and highlighting. */
+  engine: DbEngine;
   onChange: (value: string) => void;
   onRun: () => void;
   /** Shift+Mod+Enter: run this block and every block linked after it. */
@@ -34,7 +41,7 @@ interface SqlEditorProps {
 }
 
 /**
- * SQL editor for a block: CodeMirror 6 with SQLite dialect highlighting,
+ * SQL editor for a block: CodeMirror 6 with the project engine's dialect,
  * schema-aware autocompletion (tables/columns + keywords), line numbers,
  * bracket matching, Cmd/Ctrl+Enter to run the block and Shift+Cmd/Ctrl+Enter
  * to run its chain.
@@ -43,6 +50,7 @@ export function SqlEditor({
   blockId,
   value,
   schema,
+  engine,
   onChange,
   onRun,
   onRunChain,
@@ -69,7 +77,7 @@ export function SqlEditor({
   );
 
   const extensions = useMemo(() => {
-    const dialect = SQLite;
+    const dialect = CODEMIRROR_DIALECT[engine];
     return [
       sql({
         dialect,
@@ -172,7 +180,7 @@ export function SqlEditor({
         { dark: true },
       ),
     ];
-  }, [schema]);
+  }, [schema, engine]);
 
   // Keep the module-level registry (used by the sidebar and the command
   // palette to insert into the focused block) free of destroyed views.

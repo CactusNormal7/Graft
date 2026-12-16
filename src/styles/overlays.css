@@ -83,6 +83,11 @@
   background: var(--bg);
 }
 
+.connection-card > .icon-button {
+  align-self: center;
+  margin-left: auto;
+}
+
 .connection-card.is-problem {
   border-color: var(--error);
   background: var(--error-dim);

@@ -1,6 +1,8 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import type { ChartConfig, QueryResult, ResultView } from "../../types";
+import type { DbEngine } from "../../domain/connections";
 import { quoteIdent, sqlEquals, sqlLiteral } from "../../domain/sqlFormat";
+import { sqlDialectOf } from "../../store/projectSnapshot";
 import { useGraftStore } from "../../store/useGraftStore";
 import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
 import { ChartView } from "./ChartView";
@@ -50,6 +52,8 @@ interface CellCtx extends RowCtx {
 
 /** What the context-menu actions need beyond the clicked cell/row. */
 interface ActionEnv {
+  /** Dialect of the project database, for the SQL the actions generate. */
+  dialect: DbEngine;
   /** Table the result's rows can be written back to (or why not). */
   target: RowTargetResult;
   /** Open generated SQL in a new block. */
@@ -74,11 +78,13 @@ export const ResultTable = memo(function ResultTable({
 
   const dbSchema = useGraftStore((s) => s.dbSchema);
   const openSqlBlock = useGraftStore((s) => s.openSqlBlock);
+  const dialect = useGraftStore(sqlDialectOf);
   const target = useMemo(
-    () => resolveRowTarget(result.columns, dbSchema),
-    [result.columns, dbSchema],
+    () => resolveRowTarget(result.columns, dbSchema, dialect),
+    [result.columns, dbSchema, dialect],
   );
   const env: ActionEnv = {
+    dialect,
     target,
     openSql: (title, sql) => openSqlBlock({ title, sql, blockType: "script" }),
   };
@@ -354,15 +360,15 @@ function rowAsJson(row: Cell[], columns: string[]): string {
   return JSON.stringify(rowToObject(row, columns), null, 2);
 }
 
-function rowAsInsert(row: Cell[], columns: string[], table: string): string {
-  const cols = columns.map(quoteIdent).join(", ");
-  const vals = row.map(sqlLiteral).join(", ");
+function rowAsInsert(row: Cell[], columns: string[], table: string, dialect: DbEngine): string {
+  const cols = columns.map((column) => quoteIdent(column, dialect)).join(", ");
+  const vals = row.map((value) => sqlLiteral(value, dialect)).join(", ");
   return `INSERT INTO ${table} (${cols}) VALUES (${vals});`;
 }
 
 /** Quoted target table name, or a placeholder to fill in by hand. */
 function tableOrPlaceholder(env: ActionEnv): string {
-  return env.target.ok ? quoteIdent(env.target.target.table) : "«table»";
+  return env.target.ok ? quoteIdent(env.target.target.table, env.dialect) : "«table»";
 }
 
 /** A "→ new block" row action, disabled (with the reason) without a target. */
@@ -386,7 +392,7 @@ function rowAction(
 
 function cellActions(ctx: CellCtx, env: ActionEnv): MenuAction[] {
   const { col, colIndex, value, row, columns } = ctx;
-  const where = sqlEquals(col, value);
+  const where = sqlEquals(col, value, env.dialect);
   const text = value === null ? "" : String(value);
   const table = tableOrPlaceholder(env);
   const keyWhere = env.target.ok
@@ -407,11 +413,13 @@ function cellActions(ctx: CellCtx, env: ActionEnv): MenuAction[] {
     {
       label: "Copy UPDATE template",
       onClick: () =>
-        copy(`UPDATE ${table} SET ${quoteIdent(col)} = ${sqlLiteral(value)} WHERE ${keyWhere};`),
+        copy(
+          `UPDATE ${table} SET ${quoteIdent(col, env.dialect)} = ${sqlLiteral(value, env.dialect)} WHERE ${keyWhere};`,
+        ),
     },
     { separator: true },
     { label: "Copy row as JSON", onClick: () => copy(rowAsJson(row, columns)) },
-    { label: "Copy row as INSERT", onClick: () => copy(rowAsInsert(row, columns, table)) },
+    { label: "Copy row as INSERT", onClick: () => copy(rowAsInsert(row, columns, table, env.dialect)) },
     { separator: true },
     isKey || value === null
       ? {
@@ -436,7 +444,7 @@ function rowActions(ctx: RowCtx, env: ActionEnv): MenuAction[] {
     { label: "Copy row as JSON", onClick: () => copy(rowAsJson(row, columns)) },
     {
       label: "Copy row as INSERT",
-      onClick: () => copy(rowAsInsert(row, columns, tableOrPlaceholder(env))),
+      onClick: () => copy(rowAsInsert(row, columns, tableOrPlaceholder(env), env.dialect)),
     },
     {
       label: "Copy row as TSV",

@@ -4,7 +4,7 @@ import { ArrowRight, Clock, Database, FileQuestion, FolderOpen, Plus, Search, X 
 import { useGraftStore } from "../store/useGraftStore";
 import { NewProjectModal } from "../components/NewProjectModal";
 import { Toasts } from "../components/Toasts";
-import { basename } from "../domain/paths";
+import { describeRecentDatabase } from "../store/recentProjects";
 import type { RecentProject } from "../types";
 
 const MINUTE_MS = 60_000;
@@ -72,7 +72,7 @@ function ProjectCard({ project, isMissing }: { project: RecentProject; isMissing
           </span>
         ) : (
           <span>
-            <Database size={12} /> {project.dbPath ? basename(project.dbPath) : "no database"}
+            <Database size={12} /> {describeRecentDatabase(project)}
           </span>
         )}
         <span>
