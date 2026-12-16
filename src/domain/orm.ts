@@ -10,7 +10,7 @@
  * rules testable on their own.
  */
 import type { DbSchema, ForeignKey, QueryResult, TableInfo } from "../types";
-import { quoteIdent, sqlLiteral, type SqlValue } from "../sqlFormat";
+import { quoteIdent, sqlLiteral, type SqlValue } from "./sqlFormat";
 import { buildNestedGroups, detectNestedShape } from "./resultShape";
 
 export interface InsertScript {

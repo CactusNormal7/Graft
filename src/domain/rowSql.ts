@@ -11,7 +11,7 @@
  * Pure module: no React, no store, no Tauri.
  */
 import type { DbSchema, TableInfo } from "../types";
-import { quoteIdent, sqlEquals, sqlLiteral } from "../sqlFormat";
+import { quoteIdent, sqlEquals, sqlLiteral } from "./sqlFormat";
 import type { Cell } from "./resultShape";
 
 /** The table a result's rows can be written back to. */
