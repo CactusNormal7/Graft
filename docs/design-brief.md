@@ -30,8 +30,15 @@ terminaux. Le design doit donc être :
   feux tricolores) et Windows (menus de fenêtre, contrôles), sans imposer un look
   « web » dépaysant.
 
-**Mots-clés de personnalité** : technique, précis, calme, dense, fiable.
-**À éviter** : ludique, coloré-pastel, arrondi-bulle, « friendly SaaS ».
+**Mots-clés de personnalité** : technique, précis, calme, épuré, fiable.
+**À éviter** : ludique, coloré-pastel, illustrations marketing.
+
+> **Mise à jour (décembre 2026, refonte)** : Jules veut une interface **légère,
+> épurée, arrondie et agréable à l'œil**, compréhensible au premier regard. Cette
+> direction remplace l'ancienne consigne « pas d'arrondi-bulle » : les rayons
+> passent à 6 / 8 / 12 / 16px, l'UI utilise la sans-serif système, et le
+> monospace reste réservé au code et aux données. La densité reste réglable pour
+> les usages avancés.
 
 ## 3. Principes de design
 
@@ -82,7 +89,8 @@ Base sombre déjà amorcée dans le code (à raffiner, pas à jeter) :
 ## 6. Espacement, grille, densité
 
 - Échelle d'espacement basée 4px (4 / 8 / 12 / 16…).
-- Rayons de coin discrets (4–10px), pas de gros arrondis.
+- Rayons de coin doux : 6px (petits contrôles), 8px (boutons, champs), 12px
+  (blocs, panneaux), 16px (modales, cartes de l'accueil).
 - Hauteurs de lignes/contrôles compactes (barres d'outils ~28–32px, lignes de
   table ~22–26px).
 - Mode densité **compact / confortable** commutable.

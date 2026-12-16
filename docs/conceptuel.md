@@ -63,6 +63,25 @@ Les blocs peuvent être **connectés** entre eux et (à terme) aux **objets de s
 (tables, colonnes). C'est précisément pourquoi le canvas repose sur un vrai modèle
 de graphe nœuds/arêtes (React Flow) plutôt qu'un whiteboard de dessin libre.
 
+### Les liens ont un sens
+
+Un lien n'est pas un simple trait décoratif : il dit quelque chose sur le travail.
+Trois sortes de liens coexistent :
+
+- **Exécution** (« B s'exécute après A ») : dessiné par l'utilisateur. C'est lui
+  qui transforme le canvas en **pipeline exécutable** : *Run chain from here*,
+  *Run up to here* et *Run all* suivent l'ordre des liens, et une chaîne s'arrête
+  à la première erreur. Typiquement : migration → données de test → requête de
+  vérification. Les boucles sont refusées.
+- **Résultat** : relie un bloc au bloc qui affiche ses résultats à part.
+- **Dépendance détectée** : déduite du SQL (le bloc qui crée `orders` → les blocs
+  qui lisent `orders`). Jamais enregistrée, toujours recalculée, elle rend visible
+  la structure réelle du travail sans effort ; on peut la promouvoir en lien
+  d'exécution d'un clic.
+
+C'est la réponse au besoin de départ : voir d'un coup d'œil ce qui dépend de quoi,
+et pouvoir rejouer une séquence de travail dans le bon ordre.
+
 ## Ce que Graft n'est PAS (non-goals)
 
 - Pas un outil de BI ni un constructeur de dashboards

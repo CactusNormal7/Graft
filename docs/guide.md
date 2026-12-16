@@ -37,131 +37,163 @@ immédiatement ; une modif dans `src-tauri/` recompile le Rust.
 ## 4. Utiliser Graft
 
 ### Écran d'accueil
-Au lancement, Graft affiche l'**accueil** : créer un projet ou rouvrir un récent.
+Au lancement, Graft affiche l'**accueil** (« Your database, mapped. ») :
+créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
 
-- **+ New project** → ouvre une **modale** :
-  - **Nom** du projet,
-  - **Emplacement** (par défaut `~/Documents/Graft`, modifiable + *Browse*),
-  - **Type de base** (SQLite ; PostgreSQL/MySQL arrivent en v0.3).
-  - **Database file (SQLite)** : *Browse* pour pointer un fichier `.db`/`.sqlite`
-    **existant** (ex. `data/sample.db`), ou laisse vide pour créer un nouveau
-    `<nom>.db` à côté du projet.
+- **New project** ouvre une modale en deux temps :
+  - **Nom** du projet et **emplacement** (par défaut `~/Documents/Graft`,
+    modifiable via *Browse*) ;
+  - **Base de données** : deux cartes au choix, **Nouvelle base** (Graft crée
+    `<nom>.db` à côté du projet) ou **Base existante** (choisis un fichier
+    `.db`/`.sqlite`, par exemple `data/sample.db`) ;
+  - **Moteur** : SQLite. PostgreSQL et MySQL sont affichés comme « bientôt » ;
+  - **Canvas d'exemple** (coché par défaut) : le projet démarre avec trois
+    blocs déjà reliés (création du schéma → données de test → requête de
+    rapport), pour voir tout de suite comment fonctionnent les chaînes.
+
   À la validation, le projet est **créé et sauvegardé immédiatement**
-  (`<emplacement>/<nom>.graft`), puis tu entres dans le canvas. Si un projet du
-  même nom existe déjà à cet emplacement, la création est **refusée** (il n'est
-  jamais écrasé) : ouvre-le ou choisis un autre nom. Le nom ne peut pas contenir
-  de séparateur de chemin ni les caractères interdits par Windows
-  (`: * ? " < > |`).
-- **Projets récents** → liste persistée ; clique pour **rouvrir**, ✕ pour retirer
-  de la liste.
-- **Open file…** → ouvre un `.graft` existant où qu'il soit.
+  (`<emplacement>/<nom>.graft`). Un projet existant n'est **jamais écrasé** :
+  si le nom est déjà pris à cet emplacement, la création est refusée. Le nom ne
+  peut pas contenir de séparateur de chemin ni les caractères interdits par
+  Windows (`: * ? " < > |`).
+- **Projets récents** : des cartes avec le nom, la base et la date d'ouverture.
+  Clique pour **rouvrir**, ou retire un projet de la liste via sa croix. Un
+  projet dont le fichier a disparu est signalé. Au-delà de 6 projets, un champ
+  de recherche apparaît.
+- **Open file…** ouvre un `.graft` existant où qu'il soit.
 
-> Seul **SQLite** est fonctionnel en v0.1 (multi-moteur en v0.3).
+> Seul **SQLite** est fonctionnel pour l'instant (PostgreSQL et MySQL arrivent
+> dans la prochaine étape).
 
-> 💡 Base d'exemple fournie : **`data/sample.db`** (tables `users`, `orders`,
-> `products` avec des données). Tu peux créer un projet pointant dessus, ou pointer
-> un nouveau projet vers ce fichier.
+### Le projet ouvert
+- **Barre du haut** : bouton d'accueil, **nom du projet** (clic → réglages du
+  projet), **puce de la base** (vert = connectée, orange = fichier introuvable),
+  **+ Block** (menu des types), **Zone**, **Run all**, bascule des
+  **dépendances détectées**, **Import**, recherche (⌘K), **Save**, zoom.
+- **Réglages du projet** (clic sur le nom) : renommer le projet, voir son
+  chemin, **changer de fichier de base** (utile si la base a été déplacée).
+- **Base introuvable** : si le fichier SQLite n'existe plus, Graft ne le recrée
+  **pas** en silence. La puce passe à l'orange et l'exécution est bloquée avec
+  un message clair ; choisis le nouveau fichier depuis la puce ou les réglages.
+- **Notifications** : les succès, erreurs et avertissements s'affichent en bas
+  à droite sous forme de petites notifications (plus de fenêtres `alert`).
+- **Sauvegarde** : **Save** ou **⌘S / Ctrl+S** enregistre tout le projet
+  (pages, blocs, liens, favoris) dans le `.graft`. Un **point** après le nom du
+  projet signale des modifications non sauvegardées (SQL, position ou taille des
+  blocs, liens, pages, favoris…). Exécuter une requête n'en est pas une. Ouvrir
+  un autre projet, revenir à l'accueil ou fermer la fenêtre demande alors
+  confirmation.
 
-### Le canvas
-1. **+ Block** (toolbar) → choisis un type (`query`, `migration`, `procedure`,
-   `trigger`, `view`, `script`). Le bloc apparaît sur le canvas.
-2. Écris ton SQL dans le bloc — coloration syntaxique, **numéros de ligne**,
-   **surlignage de ligne active**, **appariement de parenthèses**, indentation
-   automatique, **autocomplétion** ouverte à la frappe (tables/colonnes de ta
-   base + mots-clés SQL en majuscules), puis exécute :
-   - clique **▶**, ou
-   - **Ctrl/Cmd + Entrée** quand le curseur est dans le bloc.
-   Résultats :
-   - Une requête de lecture affiche une **table de résultats** (+ nb de lignes
-     et temps en ms), avec **numéros de ligne** et **double-clic sur une
-     cellule pour la copier**.
-   - Une écriture/DDL affiche le **nombre de lignes affectées**.
-   - Une erreur s'affiche en rouge dans le bloc.
-3. **Actions par bloc** dans le header :
-   - **Double-clic sur le titre** → renommer (Entrée pour valider, Échap pour
-     annuler).
-   - **☰ / {} / 📊** cycle la vue du résultat entre **table**, **json** et
-     **chart** :
-     - **json** — un **arbre JSON interactif** (repli/dépli par nœud, comme un
-       éditeur JSON, avec **▼ all / ▶ all**). Quand une relation `JOIN` est
-       détectée, les lignes sont **ré-imbriquées** en document relationnel
-       (objet parent + tableau d'enfants — ex. un `user` contenant ses
-       `reviews`) ; sinon c'est le tableau plat des objets `{ colonne: valeur }`.
-       Colorisé par type (clé, chaîne, nombre, booléen, null).
-     - **chart** — trace le résultat : choisis le **type** (bar / line / area /
-       pie), la colonne **X** et une ou plusieurs séries **Y** (les colonnes
-       numériques proposées en pastilles). La config est persistée dans le
-       `.graft`. Palette catégorielle validée (accessibilité daltonisme).
+### Les blocs SQL
+1. **Créer un bloc** : **+ Block** dans la barre (choix du type), **double-clic
+   sur le fond** du canvas (crée une requête à cet endroit), ou **clic droit sur
+   le fond** → *New query / migration / …*.
+2. **Écrire du SQL** dans l'éditeur du bloc (coloration et autocomplétion des
+   tables et colonnes du schéma).
+3. **Exécuter** : le bouton rond ▶ du bloc, ou **⌘↵ / Ctrl+Enter** dans
+   l'éditeur. Le statut s'affiche dans l'en-tête : *Ready*, *Queued*, *Running*,
+   *Done*, *Error*. Un `SELECT` affiche ses lignes, une autre instruction le
+   nombre de lignes affectées. Les instructions qui modifient le schéma
+   rafraîchissent automatiquement l'explorateur.
+4. **En-tête du bloc** :
+   - le chevron replie ou déplie le bloc ;
+   - le **badge de type** (Query, Migration, Procedure, Trigger, View, Script)
+     ouvre un menu pour changer de type ;
+   - **double-clic sur le titre** pour le renommer ;
+   - le menu **⋯** regroupe toutes les actions : Run, *Run chain from here*,
+     *Run up to here*, Duplicate, Rename, *Save as favorite…*, *Show result in a
+     separate block*, génération d'INSERT, Delete. Le même menu s'ouvre au
+     **clic droit** sur le bloc.
+5. **Résultats** : sous l'éditeur, avec trois vues au choix (**Table**, **JSON
+   tree** pour les données imbriquées, **Chart**). Les résultats peuvent aussi
+   vivre dans un **bloc résultat séparé**, relié au bloc source par un lien
+   « résultat » et déplaçable librement.
+   - La table est triable, paginée, avec des colonnes redimensionnables.
+   - **Clic droit sur une cellule** : copier la valeur, la ligne (JSON, TSV,
+     INSERT), une clause `WHERE`, un modèle `UPDATE`… et des actions qui
+     **créent un bloc** pré-rempli : *Set NULL → new block*, *Duplicate row →
+     new block*, *Delete row → new block*.
 
-     Clic droit sur le bouton (ou sur le bloc) pour choisir directement la vue.
-   - **Pagination** : au-delà de **100 lignes** (ou 100 groupes en vue nested),
-     une barre de pagination apparaît en pied de résultat (‹ / ›, plage
-     affichée, sélecteur **50 / 100 / 500 / All**). Purement côté client. La
-     barre reste visible dès que la taille de page choisie découpe le résultat.
-   - **⇥** route le résultat vers un **bloc lié** (créé à droite au premier
-     Run, connecté par une arête). Utile quand le résultat prend beaucoup
-     de place ou qu'on veut le comparer à côté.
-   - **▾ / ▸** replie le bloc sur son **header** (badge, nom renommable et
-     bouton Run uniquement) — pratique pour dégager le canvas. Aussi dans le
-     menu contextuel.
-   - **⧉** duplique le bloc à côté.
-   - **✕** supprime le bloc (et son bloc résultat lié, le cas échéant).
-   - **Clic droit sur le bloc** ouvre un menu contextuel (Run, Duplicate,
-     Rename, Copy SQL, changement de vue, toggle bloc-lié, Delete).
-   - **Clic droit sur une cellule ou une ligne** de résultat : copies
-     (valeur, colonne, ligne en JSON/INSERT/TSV) et snippets SQL (clause
-     `WHERE`, `SELECT` filtré, template `UPDATE`), plus des actions qui
-     **ouvrent le SQL dans un nouveau bloc**, à relire puis exécuter (rien
-     n'est modifié directement) :
-     - cellule : **Set NULL → new block** (`UPDATE … SET col = NULL WHERE <clé>`),
-       **Open row in new block** (`SELECT * … WHERE <clé>`) ;
-     - ligne : **Open row in new block**, **Duplicate row → new block**
-       (`INSERT` d'une copie ; une clé `INTEGER PRIMARY KEY` est laissée à la
-       base, une autre clé est recopiée et doit être modifiée),
-       **Delete row → new block** (`DELETE … WHERE <clé>`).
+     Ces actions de modification ne s'activent que si le résultat correspond
+     **sans ambiguïté à une seule table** et **contient sa clé primaire**
+     (typiquement un `SELECT * FROM table`). Sinon elles sont grisées et leur
+     infobulle dit pourquoi (jointure, clé primaire non sélectionnée, table sans
+     clé primaire…).
+6. **Redimensionner** : approche le curseur d'un bord ou d'un coin du bloc
+   sélectionné. La taille est enregistrée dans le `.graft`.
+7. **Supprimer** : **Suppr / Backspace** sur un bloc sélectionné, ou *Delete*
+   dans son menu. Son bloc résultat et ses liens partent avec lui.
 
-     Elles ne s'activent que si le résultat correspond **sans ambiguïté à une
-     seule table** (toutes les colonnes en viennent) **et contient sa clé
-     primaire** — typiquement un `SELECT * FROM table`. Sinon elles sont grisées
-     et leur infobulle dit pourquoi (jointure, clé primaire non sélectionnée,
-     table sans clé primaire…). Dans ce cas les copies utilisent aussi le vrai
-     nom de table au lieu du placeholder `«table»`.
-   - **Redimensionnement** : sélectionne un bloc, les poignées apparaissent
-     sur les bords/coins ; taille persistée dans le fichier `.graft`.
-4. **Sidebar — explorateur de schéma** : les tables de la base connectée
-   apparaissent en direct ; clique **▸** pour dérouler les colonnes ; tape
-   dans **Search…** pour filtrer (tables + colonnes) — les tables dont une
-   colonne matche se déploient automatiquement. **↻** relance l'introspection.
-   **Double-clic sur un nom de table** crée automatiquement un bloc
-   `SELECT * FROM <table> LIMIT 100;` sur le canvas et l'exécute aussitôt.
-   **Double-clic sur une colonne** insère `table.colonne` au curseur du bloc
-   actif (le dernier éditeur focalisé — surligné dans la liste « Blocks »).
-5. **+ Group** (toolbar) crée un **conteneur coloré**. Fais glisser des blocs
-   à l'intérieur pour les y attacher : déplacer le groupe déplace alors tous ses
-   blocs. Sors un bloc du cadre pour le détacher. Le header du groupe permet de
-   **renommer** (double-clic), **changer la couleur** (pastille) et **supprimer**
-   le groupe (✕ — les blocs contenus sont conservés, seulement détachés).
-   *(Suppression au clavier désactivée : utilise les boutons ✕ des blocs/groupes
-   pour que les cascades — bloc résultat lié, détachement — s'exécutent.)*
-6. **▶ Run all** (toolbar) exécute tous les blocs dans l'ordre.
-7. **Déplace** les blocs librement, **relie-les** en tirant depuis le point de
-   connexion droit vers le point gauche d'un autre bloc.
-8. **Pages (onglets type Excel)** : la barre en bas du canvas liste les pages,
-   chacune avec son propre canvas de blocs/groupes. **Clic** pour changer de
-   page, **double-clic** pour renommer, **clic droit** pour supprimer, **+**
-   pour en ajouter. Toutes les pages sont enregistrées dans le même `.graft`.
-9. **Save** (ou **⌘S / Ctrl+S**) → enregistre le projet (toutes les pages)
-   dans son fichier `.graft` (JSON). Un **point orange** après le nom du projet
-   (et « Save ● ») signale des **modifications non sauvegardées** — SQL,
-   position/taille des blocs, pages, favoris… ; exécuter une requête n'en est
-   pas une. Ouvrir ou créer un autre projet, fermer la fenêtre ou quitter
-   l'app demande alors confirmation. Le clic sur **graft** (en haut à gauche)
-   revient à l'accueil sans fermer le projet : **↩ Back to <projet>** y ramène.
-10. Zoom via la toolbar (`−` / `+` / `⊞` pour ajuster) ou la molette ; **minimap**
-   en bas à droite.
+### Relier les blocs
+Les liens donnent un **sens** au canvas : ils décrivent l'ordre d'exécution.
+
+- **Tirer un lien** : survole un bloc, des poignées apparaissent au milieu de
+  chaque bord. Tire depuis l'une d'elles et lâche **n'importe où sur un autre
+  bloc** : tout le bloc sert de cible. Le lien s'accroche toujours au bord qui
+  fait face à l'autre bloc, et se replace tout seul quand tu déplaces les blocs.
+- **Lâcher dans le vide** crée directement un **nouveau bloc relié**, à
+  l'endroit du lâcher.
+- Graft **refuse** (avec un message) un lien vers soi-même, un doublon, un lien
+  vers un bloc résultat, ou un lien qui créerait une **boucle**.
+- Il existe trois sortes de liens :
+  - **Exécution** (trait plein, flèche) : « B s'exécute après A ». Ce sont les
+    seuls que tu dessines ;
+  - **Résultat** (pointillé) : relie un bloc à son bloc résultat séparé ;
+  - **Dépendance détectée** (pointillé discret) : Graft lit le SQL et relie
+    automatiquement le bloc qui **crée** une table ou une vue à ceux qui
+    l'**utilisent**. Ces liens ne sont pas enregistrés, ils sont recalculés en
+    permanence. Ils s'affichent ou se masquent avec le bouton de la barre (ou le
+    clic droit sur le fond). Clic droit sur l'un d'eux → *Turn into an execution
+    link* pour le transformer en vrai lien d'exécution.
+- **Sélectionner un lien d'exécution** (clic) affiche une petite barre :
+  **légende** (crayon, ou double-clic sur le lien), **inverser le sens**,
+  **supprimer**. Le clic droit propose les mêmes actions. **Suppr** supprime le
+  lien sélectionné.
+- **Exécuter une chaîne** :
+  - **Run chain from here** (bouton dans l'en-tête quand le bloc a des
+    successeurs, ou **⇧⌘↵ / Shift+Ctrl+Enter**) exécute le bloc puis tous ceux
+    qui en dépendent ;
+  - **Run up to here** exécute d'abord tous les blocs en amont, puis le bloc ;
+  - **Run all** (barre du haut) exécute tous les blocs de la page.
+
+  L'ordre suit les liens (un bloc passe toujours après ceux qui le précèdent),
+  puis l'ordre de lecture (de haut en bas, de gauche à droite) pour les blocs
+  indépendants. Les blocs en attente passent en *Queued*, le lien s'anime
+  pendant que sa source s'exécute, et la chaîne **s'arrête à la première
+  erreur**.
+
+### Explorateur de schéma (sidebar)
+Les sections de la sidebar se replient individuellement.
+
+- **Schema** : les tables de la base, avec leurs colonnes, leur type et des
+  icônes pour les clés primaires et étrangères. Le champ de recherche filtre les
+  tables et les colonnes (les tables dont une colonne correspond se déplient).
+  Le bouton de rafraîchissement relance l'introspection.
+  **Double-clic sur une table** crée un bloc `SELECT * FROM <table> LIMIT 100;`
+  et l'exécute. **Double-clic sur une colonne** insère `table.colonne` au curseur
+  du bloc actif.
+- **Favorites** : les blocs enregistrés comme favoris (voir plus bas).
+- **Blocks** : la liste des blocs de la page. Un clic centre la vue sur le bloc.
+
+### Zones et pages
+- **Zones** : **Zone** dans la barre (ou clic droit sur le fond) crée un cadre
+  coloré. Glisse des blocs dedans pour les y attacher : déplacer la zone déplace
+  ses blocs. Sors un bloc du cadre pour le détacher. Double-clic sur le titre
+  pour renommer, pastille pour changer la couleur. Supprimer une zone conserve
+  ses blocs (ils sont seulement détachés).
+- **Pages** : la barre sous le canvas liste les pages, chacune avec son propre
+  canvas. **Clic** pour changer de page, **double-clic** pour renommer, **clic
+  droit** pour **dupliquer** ou supprimer, **+** pour en ajouter. Toutes les
+  pages sont enregistrées dans le même `.graft`.
+
+### Palette de commandes (⌘K / Ctrl+K)
+Une seule barre pour tout faire au clavier : **commandes** (nouveau bloc, Run
+all, sauvegarde, réglages, afficher les dépendances…), **blocs** de la page
+(pour s'y rendre) et **favoris** (pour insérer leur référence). ↑/↓ pour
+naviguer, ↵ pour valider, Échap pour fermer.
 
 ### Blocs favoris & sous-requêtes (`{{nom}}`)
-- **Enregistrer un favori** : clic droit sur un bloc → **« Save as favorite… »**,
+- **Enregistrer un favori** : menu ⋯ (ou clic droit) d'un bloc → **« Save as favorite… »**,
   puis choisis un nom. Les favoris sont listés dans la sidebar et enregistrés
   dans le `.graft`. Le nom est normalisé pour être référençable : seuls lettres,
   chiffres, `_`, `.` et `-` sont gardés, le reste devient `_` (« Query 1 » →
@@ -177,42 +209,49 @@ Au lancement, Graft affiche l'**accueil** : créer un projet ou rouvrir un réce
 - **Insérer une référence** : double-clic sur le favori dans la sidebar (insère
   `{{nom}}` dans le bloc focalisé), ou double-clic sans bloc focalisé pour
   ouvrir le favori comme nouveau bloc.
-- **⌘K / Ctrl+K** ouvre la **barre d'actions** : recherche parmi les favoris,
-  ↑/↓ pour naviguer, ↵ pour insérer la référence dans le bloc focalisé (ou créer
-  un bloc si aucun n'est focalisé).
+- **⌘K / Ctrl+K** : la section *Favorites* de la palette insère la référence
+  dans le bloc focalisé (ou crée un bloc si aucun n'est focalisé).
 
 ### Données imbriquées ↔ INSERT multi-tables (ORM)
-Une requête avec jointures donne une vue imbriquée (`{}`) — et cette vue est une
+Une requête avec jointures donne une vue imbriquée (*JSON tree*), et cette vue est une
 **vraie source de données** : tu peux la réinjecter sous forme d'INSERT.
 
-- **Clic droit sur un bloc (ou son bloc résultat)** :
-  - **Generate INSERTs → new block** — crée un bloc `script` contenant les
+- **Menu ⋯ ou clic droit sur un bloc (ou son bloc résultat)** :
+  - **Generate INSERTs as a new block** : crée un bloc `script` contenant les
     INSERT. Si la relation est détectée, ce sont des INSERT **multi-tables** :
     un INSERT parent suivi de ses enfants, la clé étrangère étant renseignée
     automatiquement (valeur de la clé si elle est sélectionnée, sinon une
     sous-requête qui relit la clé de la dernière ligne parent insérée).
-  - **Copy INSERTs** — la même chose dans le presse-papiers.
-  - **Export INSERTs (.sql)…** — écrit un fichier `.sql`.
-- **Import…** (toolbar) :
+  - **Copy INSERTs** : la même chose dans le presse-papiers.
+  - **Export INSERTs (.sql)…** : écrit un fichier `.sql`.
+- **Import** (barre du haut) :
   - un **`.json` imbriqué** (ex. un `user` contenant ses `reviews`) est converti
     en INSERT multi-tables, relations comprises ;
   - un **`.sql`** est chargé tel quel dans un bloc pour relecture/exécution.
 
 Les tables sont devinées à partir du **schéma en cache** (colonnes + clés
 étrangères). Chaque script généré commence par des commentaires expliquant le
-mapping choisi, les colonnes ignorées et les FK manquantes — vérifie-les avant
+mapping choisi, les colonnes ignorées et les FK manquantes : vérifie-les avant
 d'exécuter.
 
 ### Navigation sur le canvas
-- **Déplacer la vue** : glisser le fond, ou **deux doigts au trackpad** (scroll).
-- **Zoom** : **pincement** (trackpad), ou les contrôles en bas à gauche.
-- **Scroll dans un bloc** (éditeur ou résultats) : **sélectionne d'abord le bloc**
-  (clic) — sinon le geste déplace le canvas. Ainsi survoler un bloc n'empêche
-  jamais de se déplacer, **ni de zoomer** (le pincement fonctionne partout, y
-  compris au-dessus d'un bloc sélectionné).
-- **Redimensionner** : approche le curseur d'un bord/coin de bloc ou de groupe —
-  le curseur change (pas de poignées visibles).
-- **Minimap** : en bas à droite (cliquable/zoomable).
+- **Déplacer la vue** : glisser le fond, ou **deux doigts au trackpad**.
+- **Zoom** : **pincement** (trackpad), molette, ou les boutons de la barre du
+  haut (dont *Fit to screen*).
+- **Scroll dans un bloc** (éditeur ou résultats) : **sélectionne d'abord le
+  bloc** (clic), sinon le geste déplace le canvas. Survoler un bloc n'empêche
+  donc jamais de se déplacer ni de zoomer.
+- **Minimap** : en bas à droite (cliquable).
+
+### Raccourcis
+| Action | macOS | Windows |
+|---|---|---|
+| Exécuter le bloc | ⌘↵ | Ctrl+Enter |
+| Exécuter la chaîne à partir du bloc | ⇧⌘↵ | Shift+Ctrl+Enter |
+| Sauvegarder | ⌘S | Ctrl+S |
+| Palette de commandes | ⌘K | Ctrl+K |
+| Supprimer la sélection (bloc, lien, zone) | Suppr / ⌫ | Suppr / Backspace |
+| Nouveau bloc requête | double-clic sur le fond | double-clic sur le fond |
 
 ## 5. Construire un binaire distribuable
 
@@ -225,9 +264,11 @@ Génère l'exécutable/installeur dans `src-tauri/target/release/` (et le bundle
 
 ## 6. Limites actuelles (v0.1)
 
-- Éditeur SQL déjà bien avancé (CodeMirror 6 : coloration + autocomplétion
-  schéma + gutter + brackets + `Mod-Enter`) — reste à faire côté v0.2+ : LSP
-  (`sql-language-server`), diagnostics en ligne, formatage, palette ⌘K.
-- Seul **SQLite** est supporté (Postgres/MySQL en v0.3).
-- Les liens entre blocs sont visuels uniquement (pas encore d'ordre
-  d'exécution).
+- Seul **SQLite** est supporté. PostgreSQL et MySQL sont la prochaine étape.
+- Pas encore de LSP (`sql-language-server`) ni de diagnostics en ligne :
+  l'autocomplétion vient du schéma en cache.
+- La barre de menus native (File / Edit / View / Window) n'est pas encore
+  branchée.
+- La détection des dépendances lit le SQL avec des règles simples (pas un vrai
+  parseur) : elle peut manquer un cas exotique, d'où la possibilité de dessiner
+  les liens d'exécution à la main.

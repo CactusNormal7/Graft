@@ -80,20 +80,25 @@ design », design system `graft-design-system`) et est **miroité** dans le repo
   blocks, data), thèmes **dark** (défaut) **et light** via l'attribut
   `[data-theme]` sur `<html>`. Densité **compact**/**comfortable** via
   `[data-density]`. Les deux attributs sont posés dans `main.tsx`.
-- **Composants/coquille** : `src/styles/app.css` traduit les styles inline du
-  wireframe en classes (`.toolbar`, `.sidebar`, `.statusbar`, `.card`,
-  `.btn`/`.btn-accent`, `.badge--<type>`, `.dot-grid`, `.sql-block`,
-  `.result-table`, etc.) bâties sur les tokens.
-- **Police** : **JetBrains Mono** appliquée partout (parti pris « terminal/dev »
-  du wireframe), **bundlée via `@fontsource/jetbrains-mono`** (400/500/600/700)
-  — pas de Google Fonts au runtime, l'app doit marcher hors-ligne.
+- **Composants/coquille** : `src/styles/app.css` n'est plus qu'un point d'entrée
+  qui importe une feuille par surface : `base.css` (reset, boutons, champs,
+  menus), `shell.css` (toolbar, sidebar, onglets, barre de statut),
+  `canvas.css` (blocs, zones, connecteurs), `links.css` (liens), `results.css`
+  (table / JSON / chart / pagination) et `overlays.css` (modales, palette,
+  toasts, accueil). Toutes bâties sur les tokens.
+- **Direction visuelle (refonte déc. 2026)** : légère, épurée, **arrondie**
+  (rayons 6/8/12/16 px), ombres douces, un seul accent. Les états restent
+  lisibles sans la couleur (icône + couleur). Icônes : **`lucide-react`**
+  (tree-shakable, un seul jeu cohérent, remplace les glyphes/emojis).
+- **Polices** : interface en **sans-serif système** (`--font-ui`) pour une
+  chrome plus légère ; **JetBrains Mono** (bundlée via `@fontsource`, pas de CDN)
+  réservée au SQL, aux données et aux identifiants.
 - **Synchronisation** : accès via le MCP `claude_design` (skill `/design-sync`).
   Toute évolution du DS dans Claude Design doit être répercutée dans
   `src/styles/tokens/`. Détails et lien projet en mémoire (`design-system`).
 
-> Le wireframe décrit aussi des éléments **pas encore fonctionnels** rendus en
-> placeholder : explorateur de schéma (introspection v0.3), connexions
-> Postgres/MySQL (v0.3), graphiques, palette de commandes ⌘K, minimap riche.
+> Explorateur de schéma, graphiques, palette ⌘K et minimap sont fonctionnels.
+> Restent à venir : connexions Postgres/MySQL et barre de menus native.
 
 ## Arborescence
 
@@ -106,50 +111,63 @@ Graft/
 ├── docs/                     # documentation vivante (ce dossier)
 ├── src/                      # frontend React
 │   ├── main.tsx              # bootstrap : fonts + tokens + CSS React Flow + thème
-│   ├── App.tsx               # routeur de vue (home / canvas) + coquille
+│   ├── App.tsx               # routeur de vue (home / canvas), coquille, raccourcis globaux (⌘S, ⌘K)
 │   ├── types.ts              # types domaine (BlockType, QueryResult, NotebookFile…)
-│   ├── sqlFormat.ts          # quoteIdent / sqlLiteral (échappement SQL centralisé)
-│   ├── paths.ts              # basename() cross-platform (sépare sur / et \)
 │   ├── native.ts             # dialogues natifs + confirmation + état « non sauvegardé » (commandes backend)
 │   ├── test/schema.ts        # fixtures de schéma partagées par les tests Vitest
+│   ├── domain/               # logique PURE (ni React, ni store, ni Tauri), testée
+│   │   ├── links.ts          # types de liens, validation (boucle, doublon), ordre d'exécution, amont/aval
+│   │   ├── sqlObjects.ts     # analyse légère du SQL : objets créés / utilisés
+│   │   ├── dependencies.ts   # liens « dépendance » déduits (B utilise une table créée par A)
+│   │   ├── snippets.ts       # favoris : expansion {{nom}} + normalisation des noms
+│   │   ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject
+│   │   ├── orm.ts            # résultat / JSON imbriqué → INSERT multi-tables
+│   │   ├── rowSql.ts         # SQL des actions par ligne (UPDATE / DELETE / dupliquer / ouvrir)
+│   │   ├── sqlFormat.ts      # quoteIdent / sqlLiteral (échappement SQL centralisé)
+│   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
 │   ├── store/
-│   │   ├── useGraftStore.ts  # store Zustand (view, pages, nodes/edges de la page active, dbPath, palette, actions)
-│   │   └── snippets.ts       # favoris : expansion {{nom}} + normalisation des noms
+│   │   ├── useGraftStore.ts  # assemble les slices + synchro « non sauvegardé » (UI et backend)
+│   │   ├── graftState.ts     # type GraftState = union des slices
+│   │   ├── canvasModel.ts    # types de nœuds/liens React Flow, tailles, fabriques, helpers immuables
+│   │   ├── notebookFormat.ts # (dé)sérialisation du `.graft`, migration des anciennes versions
+│   │   ├── projectSnapshot.ts# vues en lecture seule partagées (pages à jour, instantané du projet)
+│   │   ├── unsavedChanges.ts # empreinte « dirty », confirmation avant abandon
+│   │   ├── recentProjects.ts # projets récents (localStorage)
+│   │   ├── sampleCanvas.ts   # canvas d'exemple proposé à la création (schéma → seed → rapport)
+│   │   └── slices/           # un slice par responsabilité
+│   │       ├── projectSlice.ts      # cycle de vie du projet, base de données, schéma, sauvegarde
+│   │       ├── pagesSlice.ts        # pages (onglets) : ajout, renommage, duplication, suppression
+│   │       ├── blocksSlice.ts       # nœuds : blocs SQL, blocs résultat, zones
+│   │       ├── linksSlice.ts        # liens stockés (flow, result) : tracé, légende, inversion
+│   │       ├── executionSlice.ts    # exécution : bloc, chaîne, « jusqu'ici », tout
+│   │       ├── snippetsSlice.ts     # favoris {{nom}}
+│   │       ├── dataTransferSlice.ts # INSERT générés, import .json/.sql
+│   │       └── uiSlice.ts           # toasts, palette, réglages, préférences d'affichage
 │   ├── styles/
-│   │   ├── app.css           # classes de la coquille + composants (issu du wireframe)
+│   │   ├── app.css           # point d'entrée : importe les feuilles ci-dessous
+│   │   ├── base.css · shell.css · canvas.css · links.css · results.css · overlays.css
 │   │   └── tokens/           # design tokens (miroir du DS Claude Design)
-│   │       ├── colors.css    # surfaces, texte, accent, sémantiques (dark + light)
-│   │       ├── typography.css# familles, échelle, graisses
-│   │       ├── spacing.css   # grille 4px, hauteurs, rayons, densité
-│   │       ├── elevation.css # ombres, focus ring, z-index
-│   │       ├── blocks.css    # couleur par type de bloc
-│   │       └── data.css      # couleurs grille de données (null, types, diff)
 │   ├── screens/
-│   │   └── HomeScreen.tsx    # écran d'accueil (connexions, quick connect, récents)
+│   │   └── HomeScreen.tsx    # accueil : créer, ouvrir, reprendre ; cartes des projets récents
 │   ├── components/
-│   │   ├── NewProjectModal.tsx # modale de création de projet (nom, emplacement, moteur, fichier SQLite)
-│   │   ├── CommandPalette.tsx  # barre d'actions ⌘K / Ctrl+K (favoris) — état `paletteOpen` dans le store
-│   │   ├── Toolbar.tsx       # barre du haut : connexion, +Block, Run all, zoom
-│   │   ├── Sidebar.tsx       # explorateur de schéma live (tables/colonnes, recherche, insertion) + liste des blocs
-│   │   ├── SqlEditor.tsx     # CodeMirror 6 SQLite : coloration, autocomplete schéma, gutter, brackets, Mod-Enter
-│   │   ├── PageTabs.tsx      # barre d'onglets de pages (Excel-like) en bas du canvas
-│   │   └── StatusBar.tsx     # barre de statut bas
+│   │   ├── Toolbar.tsx       # barre du haut : projet, base, +Bloc, Zone, Run all, outils, zoom
+│   │   ├── Sidebar.tsx       # schéma (types, PK, FK), favoris, blocs de la page
+│   │   ├── PageTabs.tsx      # onglets de pages
+│   │   ├── StatusBar.tsx     # état de la base, compteurs
+│   │   ├── CommandPalette.tsx       # ⌘K : commandes, aller à un bloc, favoris
+│   │   ├── NewProjectModal.tsx      # création : nom, dossier, base nouvelle/existante, canvas d'exemple
+│   │   ├── ProjectSettingsModal.tsx # renommer, voir/changer la base, fermer le projet
+│   │   ├── Toasts.tsx        # notifications non bloquantes (remplacent alert())
+│   │   ├── SqlEditor.tsx     # CodeMirror 6 : coloration, autocomplétion schéma, ⌘↵ / ⇧⌘↵
+│   │   ├── editorRegistry.ts # registre id→EditorView pour insérer depuis la sidebar / la palette
+│   │   ├── shortcuts.ts      # libellés de raccourcis selon l'OS (⌘ / Ctrl)
+│   │   └── ui/               # primitives : Modal, ContextMenu, TextPrompt
 │   └── canvas/
-│       ├── GraftCanvas.tsx   # <ReactFlow> + dot-grid + Controls/MiniMap + empty state + drag→groupe
-│       ├── SqlBlockNode.tsx  # nœud custom : header (titre éditable, dupliquer, supprimer, Run), éditeur, résultats
-│       ├── ResultBlockNode.tsx # bloc résultat lié (lecture seule) d'un bloc SQL
-│       ├── blockChrome.tsx   # UI partagée bloc SQL / bloc résultat : statut, icônes de vue, pied de résultat
-│       ├── BlockContextMenu.tsx # menu contextuel générique (portail vers <body>)
-│       ├── GroupNode.tsx     # nœud conteneur coloré (parent React Flow) : titre, couleur, resize
-│       ├── editorRegistry.ts # registre id→EditorView pour insérer depuis la sidebar / la palette
-│       ├── useInnerScroll.ts # scroll molette interne au bloc sélectionné (pinch = zoom canvas)
-│       ├── ResultTable.tsx   # conteneur d'un result set : vue table, pagination client, menus cellule/ligne
-│       ├── JsonTreeView.tsx  # vue json : arbre repliable
-│       ├── ChartView.tsx     # vue chart : Recharts (bar/line/area/pie) + config
-│       ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject (colonnes dupliquées suffixées _2…)
-│       ├── orm.ts            # pont relationnel : résultat/JSON imbriqué → INSERT multi-tables
-│       ├── rowSql.ts         # SQL des actions par ligne (UPDATE / DELETE / dupliquer / ouvrir) sur table résolue
-│       └── clipboard.ts      # copie presse-papiers
+│       ├── GraftCanvas.tsx   # <ReactFlow> : nœuds, liens, menus contextuels, suppression clavier, drag→zone
+│       ├── EmptyCanvas.tsx   # aide sur une page vide
+│       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, BlockConnectors, blockChrome, useEditableTitle
+│       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
+│       └── results/          # ResultTable, JsonTreeView, ChartView, useInnerScroll, clipboard
 └── src-tauri/                # backend Rust (Tauri)
     ├── Cargo.toml            # deps Rust (tauri, sqlx, tokio, plugins)
     ├── tauri.conf.json       # config app (fenêtre, bundle, identifier)
@@ -158,7 +176,7 @@ Graft/
         ├── main.rs           # appelle graft_lib::run()
         ├── lib.rs            # Builder Tauri, commandes, garde fermeture/quit si non sauvegardé
         ├── db.rs             # moteur SQLite (execute_sql, introspect_schema) + tests
-        ├── notebook.rs       # E/S fichiers (atomique, .graft only / chemins accordés), projets + tests
+        ├── notebook.rs       # E/S fichiers (atomique, .graft only / chemins accordés), projets, path_exists + tests
         ├── scope.rs          # FileScope : chemins accordés par dialogue pour la session + tests
         └── dialogs.rs        # dialogues natifs côté backend (fichiers, dossier, confirmation)
 ```
@@ -166,7 +184,10 @@ Graft/
 ## Flux de données
 
 ### Exécution d'une requête
-1. L'utilisateur clique **▶ Run** sur un bloc → `runBlock(id)` dans le store.
+1. L'utilisateur clique **▶** sur un bloc (ou ⌘↵) → `runBlock(id)` dans le store
+   (`executionSlice`). Si la base du projet est introuvable (`dbStatus:
+   "missing"`), l'exécution est **refusée** avec un message : on ne laisse pas
+   SQLite créer silencieusement une base vide à la place.
 2. Le store passe le bloc en `running` et appelle la commande Tauri
    `invoke("execute_sql", { dbPath, sql, maxRows: MAX_FETCH_ROWS })`.
 3. Côté Rust (`db.rs`) : ouverture d'**une** connexion `SqliteConnection` sur
@@ -194,36 +215,41 @@ total (`total_rows`) et un drapeau `truncated` affiché dans le pied du bloc
 (« 5000 / 50000 row(s) · truncated »). L'UI pagine ensuite ces lignes (100/page).
 
 ### Projets (création / ouverture / sauvegarde)
-Un **projet** = un fichier `.graft` + une connexion (type + base). Cycle de vie :
+Un **projet** = un fichier `.graft` + une base (type + chemin). Le cycle de vie
+vit dans `projectSlice.ts` :
 
-- **Créer** (`createProject(name, dir, dbType)`) : `create_project_paths` valide
-  le nom (non vide, ni `.`/`..`, ni séparateur de chemin ni caractère interdit
-  sous Windows), **refuse un `.graft` déjà existant** (sinon la première
-  sauvegarde l'écraserait), puis dérive `<dir>/<name>.graft` et `<dir>/<name>.db`
-  (join natif cross-platform) ; le store
-  passe en `canvas` avec un canevas vide, puis **écrit immédiatement le `.graft`**
-  (`save_notebook`) → le projet est persisté dès sa création. La modale propose un
-  emplacement par défaut (`default_project_dir` = `<Documents|Home>/Graft`) et un
-  *Browse* (dialogue dossier).
-- **Sauvegarder** (`saveNotebook()`) : écrit dans le `projectPath` courant **sans
-  dialogue** (le projet a toujours un chemin). L'état d'exécution transitoire
-  (status/result/error) est remis à zéro avant écriture → fichiers diff-friendly.
-  L'écriture est **atomique** (fichier temporaire `<fichier>.tmp` puis `rename`) :
-  un crash ou un disque plein en cours d'écriture laisse l'ancienne version
-  intacte. Une erreur d'écriture est signalée à l'utilisateur.
-- **Ouvrir** : `openProjectByPath(path)` (clic sur un récent) ou
-  `openProjectFromDialog()` (Open file…) lit le JSON via `load_notebook` et
-  reconstruit `name`/`dbType`/`dbPath`/nodes/edges. Si le fichier est illisible,
-  l'entrée est purgée des récents.
-- **Revenir** : `goHome()` garde le projet chargé ; l'accueil affiche alors
-  « ↩ Back to <projet> » (`resumeProject()`).
+- **Créer** (`createProject({ name, directory, dbType, existingDbFile,
+  withSampleCanvas })`) : `create_project_paths` valide le nom (non vide, ni
+  `.`/`..`, ni séparateur ni caractère interdit sous Windows), **refuse un
+  `.graft` déjà existant**, puis dérive `<dir>/<name>.graft` et `<dir>/<name>.db`.
+  La base est soit **nouvelle** (`<name>.db`, créée à l'introspection), soit un
+  **fichier existant** choisi dans la modale. Option **canvas d'exemple**
+  (`sampleCanvas.ts`) : trois blocs liés *Create schema → Seed data → Revenue by
+  customer* pour découvrir les chaînes. Le `.graft` est écrit immédiatement.
+- **Sauvegarder** (`saveProject()`) : écrit dans le `projectPath` courant sans
+  dialogue ; état d'exécution remis à zéro (fichiers diff-friendly) ; écriture
+  **atomique** (`<fichier>.tmp` puis `rename`). Les erreurs arrivent en toast.
+- **Ouvrir** : `openProjectByPath(path)` / `openProjectFromDialog()` ; le JSON
+  passe par `deserializeProject` (migration des anciennes versions). Un fichier
+  illisible est retiré des récents.
+- **Réglages** (`ProjectSettingsModal`, clic sur le nom du projet ou sur la
+  pastille de base) : renommer (`renameProject`), voir l'état de la base,
+  **choisir un autre fichier** (`relinkDatabaseFromDialog`), revérifier,
+  **fermer le projet** (`closeProject`, avec confirmation si non sauvegardé).
+- **Base introuvable** : `refreshSchema` vérifie d'abord l'existence du fichier
+  (`path_exists`). Seule la création de projet peut créer la base
+  (`{ mayCreateDatabase: true }`) ; sinon `dbStatus` passe à `missing`, la
+  pastille de la toolbar devient rouge et les exécutions sont refusées jusqu'au
+  « relink ». `dbStatus` vaut `none` / `ok` / `missing` / `error`.
+- **Revenir** : `goHome()` garde le projet chargé ; l'accueil propose « Back to
+  <projet> » (`resumeProject()`).
 
 ### Modifications non sauvegardées
 Le projet est **« dirty »** quand ce qui serait écrit sur disque diffère de ce
 qui a été sauvegardé ou ouvert en dernier. Plutôt que de marquer chaque action,
 le store compare une **empreinte** (`fingerprint` = `serializeNotebook` en JSON,
-sans `dbSchema`) à celle enregistrée par `markSaved` (création, ouverture,
-sauvegarde). Conséquence : ce que le fichier ne stocke pas — résultats, statut
+sans `dbSchema`) à celle enregistrée par `markProjectSaved` (création,
+ouverture, sauvegarde) — voir `store/unsavedChanges.ts`. Conséquence : ce que le fichier ne stocke pas — résultats, statut
 d'exécution, sélection, viewport — ne rend jamais le projet dirty ; éditer du
 SQL, déplacer/redimensionner un bloc, renommer, changer de vue de résultat,
 oui.
@@ -233,9 +259,10 @@ oui.
   (`confirmDialog` natif, « Discard changes ») avant d'abandonner des
   changements ; refus → rien ne change (`createProject` renvoie `false` et la
   modale reste ouverte).
-- `state.dirty` : même information, **débouncée** (250 ms, `subscribe` sur
-  `nodes`/`edges`/`pages`/`snippets`) pour l'UI — point orange après le nom du
-  projet dans la toolbar, « Save ● », « ↩ Back to <projet> ● » sur l'accueil.
+- `state.isDirty` : même information, **débouncée** (250 ms, `subscribe` sur
+  `nodes`/`edges`/`pages`/`snippets`/nom/base) pour l'UI — point orange après
+  le nom du projet, icône Save mise en avant, « Back to <projet> ● » sur
+  l'accueil.
 - Chaque bascule de `dirty` est poussée au backend (`set_unsaved_changes`) :
   `lib.rs` intercepte **la fermeture de la fenêtre** (`WindowEvent::CloseRequested`)
   et **la sortie de l'app** (`RunEvent::ExitRequested` sans code, ex. ⌘Q sur
@@ -247,8 +274,62 @@ oui.
 ### Projets récents
 Liste persistée dans **`localStorage`** (`graft.recentProjects`, max 12) :
 `{ name, projectPath, dbType, dbPath, modifiedAt }`. Mise à jour (remontée en tête)
-à chaque création / ouverture / sauvegarde. Affichée sur l'accueil, réouvrable au
-clic, supprimable (✕).
+à chaque création / ouverture / sauvegarde. Affichée sur l'accueil sous forme de
+cartes (base, date relative) ; un projet dont le fichier a disparu est signalé
+« File not found » (`path_exists`) ; recherche au-delà de 6 projets ; retrait de
+la liste (✕) sans toucher au fichier.
+
+## Liens entre blocs
+
+Les liens sont **typés** : chaque type a un sens, un tracé et des règles
+(`src/domain/links.ts`, rendu dans `src/canvas/links/`).
+
+| Type | Créé par | Sens | Tracé |
+|------|----------|------|-------|
+| `flow` | l'utilisateur | « la cible s'exécute après la source » | trait plein accent, flèche |
+| `result` | Graft | bloc SQL → son bloc résultat | tirets gris |
+| `dependency` | **déduit du SQL** | la cible utilise un objet créé par la source | pointillés violets + noms des objets |
+
+**Tracer un lien** : chaque bloc SQL porte un connecteur par côté (visible au
+survol). Pendant le glisser, **tout le bloc cible devient zone de dépôt**
+(`BlockConnectors`) : vert si accepté, rouge sinon. Lâcher dans le vide **crée
+un nouveau bloc déjà lié** (`onConnectEnd`). Les connexions sont validées par
+`checkFlowLink` : pas de lien vers soi, pas de doublon, uniquement entre blocs
+SQL, **pas de boucle** (la cible ne doit pas déjà précéder la source). Un refus
+est expliqué dans un toast.
+
+**Tracé flottant** (`floatingGeometry.ts`) : un lien part et arrive sur le côté
+de chaque bloc qui fait face à l'autre (intersection de la droite entre centres
+avec le bord), en courbe de Bézier. Des ancres invisibles restent montées pour
+que React Flow sache toujours rendre les liens.
+
+**Interagir** : clic = sélection (le lien s'épaissit ; sélectionner un bloc met
+aussi ses liens en avant) ; un lien `flow` sélectionné affiche une pastille
+*légende / inverser / supprimer* ; double-clic sur la légende pour l'éditer ;
+**Suppr / Retour arrière** supprime les liens et blocs sélectionnés (les
+cascades passent par `deleteNodes` via `onBeforeDelete`) ; clic droit = menu
+(légende, inverser, lancer la chaîne, supprimer ; pour une dépendance : « en
+faire un lien d'exécution » ou masquer les dépendances).
+
+**Exécution en chaîne** (`executionSlice.ts`) : `runChain(id)` exécute le bloc
+puis tous ses descendants `flow` ; `runUpTo(id)` ses ancêtres puis lui ;
+`runAll()` toute la page. L'ordre est topologique (`orderForExecution`),
+départagé par l'ordre de lecture (haut→bas, gauche→droite). Les blocs en attente
+passent en `queued`, le lien en cours s'anime, et **la chaîne s'arrête à la
+première erreur** (les suivants repassent `idle`, un toast le dit). Raccourci
+éditeur : **⇧⌘↵ / Shift+Ctrl+Entrée**.
+
+**Dépendances détectées** (`sqlObjects.ts`, `dependencies.ts`) : une analyse
+légère (commentaires et chaînes retirés, puis motifs `CREATE TABLE/VIEW/INDEX/
+TRIGGER…`, `FROM`, `JOIN`, `INTO`, `UPDATE`, `REFERENCES`, `ALTER/DROP TABLE`,
+listes `FROM a, b`) relie le bloc qui **crée** un objet aux blocs qui
+l'**utilisent**. Ces liens ne sont **jamais sauvegardés** : ils sont recalculés
+(mémoïsés sur le SQL, pas sur les positions) par `useDependencyLinks`, et masqués
+quand un lien `flow` relie déjà les deux blocs dans le même sens. Affichage
+basculable (toolbar, menu du canvas, palette ; préférence mémorisée). Ce n'est
+pas un parseur : l'analyse sert à **montrer**, jamais à décider d'une action sur
+la base.
+
 
 ### Éditeur SQL & autocomplétion
 - **`src/components/SqlEditor.tsx`** : CodeMirror 6 (dialecte SQLite), coloration
@@ -295,6 +376,7 @@ clic, supprimable (✕).
 | `set_unsaved_changes` | `(dirty: bool)` | reflète l'état « non sauvegardé » pour la garde fermeture/quit |
 | `default_project_dir` | `() -> Result<String, String>` | dossier projet par défaut `<Documents\|Home>/Graft` (créé) |
 | `create_project_paths` | `(dir, name) -> Result<{projectPath, dbPath}, String>` | valide le nom, refuse un projet existant, dérive `.graft`/`.db` (join cross-platform) |
+| `path_exists` | `(path: String) -> bool` | indique seulement si un **fichier** existe (jamais son contenu) : base déplacée/supprimée, projet récent disparu |
 
 > Convention : `db_path`/`sql` côté Rust (snake_case) ↔ `dbPath`/`sql` côté JS
 > (Tauri convertit automatiquement le camelCase en snake_case).
@@ -335,6 +417,13 @@ lire ou écrire n'importe quel fichier du disque.
   fichiers, pas sur le moteur SQL.
 
 ## Format de fichier `.graft`
+
+**Version 6 (actuelle)** — les liens sont **typés** : chaque arête porte
+`kind` (`"flow"` ou `"result"`) et, pour un lien `flow`, une légende
+optionnelle `label`. Les liens `dependency` ne sont jamais écrits (recalculés
+depuis le SQL). Migration à la lecture (`notebookFormat.ts`) : une arête sans
+`kind` vers un bloc résultat devient `result`, toute autre devient `flow` ; une
+arête dont une extrémité n'existe plus est ignorée.
 
 Depuis la **version 4**, le fichier est **paginé** : `pages[]` (onglets type
 Excel), chacune avec ses propres `nodes`/`edges`. Les fichiers v1–v3 (canvas plat
@@ -386,7 +475,7 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
         "height": 320
       }
     }
-  ], "edges": [ { "id": "...", "source": "block-a", "target": "block-b" } ] }]
+  ], "edges": [ { "id": "flow:block-a->block-b", "source": "block-a", "target": "block-b", "kind": "flow", "label": "seed" } ] }]
 }
 ```
 
@@ -409,7 +498,7 @@ l'autocomplétion CodeMirror et la sidebar.
 
 **Blocs favoris / snippets (v5)** — `snippets: Snippet[]` (persistés dans le
 `.graft`). Un favori est référencé par `{{nom}}` dans n'importe quelle requête ;
-`expandSnippets` (`src/store/snippets.ts`) substitue la référence par le SQL du
+`expandSnippets` (`src/domain/snippets.ts`) substitue la référence par le SQL du
 favori **entre parenthèses** (donc utilisable en sous-requête), résout les
 références imbriquées, et laisse intactes les références inconnues ou cycliques
 (garde anti-boucle + profondeur max 10). L'expansion a lieu dans `runBlock`,
@@ -516,7 +605,7 @@ résultat appartiennent à une seule table (vues exclues ; à égalité, la tabl
 ayant exactement ces colonnes, sinon refus « ambiguë »), table avec clé
 primaire déclarée, et **toute** la clé (composite comprise) présente dans le
 résultat. Sinon l'action est grisée et `hint` (infobulle) en donne la raison —
-`BlockContextMenu` utilise `aria-disabled` plutôt que `disabled` pour que
+`ContextMenu` (`components/ui/`) utilise `aria-disabled` plutôt que `disabled` pour que
 l'infobulle reste visible. La clé d'une ligne est comparée avec `sqlEquals`
 (`IS NULL` pour une clé nulle). La duplication omet une clé
 `INTEGER PRIMARY KEY` (alias de rowid, assignée par SQLite) et recopie toute
@@ -550,11 +639,12 @@ Un nœud `group` (`GroupNode.tsx`, data `GroupBlockData { title, color }`) est u
   est convertie entre **absolu** et **relatif au parent** (via
   `getInternalNode(id).internals.positionAbsolute`). `store.reparentNode` applique
   le changement. Déplacer un groupe déplace nativement ses enfants.
-- `store.deleteGroup` supprime le cadre mais **conserve les blocs** (détachés :
+- `deleteNodes` sur une zone supprime le cadre mais **conserve les blocs** (détachés :
   `parentId` retiré, position reconvertie en absolu).
-- La **suppression clavier est désactivée** (`deleteKeyCode={null}`) pour que
-  toutes les suppressions passent par les boutons ✕ (cascades : résultat lié,
-  détachement des enfants).
+- La **suppression clavier** (Suppr / Retour arrière) passe par
+  `onBeforeDelete`, qui confie les nœuds à `deleteNodes` : les cascades
+  (bloc résultat, détachement des enfants d'une zone, liens) s'appliquent donc
+  aussi au clavier.
 - Persistance : chaque nœud sérialise `parentId` (si présent) ; format `.graft`
   **version 3**. Les fichiers v1/v2 restent lisibles (pas de groupe, pas de
   `parentId`).
@@ -703,7 +793,8 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   en v0.3).
 - Seul **SQLite** est branché (Postgres/MySQL en v0.3) — mais `sqlx` est déjà
   choisi pour une API unifiée.
-- Les arêtes entre blocs sont dessinables mais n'ont pas encore de sémantique
-  d'exécution (ordre/dépendances) — à définir avec la granularité des blocs.
-- Les `alert`/`prompt` du webview (messages d'erreur, nom d'un favori) ne sont
-  pas encore remplacés par des dialogues natifs ou des modales de l'app.
+- Les liens ont désormais une sémantique d'exécution (`flow`, chaînes) ; la
+  granularité des blocs reste une question ouverte.
+- La barre de menus native (Fichier / Édition / Affichage) n'est pas encore
+  branchée : les commandes passent par la toolbar, les menus contextuels et la
+  palette ⌘K.

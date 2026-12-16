@@ -36,23 +36,33 @@ pnpm tauri build
 
 ## Using v0.1
 
-1. **Connect SQLite…** — pick (or point at) a `.db`/`.sqlite` file. It's created
-   if missing.
-2. **Add block** — choose a block type; it appears on the canvas.
-3. Edit the SQL and hit **▶ Run** to execute against the connected database.
-   Results (or errors) render inline in the block.
-4. **Save** / **Open** — persist the canvas as a `.graft` JSON file.
+1. **New project**: name it, then create a new SQLite database or point at an
+   existing one. Keep "sample canvas" checked to start with three linked blocks.
+2. **Add blocks**: **+ Block** in the toolbar, or double-click the canvas.
+3. **Link blocks**: drag from a block's edge handle onto another block
+   ("runs after"). Drop on empty canvas to create a linked block.
+4. **Run**: ⌘↵ runs a block, ⇧⌘↵ runs it and everything downstream,
+   **Run all** runs the page in link order. Chains stop at the first error.
+5. **Save** (⌘S) persists the project as a `.graft` JSON file.
+
+See [`docs/guide.md`](docs/guide.md) for the full guide (in French).
 
 ## Layout
 
 ```
 src/                 React frontend
-  canvas/            React Flow canvas, SQL block node, toolbar, result table
-  store/             Zustand store (nodes, edges, db connection, actions)
-  types.ts           Shared domain types
+  domain/            Pure logic, no React: links, SQL dependency detection,
+                     ORM/INSERT generation, result shapes, snippets
+  store/             Zustand store, split into slices (project, pages,
+                     blocks, links, execution, ui…) + .graft (de)serialization
+  canvas/            React Flow canvas: nodes/, links/, results/
+  components/        App shell: toolbar, sidebar, palette, modals, toasts
+  screens/           Home screen
+  styles/            Design tokens + app styles
+  types.ts           Shared file-format types
 src-tauri/src/
   db.rs              SQLite execution engine (execute_sql command)
-  notebook.rs        .graft file save/load commands
+  notebook.rs        .graft file save/load commands, path_exists
   lib.rs             Tauri builder + command registration
 ```
 
