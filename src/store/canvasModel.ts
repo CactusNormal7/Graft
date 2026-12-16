@@ -1,0 +1,170 @@
+/**
+ * The canvas data model: node and link types as React Flow sees them, default
+ * sizes, and the small immutable helpers every store slice shares.
+ */
+import type { Edge, Node } from "@xyflow/react";
+import type { LinkData, LinkKind } from "../domain/links";
+import { makeLinkId } from "../domain/links";
+import type { BlockType, GroupBlockData, ResultBlockData, SqlBlockData } from "../types";
+
+export type SqlNode = Node<SqlBlockData, "sqlBlock">;
+export type ResultNode = Node<ResultBlockData, "resultBlock">;
+export type GroupNode = Node<GroupBlockData, "group">;
+export type AnyNode = SqlNode | ResultNode | GroupNode;
+
+export type LinkEdge = Edge<LinkData, "link">;
+
+/** A page (Excel-like sheet): its own canvas of nodes and links. */
+export interface Page {
+  id: string;
+  name: string;
+  nodes: AnyNode[];
+  edges: LinkEdge[];
+}
+
+export const isSqlNode = (node: AnyNode): node is SqlNode => node.type === "sqlBlock";
+export const isResultNode = (node: AnyNode): node is ResultNode => node.type === "resultBlock";
+export const isGroupNode = (node: AnyNode): node is GroupNode => node.type === "group";
+
+/** Explicit default sizes, so a wide result or a long script scrolls inside
+ *  its block instead of stretching it across the canvas. */
+export const BLOCK_SIZE = { width: 520, height: 300 } as const;
+export const RESULT_BLOCK_SIZE = { width: 640, height: 360 } as const;
+export const GROUP_SIZE = { width: 480, height: 340 } as const;
+
+/** Horizontal gap between a SQL block and its spawned result block. */
+export const RESULT_BLOCK_OFFSET = 60;
+const GRID_GAP = 40;
+const GRID_COLUMNS = 4;
+const GRID_ORIGIN = 80;
+
+export const GROUP_COLORS = ["#6ea8fe", "#4ade80", "#fbbf74", "#f0819b", "#c9a8ff", "#5eead4"];
+
+export const DEFAULT_SQL: Record<BlockType, string> = {
+  query: "SELECT 1 AS hello;",
+  migration: "-- migration\nCREATE TABLE example (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL\n);",
+  procedure: "-- stored procedure",
+  trigger: "-- trigger",
+  view: "CREATE VIEW v_example AS\nSELECT 1 AS value;",
+  script: "-- script",
+};
+
+let idSequence = 0;
+/** Unique id for a node or page created in this session. */
+export function createId(prefix: string): string {
+  idSequence += 1;
+  return `${prefix}-${Date.now().toString(36)}-${idSequence}`;
+}
+
+/** Grid spot for the n-th node (4 columns, then wrap), so new blocks never overlap. */
+export function gridPosition(index: number): { x: number; y: number } {
+  return {
+    x: GRID_ORIGIN + (index % GRID_COLUMNS) * (BLOCK_SIZE.width + GRID_GAP),
+    y: GRID_ORIGIN + Math.floor(index / GRID_COLUMNS) * (BLOCK_SIZE.height + GRID_GAP),
+  };
+}
+
+export function createSqlNode(
+  position: { x: number; y: number },
+  fields: Pick<SqlBlockData, "title" | "blockType" | "sql">,
+): SqlNode {
+  return {
+    id: createId("block"),
+    type: "sqlBlock",
+    position,
+    width: BLOCK_SIZE.width,
+    height: BLOCK_SIZE.height,
+    data: {
+      ...fields,
+      status: "idle",
+      result: null,
+      error: null,
+      width: BLOCK_SIZE.width,
+      height: BLOCK_SIZE.height,
+    },
+  };
+}
+
+export function createLink(
+  kind: LinkKind,
+  source: string,
+  target: string,
+  label?: string,
+): LinkEdge {
+  return {
+    id: makeLinkId(kind, source, target),
+    type: "link",
+    source,
+    target,
+    // Result links follow their block; only the block's own menu removes them.
+    deletable: kind === "flow",
+    data: { kind, ...(label ? { label } : {}) },
+  };
+}
+
+/** Immutably patch the data of one node. */
+export function patchNodeData(
+  nodes: AnyNode[],
+  id: string,
+  patch: Record<string, unknown>,
+): AnyNode[] {
+  return nodes.map((node) =>
+    node.id === id ? ({ ...node, data: { ...node.data, ...patch } } as AnyNode) : node,
+  );
+}
+
+/** React Flow requires a parent to precede its children; it also makes
+ *  groups render behind blocks. */
+export function sortGroupsFirst(nodes: AnyNode[]): AnyNode[] {
+  const groups = nodes.filter(isGroupNode);
+  if (groups.length === 0) return nodes;
+  return [...groups, ...nodes.filter((node) => !isGroupNode(node))];
+}
+
+/** Absolute canvas position of a node (children of a group store a relative one). */
+export function absolutePosition(node: AnyNode, nodes: AnyNode[]): { x: number; y: number } {
+  if (!node.parentId) return node.position;
+  const parent = nodes.find((candidate) => candidate.id === node.parentId);
+  if (!parent) return node.position;
+  const parentPosition = absolutePosition(parent, nodes);
+  return { x: node.position.x + parentPosition.x, y: node.position.y + parentPosition.y };
+}
+
+/** SQL blocks of a page in reading order (top to bottom, then left to right),
+ *  the tie-break order for chain runs. */
+export function sqlBlocksInReadingOrder(nodes: AnyNode[]): SqlNode[] {
+  const ROW_TOLERANCE = 40;
+  return nodes
+    .filter(isSqlNode)
+    .map((node) => ({ node, position: absolutePosition(node, nodes) }))
+    .sort((a, b) => {
+      const sameRow = Math.abs(a.position.y - b.position.y) < ROW_TOLERANCE;
+      return sameRow ? a.position.x - b.position.x : a.position.y - b.position.y;
+    })
+    .map(({ node }) => node);
+}
+
+/** Nudge `desired` diagonally until no block sits on (almost) the same spot,
+ *  so repeatedly adding blocks at the viewport centre fans them out. */
+export function findFreePosition(
+  desired: { x: number; y: number },
+  nodes: AnyNode[],
+): { x: number; y: number } {
+  const CASCADE_STEP = 32;
+  const SAME_SPOT_DISTANCE = 16;
+  const MAX_ATTEMPTS = 50;
+  const occupied = nodes
+    .filter((node) => !isGroupNode(node))
+    .map((node) => absolutePosition(node, nodes));
+  let candidate = desired;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const isTaken = occupied.some(
+      (spot) =>
+        Math.abs(spot.x - candidate.x) < SAME_SPOT_DISTANCE &&
+        Math.abs(spot.y - candidate.y) < SAME_SPOT_DISTANCE,
+    );
+    if (!isTaken) return candidate;
+    candidate = { x: candidate.x + CASCADE_STEP, y: candidate.y + CASCADE_STEP };
+  }
+  return candidate;
+}

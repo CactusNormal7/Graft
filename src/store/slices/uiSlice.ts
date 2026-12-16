@@ -1,0 +1,89 @@
+/** Transient interface state: notifications, open panels, display toggles. */
+import type { SliceCreator } from "../graftState";
+
+export type ToastTone = "info" | "success" | "error";
+
+export interface Toast {
+  id: number;
+  tone: ToastTone;
+  message: string;
+  /** Secondary line, e.g. the raw error returned by the backend. */
+  detail?: string;
+}
+
+export interface UiSlice {
+  toasts: Toast[];
+  notify: (tone: ToastTone, message: string, detail?: string) => void;
+  dismissToast: (id: number) => void;
+
+  isPaletteOpen: boolean;
+  setPaletteOpen: (isOpen: boolean) => void;
+
+  isProjectSettingsOpen: boolean;
+  setProjectSettingsOpen: (isOpen: boolean) => void;
+
+  /** Flow link whose caption is being edited inline, if any. */
+  editingLinkId: string | null;
+  setEditingLinkId: (id: string | null) => void;
+
+  /** Show the links derived from the SQL (block B uses a table block A creates). */
+  showDependencyLinks: boolean;
+  toggleDependencyLinks: () => void;
+}
+
+const TOAST_DURATION_MS = { info: 3500, success: 3500, error: 8000 } as const;
+const PREFERENCES_KEY = "graft.preferences";
+
+interface Preferences {
+  showDependencyLinks: boolean;
+}
+
+function loadPreferences(): Preferences {
+  const defaults: Preferences = { showDependencyLinks: true };
+  try {
+    const stored = localStorage.getItem(PREFERENCES_KEY);
+    return stored ? { ...defaults, ...(JSON.parse(stored) as Partial<Preferences>) } : defaults;
+  } catch {
+    // Unreadable preferences are not worth bothering the user about.
+    return defaults;
+  }
+}
+
+function savePreferences(preferences: Preferences) {
+  try {
+    localStorage.setItem(PREFERENCES_KEY, JSON.stringify(preferences));
+  } catch {
+    // Storage full or unavailable: the toggle still works for this session.
+  }
+}
+
+let toastSequence = 0;
+
+export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
+  toasts: [],
+
+  notify: (tone, message, detail) => {
+    toastSequence += 1;
+    const toast: Toast = { id: toastSequence, tone, message, ...(detail ? { detail } : {}) };
+    set({ toasts: [...get().toasts, toast] });
+    setTimeout(() => get().dismissToast(toast.id), TOAST_DURATION_MS[tone]);
+  },
+
+  dismissToast: (id) => set({ toasts: get().toasts.filter((toast) => toast.id !== id) }),
+
+  isPaletteOpen: false,
+  setPaletteOpen: (isOpen) => set({ isPaletteOpen: isOpen }),
+
+  isProjectSettingsOpen: false,
+  setProjectSettingsOpen: (isOpen) => set({ isProjectSettingsOpen: isOpen }),
+
+  editingLinkId: null,
+  setEditingLinkId: (id) => set({ editingLinkId: id }),
+
+  showDependencyLinks: loadPreferences().showDependencyLinks,
+  toggleDependencyLinks: () => {
+    const showDependencyLinks = !get().showDependencyLinks;
+    savePreferences({ showDependencyLinks });
+    set({ showDependencyLinks });
+  },
+});

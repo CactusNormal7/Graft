@@ -1,0 +1,189 @@
+/**
+ * Running SQL: one block, a chain of linked blocks, or the whole page.
+ * Chains follow flow links (source before target) and stop at the first error,
+ * like a migration run would.
+ */
+import { invoke } from "@tauri-apps/api/core";
+import { findDownstreamBlocks, findUpstreamBlocks, orderForExecution } from "../../domain/links";
+import type { ExecStatus, QueryResult } from "../../types";
+import type { GraftState, SliceCreator } from "../graftState";
+import {
+  RESULT_BLOCK_OFFSET,
+  RESULT_BLOCK_SIZE,
+  createId,
+  createLink,
+  isSqlNode,
+  patchNodeData,
+  sqlBlocksInReadingOrder,
+  BLOCK_SIZE,
+  type ResultNode,
+  type SqlNode,
+} from "../canvasModel";
+import { expandSnippets } from "../../domain/snippets";
+
+export interface ExecutionSlice {
+  /** True while a chain or "Run all" is in progress. */
+  isRunningBatch: boolean;
+  /** Run one block. Resolves to whether it succeeded. */
+  runBlock: (id: string) => Promise<boolean>;
+  /** Run a block, then every block linked after it. */
+  runChain: (id: string) => Promise<void>;
+  /** Run every block linked before a block, then the block itself. */
+  runUpTo: (id: string) => Promise<void>;
+  /** Run every SQL block of the page, in link order then reading order. */
+  runAll: () => Promise<void>;
+}
+
+/** Rows fetched per run. The UI paginates, so shipping a huge result set over
+ *  IPC would be wasted work. */
+const MAX_FETCH_ROWS = 5000;
+const SCHEMA_CHANGING_STATEMENT = /\b(create|alter|drop|rename)\b/i;
+
+type Setter = (partial: Partial<GraftState>) => void;
+
+function flowLinks(state: GraftState) {
+  return state.edges.map((edge) => ({
+    source: edge.source,
+    target: edge.target,
+    kind: edge.data?.kind ?? "flow",
+  }));
+}
+
+function findSqlBlock(state: GraftState, id: string): SqlNode | undefined {
+  const node = state.nodes.find((candidate) => candidate.id === id);
+  return node && isSqlNode(node) ? node : undefined;
+}
+
+/** Create the companion result block (and its link) if the block has none. */
+function ensureResultBlock(get: () => GraftState, set: Setter, block: SqlNode): string {
+  const existingId = block.data.linkedResultId;
+  if (existingId && get().nodes.some((node) => node.id === existingId)) return existingId;
+
+  const blockWidth = block.width ?? block.data.width ?? BLOCK_SIZE.width;
+  const resultBlock: ResultNode = {
+    id: createId("result"),
+    type: "resultBlock",
+    position: { x: block.position.x + blockWidth + RESULT_BLOCK_OFFSET, y: block.position.y },
+    ...(block.parentId ? { parentId: block.parentId } : {}),
+    width: RESULT_BLOCK_SIZE.width,
+    height: RESULT_BLOCK_SIZE.height,
+    data: {
+      sourceId: block.id,
+      sourceTitle: block.data.title,
+      status: "idle",
+      result: null,
+      error: null,
+      width: RESULT_BLOCK_SIZE.width,
+      height: RESULT_BLOCK_SIZE.height,
+    },
+  };
+  set({
+    nodes: [...patchNodeData(get().nodes, block.id, { linkedResultId: resultBlock.id }), resultBlock],
+    edges: [...get().edges, createLink("result", block.id, resultBlock.id)],
+  });
+  return resultBlock.id;
+}
+
+/** Write a run outcome to the block, or to its result block when separated. */
+function writeOutcome(
+  get: () => GraftState,
+  set: Setter,
+  blockId: string,
+  outcome: { status: ExecStatus; result: QueryResult | null; error: string | null },
+) {
+  const block = findSqlBlock(get(), blockId);
+  if (!block) return;
+  const resultBlockId = block.data.emitToBlock ? block.data.linkedResultId : null;
+  if (!resultBlockId) {
+    set({ nodes: patchNodeData(get().nodes, blockId, outcome) });
+    return;
+  }
+  let nodes = patchNodeData(get().nodes, resultBlockId, outcome);
+  // The block keeps its status so its header dot stays meaningful.
+  nodes = patchNodeData(nodes, blockId, { status: outcome.status, error: null, result: null });
+  set({ nodes });
+}
+
+function setStatuses(get: () => GraftState, set: Setter, ids: string[], status: ExecStatus) {
+  let nodes = get().nodes;
+  for (const id of ids) nodes = patchNodeData(nodes, id, { status });
+  set({ nodes });
+}
+
+export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => {
+  /** Run `ids` in order; stop at the first failure and un-queue the rest. */
+  const runSequence = async (ids: string[]) => {
+    if (get().isRunningBatch || ids.length === 0) return;
+    set({ isRunningBatch: true });
+    setStatuses(get, set, ids, "queued");
+    try {
+      for (const [index, id] of ids.entries()) {
+        const succeeded = await get().runBlock(id);
+        if (succeeded) continue;
+        const skipped = ids.slice(index + 1);
+        setStatuses(get, set, skipped, "idle");
+        if (skipped.length > 0) {
+          get().notify("error", `Run stopped: ${skipped.length} block(s) after the failing one were skipped.`);
+        }
+        return;
+      }
+    } finally {
+      set({ isRunningBatch: false });
+    }
+  };
+
+  const readingOrder = () => sqlBlocksInReadingOrder(get().nodes).map((node) => node.id);
+
+  return {
+    isRunningBatch: false,
+
+    runBlock: async (id) => {
+      const block = findSqlBlock(get(), id);
+      if (!block) return false;
+      const { dbPath, dbStatus } = get();
+      if (!dbPath || dbStatus === "missing") {
+        const error = dbPath
+          ? "The database file can't be found. Relink it in the project settings."
+          : "This project has no database.";
+        set({ nodes: patchNodeData(get().nodes, id, { status: "error", error }) });
+        return false;
+      }
+
+      set({ nodes: patchNodeData(get().nodes, id, { status: "running", error: null }) });
+      if (block.data.emitToBlock) {
+        const resultBlockId = ensureResultBlock(get, set, block);
+        set({ nodes: patchNodeData(get().nodes, resultBlockId, { status: "running", error: null }) });
+      }
+
+      try {
+        const result = await invoke<QueryResult>("execute_sql", {
+          dbPath,
+          sql: expandSnippets(block.data.sql, get().snippets),
+          maxRows: MAX_FETCH_ROWS,
+        });
+        writeOutcome(get, set, id, { status: "success", result, error: null });
+        if (SCHEMA_CHANGING_STATEMENT.test(block.data.sql)) void get().refreshSchema();
+        return true;
+      } catch (error) {
+        writeOutcome(get, set, id, { status: "error", result: null, error: String(error) });
+        return false;
+      }
+    },
+
+    runChain: async (id) => {
+      const chain = findDownstreamBlocks(id, flowLinks(get()));
+      const ordered = orderForExecution(readingOrder().filter((blockId) => chain.has(blockId)), flowLinks(get()));
+      await runSequence(ordered);
+    },
+
+    runUpTo: async (id) => {
+      const ancestry = findUpstreamBlocks(id, flowLinks(get()));
+      const ordered = orderForExecution(readingOrder().filter((blockId) => ancestry.has(blockId)), flowLinks(get()));
+      await runSequence(ordered);
+    },
+
+    runAll: async () => {
+      await runSequence(orderForExecution(readingOrder(), flowLinks(get())));
+    },
+  };
+};

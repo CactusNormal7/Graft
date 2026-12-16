@@ -23,7 +23,8 @@ export interface QueryResult {
   truncated?: boolean;
 }
 
-export type ExecStatus = "idle" | "running" | "success" | "error";
+/** `queued`: waiting its turn in a chain run (Run chain / Run all). */
+export type ExecStatus = "idle" | "queued" | "running" | "success" | "error";
 
 /**
  * How the query result is rendered:
@@ -173,11 +174,17 @@ export interface NotebookNode {
   data: SqlBlockData | ResultBlockData | GroupBlockData;
 }
 
-/** A serialized edge. */
+/** A serialized link between two blocks. Dependency links are derived from
+ *  the SQL and never saved, so only `flow` and `result` appear on disk. */
 export interface NotebookEdge {
   id: string;
   source: string;
   target: string;
+  /** v6+. Older files are migrated: an edge into a result block is a
+   *  `result` link, any other edge becomes a `flow` link. */
+  kind?: "flow" | "result";
+  /** v6+: optional caption drawn on a flow link. */
+  label?: string;
 }
 
 /** A serialized page (v4+). */
@@ -192,9 +199,9 @@ export interface NotebookPage {
 export interface NotebookFile {
   /** 1 → original. 2 → linked result blocks + `type` field.
    *  3 → group (container) nodes + `parentId`. 4 → multiple pages.
-   *  5 → cached db schema + snippets.
+   *  5 → cached db schema + snippets. 6 → typed links (`kind`, `label`).
    *  Loader tolerates all versions (v1–v3 = a single implicit page). */
-  version: 1 | 2 | 3 | 4 | 5;
+  version: 1 | 2 | 3 | 4 | 5 | 6;
   name: string;
   dbType: DbType;
   dbPath: string | null;

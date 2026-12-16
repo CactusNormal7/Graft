@@ -1,0 +1,262 @@
+/**
+ * Canvas nodes: SQL blocks, their companion result blocks, and group
+ * containers. Everything that adds, edits, moves or removes a node.
+ */
+import { applyNodeChanges, type NodeChange } from "@xyflow/react";
+import { quoteIdent } from "../../domain/sqlFormat";
+import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
+import type { SliceCreator } from "../graftState";
+import {
+  BLOCK_SIZE,
+  DEFAULT_SQL,
+  GROUP_COLORS,
+  GROUP_SIZE,
+  createId,
+  createSqlNode,
+  findFreePosition,
+  gridPosition,
+  isGroupNode,
+  isResultNode,
+  isSqlNode,
+  patchNodeData,
+  sortGroupsFirst,
+  type AnyNode,
+  type GroupNode,
+  type SqlNode,
+} from "../canvasModel";
+
+type Position = { x: number; y: number };
+
+export interface BlocksSlice {
+  /** Nodes of the active page (see `pagesSlice`). */
+  nodes: AnyNode[];
+  /** Block whose editor last had focus: where sidebar clicks insert text. */
+  focusedBlockId: string | null;
+
+  onNodesChange: (changes: NodeChange<AnyNode>[]) => void;
+  /** Add a SQL block at `position` (or the next free grid spot); returns its id. */
+  addBlock: (blockType: BlockType, position?: Position) => string;
+  /** Add a block with prepared SQL (generated scripts, snippets…); returns its id. */
+  openSqlBlock: (fields: Pick<SqlBlockData, "title" | "blockType" | "sql">, position?: Position) => string;
+  /** `SELECT * FROM table LIMIT 100`, run immediately. */
+  addSelectBlock: (table: string) => void;
+  updateSql: (id: string, sql: string) => void;
+  renameBlock: (id: string, title: string) => void;
+  setBlockType: (id: string, blockType: BlockType) => void;
+  setResultView: (id: string, view: ResultView) => void;
+  setChartConfig: (id: string, config: ChartConfig) => void;
+  /** Route the block's result to a separate, linked result block. */
+  setResultInSeparateBlock: (id: string, isSeparate: boolean) => void;
+  resizeNode: (id: string, width: number, height: number) => void;
+  toggleCollapse: (id: string) => void;
+  duplicateBlock: (id: string) => void;
+  /** Remove nodes with their cascades: a SQL block takes its result block
+   *  along, a group releases its children, links to removed nodes vanish. */
+  deleteNodes: (ids: string[]) => void;
+  setFocusedBlock: (id: string | null) => void;
+
+  addGroup: (position?: Position) => void;
+  renameGroup: (id: string, title: string) => void;
+  setGroupColor: (id: string, color: string) => void;
+  /** Attach a block to a group (or detach it with `parentId` null). */
+  reparentNode: (id: string, parentId: string | null, position: Position) => void;
+}
+
+const SELECT_PREVIEW_LIMIT = 100;
+const DUPLICATE_OFFSET = 40;
+
+function capitalize(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+/** Children of a removed group keep their place on the canvas. */
+function releaseChildren(nodes: AnyNode[], group: AnyNode): AnyNode[] {
+  return nodes.map((node) =>
+    node.parentId === group.id
+      ? ({
+          ...node,
+          parentId: undefined,
+          position: { x: node.position.x + group.position.x, y: node.position.y + group.position.y },
+        } as AnyNode)
+      : node,
+  );
+}
+
+export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
+  const placeNewNode = (position: Position | undefined) => {
+    const nodes = get().nodes;
+    return findFreePosition(position ?? gridPosition(nodes.length), nodes);
+  };
+
+  const addSqlNode = (node: SqlNode) => {
+    set({ nodes: [...get().nodes, node], focusedBlockId: node.id });
+    return node.id;
+  };
+
+  return {
+    nodes: [],
+    focusedBlockId: null,
+
+    onNodesChange: (changes) => set({ nodes: applyNodeChanges(changes, get().nodes) }),
+
+    addBlock: (blockType, position) => {
+      const blockCount = get().nodes.filter(isSqlNode).length;
+      return addSqlNode(
+        createSqlNode(placeNewNode(position), {
+          title: `${capitalize(blockType)} ${blockCount + 1}`,
+          blockType,
+          sql: DEFAULT_SQL[blockType],
+        }),
+      );
+    },
+
+    openSqlBlock: (fields, position) => addSqlNode(createSqlNode(placeNewNode(position), fields)),
+
+    addSelectBlock: (table) => {
+      const id = get().openSqlBlock({
+        title: table,
+        blockType: "query",
+        sql: `SELECT * FROM ${quoteIdent(table)} LIMIT ${SELECT_PREVIEW_LIMIT};`,
+      });
+      void get().runBlock(id);
+    },
+
+    updateSql: (id, sql) => set({ nodes: patchNodeData(get().nodes, id, { sql }) }),
+
+    renameBlock: (id, title) => {
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      let nodes = patchNodeData(get().nodes, id, { title: trimmed });
+      const block = nodes.find((node) => node.id === id);
+      if (block && isSqlNode(block) && block.data.linkedResultId) {
+        nodes = patchNodeData(nodes, block.data.linkedResultId, { sourceTitle: trimmed });
+      }
+      set({ nodes });
+    },
+
+    setBlockType: (id, blockType) => set({ nodes: patchNodeData(get().nodes, id, { blockType }) }),
+
+    setResultView: (id, view) => set({ nodes: patchNodeData(get().nodes, id, { resultView: view }) }),
+
+    setChartConfig: (id, config) => set({ nodes: patchNodeData(get().nodes, id, { chartConfig: config }) }),
+
+    setResultInSeparateBlock: (id, isSeparate) =>
+      set({ nodes: patchNodeData(get().nodes, id, { emitToBlock: isSeparate }) }),
+
+    resizeNode: (id, width, height) =>
+      set({
+        // Stored on the node for React Flow and in data for the project file.
+        nodes: get().nodes.map((node) =>
+          node.id === id
+            ? ({ ...node, width, height, data: { ...node.data, width, height } } as AnyNode)
+            : node,
+        ),
+      }),
+
+    toggleCollapse: (id) =>
+      set({
+        nodes: get().nodes.map((node) => {
+          if (node.id !== id || !isSqlNode(node)) return node;
+          if (node.data.collapsed) {
+            const restoredHeight = node.data.prevHeight;
+            return {
+              ...node,
+              ...(restoredHeight ? { height: restoredHeight } : {}),
+              data: { ...node.data, collapsed: false, height: restoredHeight, prevHeight: undefined },
+            };
+          }
+          // Without a height the node shrinks to its header.
+          return {
+            ...node,
+            height: undefined,
+            data: { ...node.data, collapsed: true, prevHeight: node.data.height, height: undefined },
+          };
+        }),
+      }),
+
+    duplicateBlock: (id) => {
+      const source = get().nodes.find((node) => node.id === id);
+      if (!source || !isSqlNode(source)) return;
+      const copy: SqlNode = {
+        ...source,
+        id: createId("block"),
+        selected: false,
+        position: { x: source.position.x + DUPLICATE_OFFSET, y: source.position.y + DUPLICATE_OFFSET },
+        // Explicit sizes, or React Flow would re-measure the copy against its content.
+        width: source.width ?? source.data.width ?? BLOCK_SIZE.width,
+        ...(source.data.collapsed ? {} : { height: source.height ?? source.data.height ?? BLOCK_SIZE.height }),
+        data: {
+          ...source.data,
+          title: `${source.data.title} (copy)`,
+          status: "idle",
+          result: null,
+          error: null,
+          linkedResultId: null,
+        },
+      };
+      set({ nodes: [...get().nodes, copy] });
+    },
+
+    deleteNodes: (ids) => {
+      const allNodes = get().nodes;
+      const removedIds = new Set(ids);
+      for (const node of allNodes) {
+        if (removedIds.has(node.id) && isSqlNode(node) && node.data.linkedResultId) {
+          removedIds.add(node.data.linkedResultId);
+        }
+      }
+
+      let nodes = allNodes;
+      for (const node of allNodes) {
+        if (!removedIds.has(node.id)) continue;
+        if (isGroupNode(node)) nodes = releaseChildren(nodes, node);
+        if (isResultNode(node) && !removedIds.has(node.data.sourceId)) {
+          nodes = patchNodeData(nodes, node.data.sourceId, { linkedResultId: null, emitToBlock: false });
+        }
+      }
+
+      const focusedBlockId = get().focusedBlockId;
+      set({
+        nodes: nodes.filter((node) => !removedIds.has(node.id)),
+        edges: get().edges.filter((edge) => !removedIds.has(edge.source) && !removedIds.has(edge.target)),
+        focusedBlockId: focusedBlockId && removedIds.has(focusedBlockId) ? null : focusedBlockId,
+      });
+    },
+
+    setFocusedBlock: (id) => set({ focusedBlockId: id }),
+
+    addGroup: (position) => {
+      const groupCount = get().nodes.filter(isGroupNode).length;
+      const group: GroupNode = {
+        id: createId("group"),
+        type: "group",
+        position: position ?? { x: 60 + groupCount * 40, y: 60 + groupCount * 40 },
+        width: GROUP_SIZE.width,
+        height: GROUP_SIZE.height,
+        data: {
+          title: `Group ${groupCount + 1}`,
+          color: GROUP_COLORS[groupCount % GROUP_COLORS.length],
+          width: GROUP_SIZE.width,
+          height: GROUP_SIZE.height,
+        },
+      };
+      set({ nodes: sortGroupsFirst([...get().nodes, group]) });
+    },
+
+    renameGroup: (id, title) => {
+      const trimmed = title.trim();
+      if (trimmed) set({ nodes: patchNodeData(get().nodes, id, { title: trimmed }) });
+    },
+
+    setGroupColor: (id, color) => set({ nodes: patchNodeData(get().nodes, id, { color }) }),
+
+    reparentNode: (id, parentId, position) =>
+      set({
+        nodes: sortGroupsFirst(
+          get().nodes.map((node) =>
+            node.id === id ? ({ ...node, parentId: parentId ?? undefined, position } as AnyNode) : node,
+          ),
+        ),
+      }),
+  };
+};
