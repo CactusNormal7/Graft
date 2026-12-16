@@ -1,146 +1,168 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { ArrowRight, Clock, Database, FileQuestion, FolderOpen, Plus, Search, X } from "lucide-react";
 import { useGraftStore } from "../store/useGraftStore";
 import { NewProjectModal } from "../components/NewProjectModal";
+import { Toasts } from "../components/Toasts";
+import { basename } from "../domain/paths";
 import type { RecentProject } from "../types";
 
-function relativeTime(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const mins = Math.round(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.round(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
+const MINUTE_MS = 60_000;
+const SEARCH_THRESHOLD = 6;
+
+function relativeTime(isoDate: string): string {
+  const minutes = Math.round((Date.now() - new Date(isoDate).getTime()) / MINUTE_MS);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
   const days = Math.round(hours / 24);
-  return days === 1 ? "yesterday" : `${days}d ago`;
+  return days === 1 ? "yesterday" : `${days} days ago`;
 }
 
-/**
- * Home / connect screen. Create a new project (modal: name + location + db type)
- * or reopen a recent one. Recent projects are persisted locally.
- */
-export function HomeScreen() {
-  const recents = useGraftStore((s) => s.recentProjects);
+/** Which recent project files still exist (checked once per list change). */
+function useMissingProjects(projects: RecentProject[]): Set<string> {
+  const [missing, setMissing] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    let isCurrent = true;
+    Promise.all(
+      projects.map(async (project) => ({
+        path: project.projectPath,
+        exists: await invoke<boolean>("path_exists", { path: project.projectPath }).catch(() => true),
+      })),
+    ).then((checks) => {
+      if (isCurrent) setMissing(new Set(checks.filter((check) => !check.exists).map((check) => check.path)));
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [projects]);
+  return missing;
+}
+
+function ProjectCard({ project, isMissing }: { project: RecentProject; isMissing: boolean }) {
   const openProjectByPath = useGraftStore((s) => s.openProjectByPath);
-  const openProjectFromDialog = useGraftStore((s) => s.openProjectFromDialog);
-  const removeRecent = useGraftStore((s) => s.removeRecent);
-  const openProjectName = useGraftStore((s) => (s.projectPath ? s.projectName : null));
-  const dirty = useGraftStore((s) => s.dirty);
-  const resumeProject = useGraftStore((s) => s.resumeProject);
-
-  const [showNew, setShowNew] = useState(false);
-
+  const removeRecentProject = useGraftStore((s) => s.removeRecentProject);
   return (
-    <div className="app-shell">
-      <div className="app-body">
-        {/* Sidebar */}
-        <aside className="sidebar">
-          <div className="toolbar__brand" style={{ marginBottom: "4px" }}>graft</div>
-          <button className="btn-accent" style={{ textAlign: "center" }} onClick={() => setShowNew(true)}>
-            + New project
-          </button>
-          <button className="btn" style={{ textAlign: "center" }} onClick={openProjectFromDialog}>
-            Open file…
-          </button>
-
-          <div className="sep sep--h" />
-          <div className="label">Recent projects</div>
-          <div className="sidebar__scroll">
-            {recents.length === 0 && <span className="text-muted">No projects yet</span>}
-            {recents.map((p) => (
-              <div key={p.projectPath} className="text-xs" style={{ cursor: "pointer", padding: "2px 0" }}
-                onClick={() => openProjectByPath(p.projectPath)} title={p.projectPath}>
-                {p.name}.graft
-              </div>
-            ))}
-          </div>
-          <div className="text-muted">v0.1.0</div>
-        </aside>
-
-        {/* Main */}
-        <main className="home">
-          <div>
-            <div className="text-h">Projects</div>
-            <div className="text-muted" style={{ marginTop: "4px" }}>
-              Create a new project or reopen a recent one.
-            </div>
-          </div>
-
-          <div style={{ display: "flex", gap: "8px" }}>
-            {openProjectName && (
-              <button
-                className="btn"
-                style={{ fontSize: "12px", padding: "7px 20px" }}
-                onClick={resumeProject}
-                title={dirty ? "Back to the open project (unsaved changes)" : "Back to the open project"}
-              >
-                ↩ Back to {openProjectName}
-                {dirty && " ●"}
-              </button>
-            )}
-            <button className="btn-accent" style={{ fontSize: "12px", padding: "7px 20px" }} onClick={() => setShowNew(true)}>
-              + New project
-            </button>
-            <button className="btn" style={{ fontSize: "12px", padding: "7px 20px" }} onClick={openProjectFromDialog}>
-              Open file…
-            </button>
-          </div>
-
-          <div>
-            <div className="label" style={{ marginBottom: "10px" }}>Recent projects</div>
-            <RecentTable recents={recents} onOpen={openProjectByPath} onRemove={removeRecent} />
-          </div>
-        </main>
+    <div
+      className={`project-card${isMissing ? " is-missing" : ""}`}
+      role="button"
+      tabIndex={0}
+      title={project.projectPath}
+      onClick={() => !isMissing && void openProjectByPath(project.projectPath)}
+      onKeyDown={(event) => event.key === "Enter" && !isMissing && void openProjectByPath(project.projectPath)}
+    >
+      <div className="project-card__head">
+        <span className="project-card__name">{project.name}</span>
+        <button
+          className="icon-button icon-button--xs project-card__remove"
+          title="Remove from the list (the file is kept)"
+          onClick={(event) => {
+            event.stopPropagation();
+            removeRecentProject(project.projectPath);
+          }}
+        >
+          <X size={12} />
+        </button>
       </div>
-
-      {showNew && <NewProjectModal onClose={() => setShowNew(false)} />}
+      <div className="project-card__meta">
+        {isMissing ? (
+          <span className="is-warning">
+            <FileQuestion size={12} /> File not found
+          </span>
+        ) : (
+          <span>
+            <Database size={12} /> {project.dbPath ? basename(project.dbPath) : "no database"}
+          </span>
+        )}
+        <span>
+          <Clock size={12} /> {relativeTime(project.modifiedAt)}
+        </span>
+      </div>
     </div>
   );
 }
 
-function RecentTable({
-  recents,
-  onOpen,
-  onRemove,
-}: {
-  recents: RecentProject[];
-  onOpen: (path: string) => void;
-  onRemove: (path: string) => void;
-}) {
-  if (recents.length === 0) {
-    return (
-      <div className="recent">
-        <div className="recent__row" style={{ justifyContent: "center" }}>
-          <span className="text-muted">No recent projects — create one to get started.</span>
-        </div>
-      </div>
+/** Start screen: create, open or resume a project. */
+export function HomeScreen() {
+  const recentProjects = useGraftStore((s) => s.recentProjects);
+  const openProjectFromDialog = useGraftStore((s) => s.openProjectFromDialog);
+  const openProjectName = useGraftStore((s) => (s.projectPath ? s.projectName : null));
+  const isDirty = useGraftStore((s) => s.isDirty);
+  const resumeProject = useGraftStore((s) => s.resumeProject);
+  const missingProjects = useMissingProjects(recentProjects);
+
+  const [isCreating, setCreating] = useState(false);
+  const [query, setQuery] = useState("");
+  const visibleProjects = useMemo(() => {
+    const normalized = query.trim().toLowerCase();
+    return recentProjects.filter(
+      (project) =>
+        !normalized ||
+        project.name.toLowerCase().includes(normalized) ||
+        project.projectPath.toLowerCase().includes(normalized),
     );
-  }
+  }, [recentProjects, query]);
 
   return (
-    <div className="recent">
-      <div className="recent__head">
-        <span style={{ flex: 2 }}>Name</span>
-        <span style={{ flex: 1 }}>Type</span>
-        <span style={{ flex: 1 }}>Modified</span>
-        <span style={{ width: "110px" }} />
+    <div className="home">
+      <div className="home__content">
+        <header className="home__hero">
+          <div className="brand">
+            <span className="brand__mark" />
+            graft
+          </div>
+          <h1 className="home__title">Your database, mapped.</h1>
+          <p className="home__subtitle">
+            Lay out migrations, procedures and queries on a canvas, link them, and run them as chains.
+          </p>
+          <div className="home__actions">
+            <button className="button button--primary button--large" onClick={() => setCreating(true)}>
+              <Plus size={16} /> New project
+            </button>
+            <button className="button button--large" onClick={() => void openProjectFromDialog()}>
+              <FolderOpen size={16} /> Open…
+            </button>
+            {openProjectName && (
+              <button className="button button--large button--ghost" onClick={resumeProject}>
+                Back to {openProjectName}
+                {isDirty && <span className="unsaved-dot" />}
+                <ArrowRight size={16} />
+              </button>
+            )}
+          </div>
+        </header>
+
+        <section className="home__recents">
+          <div className="home__recents-header">
+            <h2 className="home__section-title">Recent projects</h2>
+            {recentProjects.length > SEARCH_THRESHOLD && (
+              <div className="search-field">
+                <Search size={13} />
+                <input placeholder="Search projects" value={query} onChange={(event) => setQuery(event.target.value)} />
+              </div>
+            )}
+          </div>
+          {recentProjects.length === 0 ? (
+            <div className="home__empty">
+              No project yet. Create one: Graft can start you with a small sample canvas.
+            </div>
+          ) : (
+            <div className="project-grid">
+              {visibleProjects.map((project) => (
+                <ProjectCard
+                  key={project.projectPath}
+                  project={project}
+                  isMissing={missingProjects.has(project.projectPath)}
+                />
+              ))}
+            </div>
+          )}
+        </section>
       </div>
-      {recents.map((p) => (
-        <div className="recent__row" key={p.projectPath}>
-          <span className="text-sm" style={{ flex: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={p.projectPath}>
-            {p.name}.graft
-          </span>
-          <span className="text-xs" style={{ flex: 1 }}>{p.dbType}</span>
-          <span className="text-muted" style={{ flex: 1 }}>{relativeTime(p.modifiedAt)}</span>
-          <span style={{ display: "flex", gap: "4px", width: "110px", justifyContent: "flex-end" }}>
-            <button className="btn" style={{ fontSize: "10px", padding: "2px 8px" }} onClick={() => onOpen(p.projectPath)}>
-              Open
-            </button>
-            <button className="btn" style={{ fontSize: "10px", padding: "2px 8px" }} title="Remove from list" onClick={() => onRemove(p.projectPath)}>
-              ✕
-            </button>
-          </span>
-        </div>
-      ))}
+
+      {isCreating && <NewProjectModal onClose={() => setCreating(false)} />}
+      <Toasts />
     </div>
   );
 }

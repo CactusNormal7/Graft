@@ -1,0 +1,300 @@
+/* =============================================================================
+   GRAFT — Query results: table, JSON tree, chart and pager (inside blocks).
+   ============================================================================= */
+
+/* ---------------------------------------------------------------------------
+   Result table
+   --------------------------------------------------------------------------- */
+/* Result column: scrollable body + pinned pager. */
+.result-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+.result-view__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.result-table {
+  border-collapse: collapse;
+  /* Size to content (cells are nowrap) but never narrower than the block, so a
+     many-column result scrolls horizontally inside the result area instead
+     of stretching the node. */
+  width: max-content;
+  min-width: 100%;
+  font-size: var(--text-sm);
+}
+
+.result-table th,
+.result-table td {
+  padding: 4px 6px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--panel-2);
+}
+
+.result-table th {
+  background: var(--data-header-bg);
+  color: var(--data-header-text);
+  position: sticky;
+  top: 0;
+  font-weight: var(--weight-regular);
+  font-size: var(--text-xs);
+}
+
+.result-table tbody tr:nth-child(even) {
+  background: var(--data-stripe-bg);
+}
+
+.result-table td.is-number { color: var(--data-number-text); }
+.result-table td.is-null em { color: var(--data-null-text); font-style: italic; }
+
+.result-table th.result-table__rownum,
+.result-table td.result-table__rownum {
+  color: var(--muted-2);
+  background: var(--data-header-bg);
+  text-align: right;
+  padding: 4px 8px;
+  border-right: 1px solid var(--panel-2);
+  user-select: none;
+  font-size: var(--text-xs);
+}
+
+.result-table tbody tr:hover td:not(.result-table__rownum) {
+  background: var(--panel-2);
+}
+
+/* ---------------------------------------------------------------------------
+   Result — JSON tree view (fold/unfold) + shared JSON token colors
+   --------------------------------------------------------------------------- */
+.json-key { color: var(--accent-text); }
+.json-string { color: var(--data-string-text); }
+.json-number { color: var(--data-number-text); }
+.json-bool { color: var(--data-bool-text); }
+.json-null { color: var(--data-null-text); font-style: italic; }
+.json-punct { color: var(--muted); }
+
+.jsonx {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font-family: var(--font-mono);
+  font-size: var(--mono-size-sm);
+}
+
+.jsonx__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--panel-2);
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 1;
+}
+
+.jsonx__tbtn {
+  padding: 1px 6px;
+  font-size: var(--text-xs);
+}
+
+.jsonx__body {
+  padding: 4px 0 6px;
+  line-height: 1.55;
+}
+
+.jsonx-row {
+  display: flex;
+  align-items: baseline;
+  white-space: pre;
+  color: var(--text-2);
+}
+
+.jsonx-row:hover {
+  background: var(--data-hover-bg);
+}
+
+.jsonx-caret {
+  flex: 0 0 auto;
+  /* Center the glyph in its box instead of sitting on the text baseline —
+     baseline alignment made the caret look offset against the mono text. */
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  margin-right: 2px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--muted-2);
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.jsonx-caret--empty {
+  cursor: default;
+  visibility: hidden;
+}
+
+.jsonx-collapsed {
+  background: none;
+  border: none;
+  padding: 0 6px;
+  margin: 0 2px;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.jsonx-collapsed:hover {
+  background: var(--panel-2);
+  color: var(--text-2);
+}
+
+/* ---------------------------------------------------------------------------
+   Result — pagination bar (client-side paging of rows / nested groups)
+   --------------------------------------------------------------------------- */
+.result-pager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  font-size: var(--text-xs);
+  /* A plain flex row after the scrolling body — always the last line of the
+     result area, never overlapping the rows. */
+  flex: 0 0 auto;
+}
+
+.result-pager__btn {
+  padding: 0 8px;
+  line-height: 1.6;
+}
+
+.result-pager__range { color: var(--text-2); }
+
+.result-pager__size {
+  margin-left: auto;
+  background: var(--panel-2);
+  color: var(--text-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  padding: 1px 4px;
+}
+
+.result-pager__unit { user-select: none; }
+
+/* ---------------------------------------------------------------------------
+   Result — chart view (bar / line / area / pie)
+   --------------------------------------------------------------------------- */
+.result-chart {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.result-chart__cfg {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.result-chart__lbl {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-wide);
+}
+
+.result-chart__sel {
+  background: var(--panel);
+  color: var(--text-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  padding: 1px 4px;
+}
+
+.result-chart__ys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.result-chart__chip {
+  background: var(--panel);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  padding: 1px 8px;
+  cursor: pointer;
+  font-family: var(--font-mono);
+}
+
+.result-chart__chip:hover { color: var(--text-2); border-color: var(--border-2); }
+
+.result-chart__chip.is-on {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* Fill whatever height the block gives us rather than a fixed 240px (which
+   overflowed inside a normal-sized block). The min-height keeps the responsive
+   container from ever computing a zero height. */
+.result-chart__area {
+  flex: 1 1 auto;
+  min-height: 170px;
+  padding: 6px 4px 4px;
+}
+
+.result-chart__note {
+  font-size: var(--text-xs);
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.result-chart__empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+
+/* Small buttons inside result views (pager, JSON toolbar). */
+.chip-button {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+.chip-button:hover:not(:disabled) {
+  background: var(--panel-3);
+  color: var(--text);
+}

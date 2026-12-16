@@ -1,144 +1,161 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Database, FolderOpen, Sparkles } from "lucide-react";
 import { pickDirectory, pickSqliteFile } from "../native";
 import { useGraftStore } from "../store/useGraftStore";
 import type { DbType } from "../types";
+import { Modal } from "./ui/Modal";
 
-const DB_TYPES: { value: DbType; label: string; enabled: boolean }[] = [
-  { value: "sqlite", label: "SQLite", enabled: true },
-  { value: "postgres", label: "PostgreSQL", enabled: false },
-  { value: "mysql", label: "MySQL", enabled: false },
+const ENGINES: { value: DbType; label: string; isAvailable: boolean }[] = [
+  { value: "sqlite", label: "SQLite", isAvailable: true },
+  { value: "postgres", label: "PostgreSQL", isAvailable: false },
+  { value: "mysql", label: "MySQL", isAvailable: false },
 ];
 
-/** Modal to create a new project: name + location (default) + DB type. */
+type DatabaseChoice = "new" | "existing";
+
+/** Create a project: name, folder, database (new or existing), starter canvas. */
 export function NewProjectModal({ onClose }: { onClose: () => void }) {
   const createProject = useGraftStore((s) => s.createProject);
+  const notify = useGraftStore((s) => s.notify);
 
-  const [name, setName] = useState("untitled");
-  const [location, setLocation] = useState("");
-  const [dbType, setDbType] = useState<DbType>("sqlite");
-  /** Explicit SQLite file; empty = create <name>.db next to the project. */
-  const [dbFile, setDbFile] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState("my-database");
+  const [directory, setDirectory] = useState("");
+  const [databaseChoice, setDatabaseChoice] = useState<DatabaseChoice>("new");
+  const [existingDbFile, setExistingDbFile] = useState("");
+  const [withSampleCanvas, setWithSampleCanvas] = useState(true);
+  const [isCreating, setCreating] = useState(false);
 
-  // Resolve the default location (~/Documents/Graft) on mount.
   useEffect(() => {
     invoke<string>("default_project_dir")
-      .then(setLocation)
-      .catch((e) => console.error("default_project_dir:", e));
-  }, []);
+      .then(setDirectory)
+      .catch((error) => notify("error", "Could not find a default project folder.", String(error)));
+  }, [notify]);
 
-  const browse = async () => {
-    const dir = await pickDirectory();
-    if (dir) setLocation(dir);
-  };
+  const trimmedName = name.trim();
+  const isUsingExisting = databaseChoice === "existing";
+  const canCreate =
+    trimmedName.length > 0 && directory.length > 0 && (!isUsingExisting || existingDbFile.length > 0) && !isCreating;
 
-  const browseDbFile = async () => {
+  const chooseExistingFile = async () => {
     const file = await pickSqliteFile();
-    if (file) setDbFile(file);
+    if (!file) return;
+    setExistingDbFile(file);
+    setDatabaseChoice("existing");
+    // An existing database usually has its own schema: don't add sample tables.
+    setWithSampleCanvas(false);
   };
-
-  const safeName = name.trim();
-  const canCreate = safeName.length > 0 && location.length > 0 && !busy;
 
   const submit = async () => {
     if (!canCreate) return;
-    setBusy(true);
+    setCreating(true);
     try {
-      const created = await createProject(
-        safeName,
-        location,
-        dbType,
-        dbType === "sqlite" ? dbFile : null,
-      );
-      // Not created = the user kept their unsaved changes: stay on the modal.
-      if (created) onClose();
-      else setBusy(false);
-    } catch (e) {
-      console.error("createProject:", e);
-      alert(`Could not create project:\n${String(e)}`);
-      setBusy(false);
+      const isCreated = await createProject({
+        name: trimmedName,
+        directory,
+        dbType: "sqlite",
+        existingDbFile: isUsingExisting ? existingDbFile : null,
+        withSampleCanvas,
+      });
+      if (isCreated) onClose();
+    } catch (error) {
+      notify("error", "Could not create the project.", String(error));
+    } finally {
+      setCreating(false);
     }
   };
 
   return (
-    <div className="modal-overlay" onMouseDown={onClose}>
-      <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="modal__title">New project</div>
+    <Modal
+      title="New project"
+      subtitle="A project is a canvas of SQL blocks bound to one database."
+      onClose={onClose}
+      width="wide"
+      footer={
+        <>
+          <button className="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="button button--primary" disabled={!canCreate} onClick={() => void submit()}>
+            {isCreating ? "Creating…" : "Create project"}
+          </button>
+        </>
+      }
+    >
+      <label className="field">
+        <span className="field__label">Name</span>
+        <input
+          className="input"
+          value={name}
+          autoFocus
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => event.key === "Enter" && void submit()}
+        />
+      </label>
 
-        <div className="field">
-          <label className="label">Project name</label>
-          <input
-            className="input"
-            value={name}
-            autoFocus
-            onChange={(e) => setName(e.currentTarget.value)}
-            onKeyDown={(e) => e.key === "Enter" && submit()}
-          />
+      <div className="field">
+        <span className="field__label">Folder</span>
+        <div className="input-with-button">
+          <input className="input" value={directory} onChange={(event) => setDirectory(event.target.value)} />
+          <button
+            className="button"
+            onClick={async () => {
+              const picked = await pickDirectory();
+              if (picked) setDirectory(picked);
+            }}
+          >
+            <FolderOpen size={14} /> Browse
+          </button>
         </div>
+        {trimmedName && directory && <span className="field__hint">Saved as {trimmedName}.graft in this folder.</span>}
+      </div>
 
-        <div className="field">
-          <label className="label">Location</label>
-          <div style={{ display: "flex", gap: "6px" }}>
-            <input
-              className="input"
-              style={{ flex: 1 }}
-              value={location}
-              onChange={(e) => setLocation(e.currentTarget.value)}
-            />
-            <button className="btn" onClick={browse}>Browse…</button>
-          </div>
-          {safeName && location && (
-            <div className="text-muted" style={{ marginTop: "4px" }}>
-              → {location}/{safeName}.graft
-            </div>
-          )}
+      <div className="field">
+        <span className="field__label">Engine</span>
+        <div className="segmented segmented--large">
+          {ENGINES.map((engine) => (
+            <button
+              key={engine.value}
+              className={`segmented__option${engine.value === "sqlite" ? " is-active" : ""}`}
+              disabled={!engine.isAvailable}
+              title={engine.isAvailable ? undefined : "Coming in the next release"}
+            >
+              {engine.label}
+              {!engine.isAvailable && <span className="soon-tag">soon</span>}
+            </button>
+          ))}
         </div>
+      </div>
 
-        <div className="field">
-          <label className="label">Database type</label>
-          <div className="radio-group">
-            {DB_TYPES.map((t) => (
-              <button
-                key={t.value}
-                className={`radio ${dbType === t.value ? "radio--on" : ""}`}
-                disabled={!t.enabled}
-                title={t.enabled ? "" : "Available in v0.3"}
-                onClick={() => t.enabled && setDbType(t.value)}
-              >
-                {t.label}
-                {!t.enabled && <span className="text-muted"> · v0.3</span>}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {dbType === "sqlite" && (
-          <div className="field">
-            <label className="label">Database file (SQLite)</label>
-            <div style={{ display: "flex", gap: "6px" }}>
-              <input
-                className="input"
-                style={{ flex: 1 }}
-                value={dbFile}
-                placeholder={safeName ? `Default: ${safeName}.db (created in location)` : "Default: <name>.db"}
-                onChange={(e) => setDbFile(e.currentTarget.value)}
-              />
-              <button className="btn" onClick={browseDbFile}>Browse…</button>
-            </div>
-            <div className="text-muted" style={{ marginTop: "4px" }}>
-              Pick an existing <code>.db</code>/<code>.sqlite</code> file, or leave empty to create a new one. Missing files are created on first query.
-            </div>
-          </div>
-        )}
-
-        <div className="modal__actions">
-          <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn-accent" disabled={!canCreate} onClick={submit}>
-            {busy ? "Creating…" : "Create project"}
+      <div className="field">
+        <span className="field__label">Database</span>
+        <div className="choice-cards">
+          <button
+            className={`choice-card${databaseChoice === "new" ? " is-active" : ""}`}
+            onClick={() => setDatabaseChoice("new")}
+          >
+            <Sparkles size={16} />
+            <span className="choice-card__title">Create a new database</span>
+            <span className="choice-card__text">{trimmedName || "name"}.db, next to the project file</span>
+          </button>
+          <button
+            className={`choice-card${isUsingExisting ? " is-active" : ""}`}
+            onClick={() => (existingDbFile ? setDatabaseChoice("existing") : void chooseExistingFile())}
+          >
+            <Database size={16} />
+            <span className="choice-card__title">Use an existing file</span>
+            <span className="choice-card__text">{existingDbFile || "Pick a .db / .sqlite file…"}</span>
           </button>
         </div>
       </div>
-    </div>
+
+      <label className="checkbox">
+        <input type="checkbox" checked={withSampleCanvas} onChange={(event) => setWithSampleCanvas(event.target.checked)} />
+        <span>
+          Start with a sample canvas
+          <span className="field__hint">Three linked blocks (create tables → seed → report) to see how chains run.</span>
+        </span>
+      </label>
+    </Modal>
   );
 }

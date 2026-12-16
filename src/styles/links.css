@@ -1,0 +1,155 @@
+/* =============================================================================
+   GRAFT — Links between blocks. One look per meaning:
+   - flow       : solid accent line, arrow — "runs after" (Run chain)
+   - result     : short dashed grey line — block → its result block
+   - dependency : dotted violet line — detected from the SQL ("uses")
+   ============================================================================= */
+
+.link-markers {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.link-marker path {
+  fill: var(--link-flow);
+}
+
+.link-marker--result path {
+  fill: var(--link-result);
+}
+
+.link-marker--dependency path {
+  fill: var(--link-dependency);
+}
+
+.react-flow__edge-path.link-path {
+  fill: none;
+  stroke-linecap: round;
+  transition: stroke-width 120ms, opacity 120ms;
+}
+
+.link-path--flow {
+  stroke: var(--link-flow);
+  stroke-width: 2;
+}
+
+.link-path--result {
+  stroke: var(--link-result);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 5;
+}
+
+.link-path--dependency {
+  stroke: var(--link-dependency);
+  stroke-width: 1.5;
+  stroke-dasharray: 1 6;
+  opacity: 0.65;
+}
+
+.react-flow__edge:hover .link-path,
+.link-path.is-highlighted {
+  stroke-width: 3;
+  opacity: 1;
+}
+
+.link-path--flow.is-highlighted {
+  filter: drop-shadow(0 0 4px var(--link-flow-glow));
+}
+
+/* Data flowing while the chain runs. */
+.link-path.is-running {
+  stroke-dasharray: 8 6;
+  animation: link-flow 0.6s linear infinite;
+}
+
+@keyframes link-flow {
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+
+/* ---- Caption / toolbar pill -------------------------------------------------- */
+
+.link-label {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-full);
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  font-size: var(--text-sm);
+  pointer-events: all;
+  white-space: nowrap;
+}
+
+.link-label--flow {
+  border-color: color-mix(in srgb, var(--link-flow) 45%, var(--border));
+  color: var(--accent-text);
+}
+
+.link-label--dependency {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--link-dependency) 45%, var(--border));
+  color: var(--link-dependency);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  opacity: 0.8;
+}
+
+.link-label.is-highlighted {
+  opacity: 1;
+  box-shadow: var(--shadow-md);
+}
+
+.link-label__actions {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.link-label__text + .link-label__actions {
+  margin-left: 2px;
+  padding-left: 4px;
+  border-left: 1px solid var(--border);
+}
+
+.link-label__input {
+  width: 140px;
+  border: none;
+  outline: none;
+  background: transparent;
+}
+
+/* ---- Link being drawn ---------------------------------------------------------- */
+
+.connection-preview__path {
+  fill: none;
+  stroke: var(--link-flow);
+  stroke-width: 2;
+  stroke-dasharray: 6 5;
+}
+
+.connection-preview__tip {
+  fill: var(--link-flow);
+}
+
+.connection-preview.is-valid .connection-preview__path {
+  stroke: var(--success);
+  stroke-dasharray: none;
+}
+
+.connection-preview.is-valid .connection-preview__tip {
+  fill: var(--success);
+}
+
+.connection-preview.is-invalid .connection-preview__path {
+  stroke: var(--error);
+}
+
+.connection-preview.is-invalid .connection-preview__tip {
+  fill: var(--error);
+}

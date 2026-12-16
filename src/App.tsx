@@ -7,28 +7,37 @@ import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { PageTabs } from "./components/PageTabs";
 import { CommandPalette } from "./components/CommandPalette";
+import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
+import { Toasts } from "./components/Toasts";
+import { isModKey } from "./components/shortcuts";
 import { GraftCanvas } from "./canvas/GraftCanvas";
+
+/** ⌘S saves and ⌘K opens the palette, even from inside a block editor. */
+function useGlobalShortcuts(isActive: boolean) {
+  useEffect(() => {
+    if (!isActive) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isModKey(event)) return;
+      const key = event.key.toLowerCase();
+      if (key === "s") {
+        event.preventDefault();
+        void useGraftStore.getState().saveProject();
+      } else if (key === "k") {
+        event.preventDefault();
+        const { isPaletteOpen, setPaletteOpen } = useGraftStore.getState();
+        setPaletteOpen(!isPaletteOpen);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isActive]);
+}
 
 function App() {
   const view = useGraftStore((s) => s.view);
-  const saveNotebook = useGraftStore((s) => s.saveNotebook);
+  useGlobalShortcuts(view === "canvas");
 
-  // ⌘S / Ctrl+S saves the open project (also from inside a block editor).
-  useEffect(() => {
-    if (view !== "canvas") return;
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        void saveNotebook();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [view, saveNotebook]);
-
-  if (view === "home") {
-    return <HomeScreen />;
-  }
+  if (view === "home") return <HomeScreen />;
 
   return (
     <ReactFlowProvider>
@@ -36,11 +45,15 @@ function App() {
         <Toolbar />
         <div className="app-body">
           <Sidebar />
-          <GraftCanvas />
+          <main className="workspace">
+            <GraftCanvas />
+            <PageTabs />
+          </main>
         </div>
-        <PageTabs />
         <StatusBar />
         <CommandPalette />
+        <ProjectSettingsModal />
+        <Toasts />
       </div>
     </ReactFlowProvider>
   );

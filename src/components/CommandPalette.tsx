@@ -1,121 +1,169 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useReactFlow } from "@xyflow/react";
+import { Boxes, Command, FileInput, House, Link2, Play, Save, Settings, Star } from "lucide-react";
 import { useGraftStore } from "../store/useGraftStore";
+import { isSqlNode } from "../store/canvasModel";
+import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
+import { shortcutLabel } from "./shortcuts";
 
-/**
- * ⌘K / Ctrl+K action bar. For now it only searches saved favorite blocks:
- * pick one to insert a `{{name}}` reference into the focused block, or to drop
- * its SQL into a brand-new block when nothing is focused.
- */
-export function CommandPalette() {
+interface PaletteEntry {
+  id: string;
+  section: "Commands" | "Blocks" | "Favorites";
+  label: string;
+  detail?: string;
+  icon: ReactNode;
+  run: () => void;
+}
+
+const MAX_SQL_PREVIEW = 70;
+const ICON_SIZE = 14;
+
+function sqlPreview(sql: string): string {
+  return sql.replace(/\s+/g, " ").trim().slice(0, MAX_SQL_PREVIEW);
+}
+
+/** Everything the palette can do, in display order. */
+function usePaletteEntries(): PaletteEntry[] {
+  const nodes = useGraftStore((s) => s.nodes);
   const snippets = useGraftStore((s) => s.snippets);
   const focusedBlockId = useGraftStore((s) => s.focusedBlockId);
-  const insertSnippetRef = useGraftStore((s) => s.insertSnippetRef);
-  const addBlockFromSnippet = useGraftStore((s) => s.addBlockFromSnippet);
+  const { fitView } = useReactFlow();
+  const actions = useGraftStore.getState;
 
-  const open = useGraftStore((s) => s.paletteOpen);
-  const setOpen = useGraftStore((s) => s.setPaletteOpen);
+  return useMemo(() => {
+    const commands: PaletteEntry[] = [
+      ...BLOCK_TYPES.map((blockType) => ({
+        id: `new-${blockType}`,
+        section: "Commands" as const,
+        label: `New ${BLOCK_TYPE_LABEL[blockType].toLowerCase()} block`,
+        icon: <span className={`type-dot type-dot--${blockType}`} />,
+        run: () => void actions().addBlock(blockType),
+      })),
+      { id: "new-zone", section: "Commands", label: "New zone", icon: <Boxes size={ICON_SIZE} />, run: () => actions().addGroup() },
+      { id: "run-all", section: "Commands", label: "Run all blocks", icon: <Play size={ICON_SIZE} />, run: () => void actions().runAll() },
+      {
+        id: "toggle-dependencies",
+        section: "Commands",
+        label: "Show / hide detected dependencies",
+        icon: <Link2 size={ICON_SIZE} />,
+        run: () => actions().toggleDependencyLinks(),
+      },
+      { id: "import", section: "Commands", label: "Import .sql or .json…", icon: <FileInput size={ICON_SIZE} />, run: () => void actions().importDataFile() },
+      { id: "save", section: "Commands", label: "Save project", detail: shortcutLabel("Mod+S"), icon: <Save size={ICON_SIZE} />, run: () => void actions().saveProject() },
+      {
+        id: "settings",
+        section: "Commands",
+        label: "Project settings…",
+        icon: <Settings size={ICON_SIZE} />,
+        run: () => actions().setProjectSettingsOpen(true),
+      },
+      { id: "home", section: "Commands", label: "Go to projects", icon: <House size={ICON_SIZE} />, run: () => actions().goHome() },
+    ];
+
+    const blocks: PaletteEntry[] = nodes.filter(isSqlNode).map((block) => ({
+      id: `block-${block.id}`,
+      section: "Blocks",
+      label: block.data.title,
+      detail: sqlPreview(block.data.sql),
+      icon: <span className={`type-dot type-dot--${block.data.blockType}`} />,
+      run: () => {
+        actions().setFocusedBlock(block.id);
+        void fitView({ nodes: [{ id: block.id }], duration: 300, maxZoom: 1.1, padding: 0.4 });
+      },
+    }));
+
+    const favorites: PaletteEntry[] = snippets.map((snippet) => ({
+      id: `snippet-${snippet.id}`,
+      section: "Favorites",
+      label: `{{${snippet.name}}}`,
+      detail: focusedBlockId ? "insert reference" : "open as a block",
+      icon: <Star size={ICON_SIZE} className="is-favorite" />,
+      run: () =>
+        focusedBlockId ? actions().insertSnippetReference(snippet.id) : actions().addBlockFromSnippet(snippet.id),
+    }));
+
+    return [...commands, ...blocks, ...favorites];
+  }, [nodes, snippets, focusedBlockId, fitView, actions]);
+}
+
+/** ⌘K / Ctrl+K: run a command, jump to a block, or use a favorite. */
+export function CommandPalette() {
+  const isOpen = useGraftStore((s) => s.isPaletteOpen);
+  const setPaletteOpen = useGraftStore((s) => s.setPaletteOpen);
+  const entries = usePaletteEntries();
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Global shortcut.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setOpen(!useGraftStore.getState().paletteOpen);
-      } else if (e.key === "Escape") {
-        setOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [setOpen]);
-
-  // Start from a clean search every time the palette opens, however it was
-  // opened (shortcut or toolbar button).
-  useEffect(() => {
-    if (!open) return;
+    if (!isOpen) return;
     setQuery("");
-    setActive(0);
+    setActiveIndex(0);
     inputRef.current?.focus();
-  }, [open]);
+  }, [isOpen]);
 
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = q
-      ? snippets.filter(
-          (s) =>
-            s.name.toLowerCase().includes(q) || s.sql.toLowerCase().includes(q),
-        )
-      : snippets;
-    return [...list].sort((a, b) => a.name.localeCompare(b.name));
-  }, [snippets, query]);
+  const matches = useMemo(() => {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return entries.filter((entry) => {
+      const haystack = `${entry.label} ${entry.detail ?? ""} ${entry.section}`.toLowerCase();
+      return words.every((word) => haystack.includes(word));
+    });
+  }, [entries, query]);
 
-  if (!open) return null;
+  if (!isOpen) return null;
 
-  const choose = (id: string) => {
-    // Focused editor → insert a reference; otherwise spawn a block with the SQL.
-    if (focusedBlockId) insertSnippetRef(id);
-    else addBlockFromSnippet(id);
-    setOpen(false);
+  const choose = (entry: PaletteEntry) => {
+    setPaletteOpen(false);
+    entry.run();
   };
 
   return (
-    <div className="palette-backdrop" onClick={() => setOpen(false)}>
-      <div className="palette" onClick={(e) => e.stopPropagation()}>
-        <input
-          ref={inputRef}
-          className="palette__input"
-          placeholder="Search favorite blocks…"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setActive(0);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowDown") {
-              e.preventDefault();
-              setActive((i) => Math.min(results.length - 1, i + 1));
-            } else if (e.key === "ArrowUp") {
-              e.preventDefault();
-              setActive((i) => Math.max(0, i - 1));
-            } else if (e.key === "Enter" && results[active]) {
-              e.preventDefault();
-              choose(results[active].id);
-            }
-          }}
-        />
-
-        <div className="palette__list">
-          {snippets.length === 0 && (
-            <div className="palette__empty">
-              No favorite yet — right-click a block → “Save as favorite…”.
-            </div>
-          )}
-          {snippets.length > 0 && results.length === 0 && (
-            <div className="palette__empty">No match for “{query}”.</div>
-          )}
-          {results.map((s, i) => (
-            <button
-              key={s.id}
-              className={`palette__item${i === active ? " is-active" : ""}`}
-              onMouseEnter={() => setActive(i)}
-              onClick={() => choose(s.id)}
-            >
-              <span className={`badge badge--${s.blockType}`}>
-                {s.blockType[0]}
-              </span>
-              <span className="palette__name">{`{{${s.name}}}`}</span>
-              <span className="palette__sql">{s.sql.replace(/\s+/g, " ").slice(0, 70)}</span>
-            </button>
-          ))}
+    <div className="palette-backdrop" onMouseDown={() => setPaletteOpen(false)}>
+      <div className="palette" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="palette__search">
+          <Command size={15} />
+          <input
+            ref={inputRef}
+            placeholder="Type a command, a block or a favorite…"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActiveIndex(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                setActiveIndex((index) => Math.min(matches.length - 1, index + 1));
+              } else if (event.key === "ArrowUp") {
+                event.preventDefault();
+                setActiveIndex((index) => Math.max(0, index - 1));
+              } else if (event.key === "Enter" && matches[activeIndex]) {
+                event.preventDefault();
+                choose(matches[activeIndex]);
+              } else if (event.key === "Escape") {
+                setPaletteOpen(false);
+              }
+            }}
+          />
         </div>
-
-        <div className="palette__hint">
-          {focusedBlockId
-            ? "↵ inserts {{reference}} into the focused block"
-            : "↵ creates a new block from the favorite"}
+        <div className="palette__list">
+          {matches.length === 0 && <div className="palette__empty">Nothing matches “{query}”.</div>}
+          {matches.map((entry, index) => (
+            <div key={entry.id}>
+              {(index === 0 || matches[index - 1].section !== entry.section) && (
+                <div className="palette__section">{entry.section}</div>
+              )}
+              <button
+                className={`palette__item${index === activeIndex ? " is-active" : ""}`}
+                onMouseEnter={() => setActiveIndex(index)}
+                onClick={() => choose(entry)}
+              >
+                <span className="palette__icon">{entry.icon}</span>
+                <span className="palette__label">{entry.label}</span>
+                {entry.detail && <span className="palette__detail">{entry.detail}</span>}
+              </button>
+            </div>
+          ))}
         </div>
       </div>
     </div>

@@ -57,7 +57,13 @@
   --neutral-text: #cfd5e3;
 
   /* --- Code editor surface --- */
-  --editor-bg: #12141c;
+  --editor-bg: #141722;
+
+  /* --- Links between blocks (see src/canvas/links) --- */
+  --link-flow:       #6ea8fe;   /* execution link: target runs after source */
+  --link-flow-glow:  rgba(110, 168, 254, 0.35);
+  --link-result:     #8b91a3;   /* block → its result block */
+  --link-dependency: #b79cff;   /* detected from the SQL: target uses source's objects */
 }
 
 /* ---- Light Theme ---- */
@@ -104,4 +110,9 @@
   --neutral-text: #3c4256;
 
   --editor-bg: #f7f8fc;
+
+  --link-flow:       #2f6bdf;
+  --link-flow-glow:  rgba(47, 107, 223, 0.25);
+  --link-result:     #8d93a5;
+  --link-dependency: #7c3aed;
 }

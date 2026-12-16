@@ -1,138 +1,162 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useReactFlow, useStore } from "@xyflow/react";
+import {
+  Boxes,
+  ChevronDown,
+  Database,
+  FileInput,
+  House,
+  Link2,
+  Maximize,
+  Minus,
+  Play,
+  Plus,
+  Save,
+  Search,
+  TriangleAlert,
+} from "lucide-react";
 import { useGraftStore } from "../store/useGraftStore";
-import { basename } from "../paths";
-import type { BlockType } from "../types";
+import { basename } from "../domain/paths";
+import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
+import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
+import { shortcutLabel } from "./shortcuts";
 
-const BLOCK_TYPES: BlockType[] = [
-  "query",
-  "migration",
-  "procedure",
-  "trigger",
-  "view",
-  "script",
-];
+const ICON_SIZE = 15;
+const NEW_BLOCK_OFFSET = { x: 260, y: 150 };
 
-/** Top toolbar shown in the canvas view (see wireframe screens 02/03). */
-export function Toolbar() {
+function DatabaseChip() {
   const dbPath = useGraftStore((s) => s.dbPath);
+  const dbStatus = useGraftStore((s) => s.dbStatus);
+  const openSettings = () => useGraftStore.getState().setProjectSettingsOpen(true);
+  const isProblem = dbStatus === "missing" || dbStatus === "error";
+  const label = dbPath ? basename(dbPath) : "No database";
+  const tooltip =
+    dbStatus === "missing"
+      ? "Database file not found: click to relink it"
+      : dbStatus === "error"
+        ? "The database could not be read"
+        : (dbPath ?? "Click to choose a database");
+  return (
+    <button className={`db-chip${isProblem ? " is-problem" : ""}`} title={tooltip} onClick={openSettings}>
+      {isProblem ? <TriangleAlert size={13} /> : <Database size={13} />}
+      <span className="db-chip__name">{label}</span>
+      {!isProblem && dbStatus === "ok" && <span className="db-chip__dot" />}
+    </button>
+  );
+}
+
+/** Top bar of the canvas view: project, database, creation, run and zoom. */
+export function Toolbar() {
   const projectName = useGraftStore((s) => s.projectName);
-  const dirty = useGraftStore((s) => s.dirty);
-  const nodeCount = useGraftStore((s) => s.nodes.length);
-  const addBlock = useGraftStore((s) => s.addBlock);
-  const addGroup = useGraftStore((s) => s.addGroup);
-  const runAll = useGraftStore((s) => s.runAll);
-  const saveNotebook = useGraftStore((s) => s.saveNotebook);
-  const importDataFile = useGraftStore((s) => s.importDataFile);
-  const goHome = useGraftStore((s) => s.goHome);
-  const setPaletteOpen = useGraftStore((s) => s.setPaletteOpen);
+  const isDirty = useGraftStore((s) => s.isDirty);
+  const hasBlocks = useGraftStore((s) => s.nodes.some((node) => node.type === "sqlBlock"));
+  const isRunningBatch = useGraftStore((s) => s.isRunningBatch);
+  const showDependencyLinks = useGraftStore((s) => s.showDependencyLinks);
+  const actions = useGraftStore.getState;
 
-  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const { zoomIn, zoomOut, fitView, screenToFlowPosition } = useReactFlow();
   const zoom = useStore((s) => s.transform[2]);
+  const [blockMenu, setBlockMenu] = useState<{ x: number; y: number } | null>(null);
 
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const viewportCentre = () => {
+    const centre = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+    return { x: centre.x - NEW_BLOCK_OFFSET.x, y: centre.y - NEW_BLOCK_OFFSET.y };
+  };
 
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
-  }, [menuOpen]);
-
-  const dbLabel = dbPath ? basename(dbPath) : "No database";
+  const blockMenuActions: MenuAction[] = BLOCK_TYPES.map((blockType) => ({
+    label: BLOCK_TYPE_LABEL[blockType],
+    icon: <span className={`type-dot type-dot--${blockType}`} />,
+    onClick: () => void actions().addBlock(blockType, viewportCentre()),
+  }));
 
   return (
-    <div className="toolbar">
-      <button className="toolbar__brand" onClick={goHome} title="Home">
-        graft
-      </button>
-      <span
-        className="toolbar__project"
-        title={dirty ? "Unsaved changes" : "All changes saved"}
-      >
-        {projectName}
-        {dirty && <span className="unsaved-dot" aria-label="unsaved changes" />}
-      </span>
-      <span className="sep" />
-
-      <button
-        className="btn"
-        style={{ color: "var(--success)", borderColor: "var(--success-dim)" }}
-        title={dbPath ?? "No database connected"}
-      >
-        {dbLabel}
-      </button>
-      <span className="sep" />
-
-      <div className="menu" ref={menuRef}>
-        <button className="btn-accent" onClick={() => setMenuOpen((o) => !o)}>
-          + Block
+    <header className="toolbar">
+      <div className="toolbar__group">
+        <button className="icon-button" title="Projects" onClick={actions().goHome}>
+          <House size={ICON_SIZE} />
         </button>
-        {menuOpen && (
-          <div className="menu__list">
-            {BLOCK_TYPES.map((t) => (
-              <button
-                key={t}
-                className="menu__item"
-                onClick={() => {
-                  addBlock(t);
-                  setMenuOpen(false);
-                }}
-              >
-                <span className={`badge badge--${t}`}>{t[0]}</span>
-                {t}
-              </button>
-            ))}
-          </div>
-        )}
+        <button
+          className="toolbar__project"
+          title="Project settings"
+          onClick={() => actions().setProjectSettingsOpen(true)}
+        >
+          {projectName}
+          {isDirty && <span className="unsaved-dot" aria-label="Unsaved changes" />}
+        </button>
+        <DatabaseChip />
       </div>
 
-      <button className="btn" onClick={addGroup} title="Add a group container">
-        + Group
-      </button>
+      <div className="toolbar__group toolbar__group--center">
+        <button
+          className="button button--primary"
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            setBlockMenu({ x: rect.left, y: rect.bottom + 6 });
+          }}
+        >
+          <Plus size={ICON_SIZE} /> Block <ChevronDown size={13} />
+        </button>
+        <button className="button" title="Add a coloured zone to group blocks" onClick={() => actions().addGroup(viewportCentre())}>
+          <Boxes size={ICON_SIZE} /> Zone
+        </button>
+        <button
+          className="button"
+          title="Run every block, following execution links; stops at the first error"
+          disabled={!hasBlocks || isRunningBatch}
+          onClick={() => void actions().runAll()}
+        >
+          <Play size={ICON_SIZE} /> Run all
+        </button>
+      </div>
 
-      <button className="btn" onClick={() => void runAll()} disabled={nodeCount === 0}>
-        ▶ Run all
-      </button>
-      <button
-        className="btn"
-        onClick={() => void saveNotebook()}
-        title={dirty ? "Save unsaved changes (⌘S / Ctrl+S)" : "Save (⌘S / Ctrl+S)"}
-      >
-        Save{dirty && " ●"}
-      </button>
-      <button
-        className="btn"
-        onClick={() => void importDataFile()}
-        title="Import a nested .json (→ multi-table INSERTs) or a .sql file"
-      >
-        Import…
-      </button>
-      <button
-        className="btn"
-        title="Command palette — search favorite blocks (⌘K / Ctrl+K)"
-        onClick={() => setPaletteOpen(true)}
-      >
-        ⌘K
-      </button>
+      <div className="toolbar__group toolbar__group--end">
+        <button
+          className={`icon-button${showDependencyLinks ? " is-active" : ""}`}
+          title={showDependencyLinks ? "Hide detected dependencies" : "Show detected dependencies"}
+          onClick={actions().toggleDependencyLinks}
+        >
+          <Link2 size={ICON_SIZE} />
+        </button>
+        <button
+          className="icon-button"
+          title="Import a .sql file, or a nested .json as multi-table INSERTs"
+          onClick={() => void actions().importDataFile()}
+        >
+          <FileInput size={ICON_SIZE} />
+        </button>
+        <button
+          className="icon-button"
+          title={`Search blocks, favorites and commands (${shortcutLabel("Mod+K")})`}
+          onClick={() => actions().setPaletteOpen(true)}
+        >
+          <Search size={ICON_SIZE} />
+        </button>
+        <button
+          className={`icon-button${isDirty ? " is-attention" : ""}`}
+          title={`Save (${shortcutLabel("Mod+S")})`}
+          onClick={() => void actions().saveProject()}
+        >
+          <Save size={ICON_SIZE} />
+        </button>
 
-      <span className="toolbar__spacer" />
+        <span className="toolbar__divider" />
+        <div className="zoom-control">
+          <button className="icon-button icon-button--sm" title="Zoom out" onClick={() => void zoomOut({ duration: 150 })}>
+            <Minus size={13} />
+          </button>
+          <span className="zoom-control__value">{Math.round((zoom ?? 1) * 100)}%</span>
+          <button className="icon-button icon-button--sm" title="Zoom in" onClick={() => void zoomIn({ duration: 150 })}>
+            <Plus size={13} />
+          </button>
+          <button className="icon-button icon-button--sm" title="Fit to screen" onClick={() => void fitView({ duration: 250 })}>
+            <Maximize size={13} />
+          </button>
+        </div>
+      </div>
 
-      <span className="toolbar__zoom">{Math.round((zoom ?? 1) * 100)}%</span>
-      <button className="btn" onClick={() => zoomOut()} title="Zoom out">
-        −
-      </button>
-      <button className="btn" onClick={() => zoomIn()} title="Zoom in">
-        +
-      </button>
-      <button className="btn" onClick={() => fitView({ duration: 200 })} title="Fit view">
-        ⊞
-      </button>
-    </div>
+      {blockMenu && (
+        <ContextMenu x={blockMenu.x} y={blockMenu.y} actions={blockMenuActions} onClose={() => setBlockMenu(null)} />
+      )}
+    </header>
   );
 }

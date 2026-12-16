@@ -1,201 +1,212 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { useReactFlow } from "@xyflow/react";
+import { ChevronDown, ChevronRight, Eye, KeyRound, Link, RefreshCw, Search, Star, Table2, Trash2 } from "lucide-react";
 import { useGraftStore, type SqlNode } from "../store/useGraftStore";
-import { insertIntoEditor } from "../canvas/editorRegistry";
-import type { BlockType } from "../types";
+import { isSqlNode } from "../store/canvasModel";
+import { confirmDialog } from "../native";
+import type { TableInfo } from "../types";
+import { insertIntoEditor } from "./editorRegistry";
 
-const BADGE_LETTER: Record<BlockType, string> = {
-  query: "q",
-  migration: "m",
-  procedure: "p",
-  trigger: "t",
-  view: "v",
-  script: "s",
-};
+const ICON_SIZE = 13;
 
-/**
- * Canvas sidebar: live schema explorer (tables introspected from the DB, with
- * expandable columns and a search filter) + favorites + block list.
- * Double-clicking a column inserts `table.column` into the focused block
- * editor; double-clicking a table name opens a `SELECT *` block on it.
- */
-export function Sidebar() {
-  // Subscribe to the raw nodes array (stable reference), then derive the
-  // filtered list in a memo. Filtering INSIDE the selector would return a
-  // fresh array each call, which Object.is compares as "changed" and pushes
-  // Zustand into an infinite re-render loop (blank screen).
-  const allNodes = useGraftStore((s) => s.nodes);
-  const nodes = useMemo(
-    () =>
-      allNodes.filter(
-        (n): n is SqlNode => n.type === "sqlBlock",
-      ),
-    [allNodes],
+function SidebarSection({
+  title,
+  count,
+  action,
+  children,
+}: {
+  title: string;
+  count?: number;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  const [isOpen, setOpen] = useState(true);
+  return (
+    <section className={`sidebar-section${isOpen ? " is-open" : ""}`}>
+      <header className="sidebar-section__header">
+        <button className="sidebar-section__toggle" onClick={() => setOpen(!isOpen)}>
+          {isOpen ? <ChevronDown size={ICON_SIZE} /> : <ChevronRight size={ICON_SIZE} />}
+          <span>{title}</span>
+          {count !== undefined && <span className="sidebar-section__count">{count}</span>}
+        </button>
+        {action}
+      </header>
+      {isOpen && <div className="sidebar-section__body">{children}</div>}
+    </section>
   );
-  const schema = useGraftStore((s) => s.schema);
-  const dbPath = useGraftStore((s) => s.dbPath);
-  const refreshSchema = useGraftStore((s) => s.refreshSchema);
+}
+
+function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpanded: boolean; onToggle: () => void }) {
   const focusedBlockId = useGraftStore((s) => s.focusedBlockId);
   const addSelectBlock = useGraftStore((s) => s.addSelectBlock);
+  const foreignKeyColumns = new Set(table.foreign_keys.map((key) => key.column));
+  const Icon = table.kind === "view" ? Eye : Table2;
+
+  return (
+    <div className="schema-table">
+      <div
+        className="schema-table__row"
+        onClick={onToggle}
+        onDoubleClick={() => addSelectBlock(table.name)}
+        title="Double-click to preview its rows in a new block"
+      >
+        {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <Icon size={ICON_SIZE} className="schema-table__icon" />
+        <span className="schema-table__name">{table.name}</span>
+        <span className="schema-table__count">{table.columns.length}</span>
+      </div>
+      {isExpanded && (
+        <ul className="schema-columns">
+          {table.columns.map((column) => (
+            <li
+              key={column.name}
+              className="schema-column"
+              title={
+                focusedBlockId
+                  ? `Double-click to insert ${table.name}.${column.name} in the focused block`
+                  : column.data_type
+              }
+              onDoubleClick={() => focusedBlockId && insertIntoEditor(focusedBlockId, `${table.name}.${column.name}`)}
+            >
+              <span className="schema-column__marker">
+                {column.pk ? (
+                  <KeyRound size={11} className="is-key" />
+                ) : foreignKeyColumns.has(column.name) ? (
+                  <Link size={11} className="is-foreign" />
+                ) : null}
+              </span>
+              <span className="schema-column__name">{column.name}</span>
+              <span className="schema-column__type">{column.data_type.toLowerCase()}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Left panel: database schema, favorites, and the blocks of the page. */
+export function Sidebar() {
+  const dbSchema = useGraftStore((s) => s.dbSchema);
+  const dbStatus = useGraftStore((s) => s.dbStatus);
   const snippets = useGraftStore((s) => s.snippets);
-  const insertSnippetRef = useGraftStore((s) => s.insertSnippetRef);
-  const addBlockFromSnippet = useGraftStore((s) => s.addBlockFromSnippet);
-  const deleteSnippet = useGraftStore((s) => s.deleteSnippet);
+  const focusedBlockId = useGraftStore((s) => s.focusedBlockId);
+  const nodes = useGraftStore((s) => s.nodes);
+  const actions = useGraftStore.getState;
+  const { fitView } = useReactFlow();
 
   const [query, setQuery] = useState("");
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({});
+  const blocks = useMemo(() => nodes.filter(isSqlNode), [nodes]);
 
-  const tables = useMemo(() => Object.keys(schema).sort(), [schema]);
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleTables = useMemo(
+    () =>
+      [...dbSchema]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .filter(
+          (table) =>
+            !normalizedQuery ||
+            table.name.toLowerCase().includes(normalizedQuery) ||
+            table.columns.some((column) => column.name.toLowerCase().includes(normalizedQuery)),
+        ),
+    [dbSchema, normalizedQuery],
+  );
+  const isTableExpanded = (table: TableInfo) =>
+    expandedTables[table.name] ??
+    (normalizedQuery !== "" && table.columns.some((column) => column.name.toLowerCase().includes(normalizedQuery)));
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return tables;
-    return tables.filter(
-      (t) =>
-        t.toLowerCase().includes(q) ||
-        schema[t].some((c) => c.toLowerCase().includes(q)),
-    );
-  }, [tables, schema, query]);
-
-  // If there's an active search, auto-expand any table whose columns match
-  // so the hit is visible without clicking.
-  const isRowExpanded = (t: string) => {
-    if (expanded[t]) return true;
-    const q = query.trim().toLowerCase();
-    if (!q) return false;
-    return schema[t].some((c) => c.toLowerCase().includes(q));
+  const focusBlock = (block: SqlNode) => {
+    actions().setFocusedBlock(block.id);
+    void fitView({ nodes: [{ id: block.id }], duration: 300, maxZoom: 1.1, padding: 0.4 });
   };
 
-  const insert = (text: string) => {
-    if (!focusedBlockId) return;
-    insertIntoEditor(focusedBlockId, text);
+  const removeSnippet = async (id: string, name: string) => {
+    const isConfirmed = await confirmDialog("Remove favorite", `Remove the favorite {{${name}}}?`, "Remove");
+    if (isConfirmed) actions().deleteSnippet(id);
   };
 
   return (
     <aside className="sidebar">
-      <div className="sidebar__row">
-        <span className="label">Schema</span>
-        <button
-          className="btn sidebar__refresh"
-          title="Refresh schema"
-          onClick={() => void refreshSchema()}
-          disabled={!dbPath}
-        >
-          ↻
-        </button>
+      <div className="sidebar__search">
+        <Search size={ICON_SIZE} />
+        <input placeholder="Filter tables & columns" value={query} onChange={(event) => setQuery(event.target.value)} />
       </div>
-      <input
-        className="schema-search"
-        placeholder="Search tables & columns…"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
 
       <div className="sidebar__scroll">
-        {!dbPath && (
-          <span className="text-muted">No database connected</span>
-        )}
-        {dbPath && tables.length === 0 && (
-          <span className="text-muted">Empty schema — create a table.</span>
-        )}
-        {filtered.map((table) => {
-          const open = isRowExpanded(table);
-          const cols = schema[table];
-          return (
-            <div key={table}>
-              <div
-                className="schema-row"
-                onClick={() =>
-                  setExpanded((prev) => ({ ...prev, [table]: !prev[table] }))
-                }
-                title="Click ▸ to expand · double-click name for a SELECT block"
-              >
-                <span className="schema-row__caret">{open ? "▾" : "▸"}</span>
-                <span
-                  className="schema-row__name"
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    addSelectBlock(table);
-                  }}
-                >
-                  {table}
-                </span>
-                <span className="schema-tag">
-                  {cols.length}
-                </span>
-              </div>
-              {open && (
-                <div className="schema-cols">
-                  {cols.map((col) => (
-                    <div
-                      key={col}
-                      className="schema-col"
-                      title={`Insert "${table}.${col}" into the focused block`}
-                      onDoubleClick={() => insert(`${table}.${col}`)}
-                    >
-                      · {col}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
-        {dbPath && filtered.length === 0 && tables.length > 0 && (
-          <span className="text-muted">No match for “{query}”.</span>
-        )}
-      </div>
+        <SidebarSection
+          title="Schema"
+          count={dbSchema.length}
+          action={
+            <button
+              className="icon-button icon-button--xs"
+              title="Refresh schema"
+              disabled={dbStatus === "none"}
+              onClick={() => void actions().refreshSchema()}
+            >
+              <RefreshCw size={12} />
+            </button>
+          }
+        >
+          {dbStatus === "none" && <p className="sidebar__empty">No database linked.</p>}
+          {dbStatus === "missing" && <p className="sidebar__empty is-warning">Database file not found.</p>}
+          {dbStatus === "ok" && dbSchema.length === 0 && (
+            <p className="sidebar__empty">Empty database. Run a migration to create tables.</p>
+          )}
+          {dbSchema.length > 0 && visibleTables.length === 0 && (
+            <p className="sidebar__empty">No match for “{query}”.</p>
+          )}
+          {visibleTables.map((table) => (
+            <TableRow
+              key={table.name}
+              table={table}
+              isExpanded={isTableExpanded(table)}
+              onToggle={() => setExpandedTables((current) => ({ ...current, [table.name]: !isTableExpanded(table) }))}
+            />
+          ))}
+        </SidebarSection>
 
-      <div className="sep sep--h" />
-      <div className="label">Favorites ({snippets.length})</div>
-      <div className="sidebar__blocks">
-        {snippets.length === 0 && (
-          <span className="text-muted">
-            Right-click a block → “Save as favorite…”
-          </span>
-        )}
-        {snippets.map((s) => (
-          <div
-            key={s.id}
-            className="sidebar__block"
-            title={
-              focusedBlockId
-                ? `Double-click to insert {{${s.name}}} · right-click to remove`
-                : `Double-click to open as a block · right-click to remove`
-            }
-            onDoubleClick={() =>
-              focusedBlockId ? insertSnippetRef(s.id) : addBlockFromSnippet(s.id)
-            }
-            onContextMenu={(e) => {
-              e.preventDefault();
-              if (window.confirm(`Remove favorite “${s.name}”?`)) {
-                deleteSnippet(s.id);
+        <SidebarSection title="Favorites" count={snippets.length}>
+          {snippets.length === 0 && (
+            <p className="sidebar__empty">Block menu → “Save as favorite” to reuse SQL as {"{{name}}"}.</p>
+          )}
+          {snippets.map((snippet) => (
+            <div
+              key={snippet.id}
+              className="sidebar-item"
+              title={focusedBlockId ? "Double-click to insert the reference" : "Double-click to open as a block"}
+              onDoubleClick={() =>
+                focusedBlockId ? actions().insertSnippetReference(snippet.id) : actions().addBlockFromSnippet(snippet.id)
               }
-            }}
-          >
-            <span className={`badge badge--${s.blockType}`}>
-              {BADGE_LETTER[s.blockType]}
-            </span>
-            <span className="sidebar__block-name">{`{{${s.name}}}`}</span>
-          </div>
-        ))}
-      </div>
+            >
+              <Star size={12} className="sidebar-item__icon is-favorite" />
+              <span className="sidebar-item__name">{`{{${snippet.name}}}`}</span>
+              <button
+                className="icon-button icon-button--xs sidebar-item__action"
+                title="Remove favorite"
+                onClick={() => void removeSnippet(snippet.id, snippet.name)}
+              >
+                <Trash2 size={11} />
+              </button>
+            </div>
+          ))}
+        </SidebarSection>
 
-      <div className="sep sep--h" />
-      <div className="label">Blocks ({nodes.length})</div>
-      <div className="sidebar__blocks">
-        {nodes.length === 0 && <span className="text-muted">No blocks yet</span>}
-        {nodes.map((n) => (
-          <div
-            key={n.id}
-            className={`sidebar__block ${focusedBlockId === n.id ? "is-active" : ""}`}
-            title={n.data.title}
-          >
-            <span className={`badge badge--${n.data.blockType}`}>
-              {BADGE_LETTER[n.data.blockType]}
-            </span>
-            <span className="sidebar__block-name">{n.data.title}</span>
-          </div>
-        ))}
+        <SidebarSection title="Blocks" count={blocks.length}>
+          {blocks.length === 0 && <p className="sidebar__empty">No blocks on this page.</p>}
+          {blocks.map((block) => (
+            <button
+              key={block.id}
+              className={`sidebar-item${focusedBlockId === block.id ? " is-active" : ""}`}
+              title="Show on the canvas"
+              onClick={() => focusBlock(block)}
+            >
+              <span className={`type-dot type-dot--${block.data.blockType}`} />
+              <span className="sidebar-item__name">{block.data.title}</span>
+              <span className={`status-dot status-dot--${block.data.status}`} />
+            </button>
+          ))}
+        </SidebarSection>
       </div>
     </aside>
   );
