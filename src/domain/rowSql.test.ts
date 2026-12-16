@@ -8,9 +8,10 @@ import {
   type RowTarget,
 } from "./rowSql";
 import { col, table, usersReviews } from "../test/schema";
+import type { DbEngine } from "./connections";
 
-function targetOf(columns: string[], schema = usersReviews): RowTarget {
-  const resolved = resolveRowTarget(columns, schema);
+function targetOf(columns: string[], schema = usersReviews, dialect: DbEngine = "sqlite"): RowTarget {
+  const resolved = resolveRowTarget(columns, schema, dialect);
   if (!resolved.ok) throw new Error(resolved.reason);
   return resolved.target;
 }
@@ -21,12 +22,27 @@ describe("resolveRowTarget", () => {
       table: "users",
       keyIndexes: [0],
       generatedKey: true,
+      dialect: "sqlite",
     });
+  });
+
+  it("trusts the introspected generated flag over the type name", () => {
+    const schema = [table("orders", [{ ...col("id", "bigint", true), generated: true }, col("total")])];
+    const target = targetOf(["id", "total"], schema, "postgres");
+    expect(target.generatedKey).toBe(true);
+    expect(duplicateRowSql(target, [7, 9.5], ["id", "total"])).toContain(
+      `INSERT INTO "orders" ("total") VALUES (9.5);`,
+    );
+  });
+
+  it("writes MySQL statements with backticks", () => {
+    const target = targetOf(["id", "name"], usersReviews, "mysql");
+    expect(deleteRowSql(target, [3, "x"], ["id", "name"])).toContain("DELETE FROM `users` WHERE `id` = 3;");
   });
 
   it("refuses results it can't map safely", () => {
     const reason = (columns: string[], schema = usersReviews) => {
-      const r = resolveRowTarget(columns, schema);
+      const r = resolveRowTarget(columns, schema, "sqlite");
       return r.ok ? null : r.reason;
     };
     expect(reason(["name"])).toMatch(/primary key/);

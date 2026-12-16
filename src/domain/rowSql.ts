@@ -11,7 +11,8 @@
  * Pure module: no React, no store, no Tauri.
  */
 import type { DbSchema, TableInfo } from "../types";
-import { quoteIdent, sqlEquals, sqlLiteral } from "./sqlFormat";
+import type { DbEngine } from "./connections";
+import { insertSql, quoteIdent, sqlEquals, sqlLiteral } from "./sqlFormat";
 import type { Cell } from "./resultShape";
 
 /** The table a result's rows can be written back to. */
@@ -19,8 +20,11 @@ export interface RowTarget {
   table: string;
   /** Result column indexes forming the primary key (in key order). */
   keyIndexes: number[];
-  /** Single `INTEGER PRIMARY KEY` (rowid alias): the database assigns it. */
+  /** Single key the database assigns itself (rowid alias, serial,
+   *  identity, AUTO_INCREMENT). */
   generatedKey: boolean;
+  /** Dialect of the database the generated SQL will run on. */
+  dialect: DbEngine;
 }
 
 export type RowTargetResult =
@@ -30,7 +34,11 @@ export type RowTargetResult =
 const lower = (s: string) => s.toLowerCase();
 
 /** Resolve the single table `columns` (a result's columns) come from. */
-export function resolveRowTarget(columns: string[], schema: DbSchema): RowTargetResult {
+export function resolveRowTarget(
+  columns: string[],
+  schema: DbSchema,
+  dialect: DbEngine,
+): RowTargetResult {
   if (columns.length === 0) return { ok: false, reason: "The result has no columns." };
   const names = columns.map(lower);
   if (new Set(names).size !== names.length) {
@@ -53,10 +61,10 @@ export function resolveRowTarget(columns: string[], schema: DbSchema): RowTarget
     const list = pool.map((t) => t.name).join(", ");
     return { ok: false, reason: `Ambiguous target table (${list}).` };
   }
-  return targetFor(pool[0], names);
+  return targetFor(pool[0], names, dialect);
 }
 
-function targetFor(table: TableInfo, names: string[]): RowTargetResult {
+function targetFor(table: TableInfo, names: string[], dialect: DbEngine): RowTargetResult {
   const pk = table.columns.filter((c) => c.pk);
   if (pk.length === 0) {
     return { ok: false, reason: `"${table.name}" has no declared primary key.` };
@@ -66,13 +74,18 @@ function targetFor(table: TableInfo, names: string[]): RowTargetResult {
     const key = pk.map((c) => c.name).join(", ");
     return { ok: false, reason: `Select the primary key (${key}) to act on rows.` };
   }
-  const generatedKey = pk.length === 1 && lower(pk[0].data_type) === "integer";
-  return { ok: true, target: { table: table.name, keyIndexes, generatedKey } };
+  // Schemas cached before `generated` existed only came from SQLite, where a
+  // lone INTEGER PRIMARY KEY is the rowid.
+  const isKeyGenerated = pk[0].generated ?? lower(pk[0].data_type) === "integer";
+  const generatedKey = pk.length === 1 && isKeyGenerated;
+  return { ok: true, target: { table: table.name, keyIndexes, generatedKey, dialect } };
 }
 
 /** `WHERE` condition identifying `row` by its primary key. */
 export function rowKeyCondition(target: RowTarget, row: Cell[], columns: string[]): string {
-  return target.keyIndexes.map((i) => sqlEquals(columns[i], row[i])).join(" AND ");
+  return target.keyIndexes
+    .map((i) => sqlEquals(columns[i], row[i], target.dialect))
+    .join(" AND ");
 }
 
 export function isKeyColumn(target: RowTarget, columnIndex: number): boolean {
@@ -82,7 +95,7 @@ export function isKeyColumn(target: RowTarget, columnIndex: number): boolean {
 const REVIEW = "-- Generated from a result row: review before running.\n";
 
 export function selectRowSql(target: RowTarget, row: Cell[], columns: string[]): string {
-  return `SELECT * FROM ${quoteIdent(target.table)} WHERE ${rowKeyCondition(target, row, columns)};`;
+  return `SELECT * FROM ${quoteIdent(target.table, target.dialect)} WHERE ${rowKeyCondition(target, row, columns)};`;
 }
 
 export function updateCellSql(
@@ -94,7 +107,8 @@ export function updateCellSql(
 ): string {
   return (
     REVIEW +
-    `UPDATE ${quoteIdent(target.table)} SET ${quoteIdent(columns[columnIndex])} = ${sqlLiteral(value)}` +
+    `UPDATE ${quoteIdent(target.table, target.dialect)} ` +
+    `SET ${quoteIdent(columns[columnIndex], target.dialect)} = ${sqlLiteral(value, target.dialect)}` +
     ` WHERE ${rowKeyCondition(target, row, columns)};\n`
   );
 }
@@ -102,7 +116,7 @@ export function updateCellSql(
 export function deleteRowSql(target: RowTarget, row: Cell[], columns: string[]): string {
   return (
     REVIEW +
-    `DELETE FROM ${quoteIdent(target.table)} WHERE ${rowKeyCondition(target, row, columns)};\n`
+    `DELETE FROM ${quoteIdent(target.table, target.dialect)} WHERE ${rowKeyCondition(target, row, columns)};\n`
   );
 }
 
@@ -115,11 +129,11 @@ export function duplicateRowSql(target: RowTarget, row: Cell[], columns: string[
   const note = target.generatedKey
     ? ""
     : "-- The primary key is copied as-is: change it before running.\n";
-  const cols = keep.map((i) => quoteIdent(columns[i])).join(", ");
-  const vals = keep.map((i) => sqlLiteral(row[i])).join(", ");
-  const insert =
-    keep.length === 0
-      ? `INSERT INTO ${quoteIdent(target.table)} DEFAULT VALUES;`
-      : `INSERT INTO ${quoteIdent(target.table)} (${cols}) VALUES (${vals});`;
+  const insert = insertSql(
+    target.table,
+    keep.map((i) => columns[i]),
+    keep.map((i) => sqlLiteral(row[i], target.dialect)),
+    target.dialect,
+  );
   return REVIEW + note + insert + "\n";
 }

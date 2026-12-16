@@ -44,6 +44,7 @@ describe("generateInserts", () => {
         ],
       ),
       usersReviews,
+      "sqlite",
     );
     const lines = sql.trim().split("\n").filter(Boolean);
     expect(lines).toEqual([
@@ -56,6 +57,23 @@ describe("generateInserts", () => {
     expect(sql).not.toContain("last_insert_rowid");
   });
 
+  it("finds the new parent key by the key itself on MySQL (no rowid)", () => {
+    const { sql } = generateInserts(
+      result(
+        ["name", "body"],
+        [
+          ["ann", "r1"],
+          ["ann", "r2"],
+        ],
+      ),
+      usersReviews,
+      "mysql",
+    );
+    expect(sql).toContain(
+      "INSERT INTO `reviews` (`body`, `user_id`) VALUES ('r1', (SELECT `id` FROM `users` ORDER BY `id` DESC LIMIT 1));",
+    );
+  });
+
   it("uses the parent's explicit key when it is selected", () => {
     const { sql } = generateInserts(
       result(
@@ -66,19 +84,20 @@ describe("generateInserts", () => {
         ],
       ),
       usersReviews,
+      "sqlite",
     );
     expect(sql).toContain(`INSERT INTO "users" ("id", "name") VALUES (7, 'ann');`);
     expect(sql).toContain(`INSERT INTO "reviews" ("body", "user_id") VALUES ('r2', 7);`);
   });
 
   it("falls back to flat INSERTs with a placeholder table", () => {
-    const { sql, warnings } = generateInserts(result(["x"], [[1], [2]]), usersReviews);
+    const { sql, warnings } = generateInserts(result(["x"], [[1], [2]]), usersReviews, "sqlite");
     expect(sql).toBe(`INSERT INTO "«table»" ("x") VALUES (1);\nINSERT INTO "«table»" ("x") VALUES (2);\n`);
     expect(warnings.join(" ")).toContain("No matching table");
   });
 
   it("refuses an empty result", () => {
-    expect(generateInserts(result(["a"], []), usersReviews).sql).toBe("");
+    expect(generateInserts(result(["a"], []), usersReviews, "sqlite").sql).toBe("");
   });
 });
 
@@ -87,6 +106,7 @@ describe("jsonToInserts", () => {
     const { sql } = jsonToInserts(
       [{ name: "cid", reviews: [{ body: "x" }, { body: "y" }] }],
       usersReviews,
+      "sqlite",
     );
     expect(sql.trim().split("\n")).toEqual([
       `INSERT INTO "users" ("name") VALUES ('cid');`,
@@ -96,7 +116,7 @@ describe("jsonToInserts", () => {
   });
 
   it("rejects input that isn't an object or an array of objects", () => {
-    expect(jsonToInserts(42, usersReviews).sql).toBe("");
+    expect(jsonToInserts(42, usersReviews, "sqlite").sql).toBe("");
   });
 });
 
