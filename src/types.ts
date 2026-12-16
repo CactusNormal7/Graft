@@ -1,4 +1,5 @@
 // Core domain types for Graft.
+import type { DbConnection, DbEngine } from "./domain/connections";
 
 /** The differentiated SQL block kinds Graft targets (see roadmap v1.0). */
 export type BlockType =
@@ -127,6 +128,9 @@ export interface ColumnInfo {
   data_type: string;
   notnull: boolean;
   pk: boolean;
+  /** The database fills it itself (rowid alias, serial, AUTO_INCREMENT).
+   *  Absent from schemas cached before v7. */
+  generated?: boolean;
 }
 
 /** `column` in this table references `to_table(to_column)`. */
@@ -159,9 +163,6 @@ export interface Snippet {
   sql: string;
   blockType: BlockType;
 }
-
-/** Database engine for a connection. Only SQLite is functional in v0.1. */
-export type DbType = "sqlite" | "postgres" | "mysql";
 
 /** A serialized canvas node (any kind). */
 export interface NotebookNode {
@@ -200,11 +201,17 @@ export interface NotebookFile {
   /** 1 → original. 2 → linked result blocks + `type` field.
    *  3 → group (container) nodes + `parentId`. 4 → multiple pages.
    *  5 → cached db schema + snippets. 6 → typed links (`kind`, `label`).
-   *  Loader tolerates all versions (v1–v3 = a single implicit page). */
-  version: 1 | 2 | 3 | 4 | 5 | 6;
+   *  7 → `connection` (SQLite file or PostgreSQL/MySQL server) replaces
+   *  `dbType` + `dbPath`. Loader tolerates all versions (v1–v3 = a single
+   *  implicit page). */
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7;
   name: string;
-  dbType: DbType;
-  dbPath: string | null;
+  /** v7+: the project's database, without its password. */
+  connection?: DbConnection | null;
+  /** v1–v6: always "sqlite" in practice. */
+  dbType?: DbEngine;
+  /** v1–v6: SQLite file of the project. */
+  dbPath?: string | null;
   /** v5+: cached database structure, refreshed on DDL. */
   dbSchema?: DbSchema;
   /** v5+: saved favorite blocks, referenced as `{{name}}`. */
@@ -221,8 +228,12 @@ export interface RecentProject {
   name: string;
   /** Absolute path to the `.graft` file. */
   projectPath: string;
-  dbType: DbType;
-  dbPath: string | null;
+  /** Engine and short label of the database (e.g. `app.db`,
+   *  `me@db:5432/app`). Optional: entries saved before v7 have `dbPath`. */
+  engine?: DbEngine;
+  connectionLabel?: string;
+  /** Pre-v7 entries only. */
+  dbPath?: string | null;
   /** ISO timestamp of last open/save. */
   modifiedAt: string;
 }

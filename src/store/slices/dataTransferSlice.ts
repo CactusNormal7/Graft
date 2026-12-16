@@ -10,6 +10,7 @@ import { pickExportFile, pickImportFile } from "../../native";
 import type { QueryResult } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
 import { isResultNode, isSqlNode } from "../canvasModel";
+import { sqlDialectOf } from "../projectSnapshot";
 
 export interface DataTransferSlice {
   /** INSERTs rebuilding a block's result, opened in a new script block. */
@@ -41,7 +42,7 @@ export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, g
       get().notify("info", "Run a query that returns rows first.");
       return null;
     }
-    const { sql, warnings } = generateInserts(displayed.result, get().dbSchema);
+    const { sql, warnings } = generateInserts(displayed.result, get().dbSchema, sqlDialectOf(get()));
     if (!sql.trim()) {
       get().notify("info", "Nothing to generate.", warnings.join("\n"));
       return null;
@@ -102,7 +103,7 @@ export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, g
         get().notify("error", "This file is not valid JSON.", String(error));
         return;
       }
-      const { sql, warnings } = jsonToInserts(parsed, get().dbSchema);
+      const { sql, warnings } = jsonToInserts(parsed, get().dbSchema, sqlDialectOf(get()));
       if (!sql.trim()) {
         get().notify("info", "Nothing to import.", warnings.join("\n"));
         return;

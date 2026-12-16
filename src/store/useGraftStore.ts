@@ -42,7 +42,7 @@ useGraftStore.subscribe((state, previous) => {
     state.pages !== previous.pages ||
     state.snippets !== previous.snippets ||
     state.projectName !== previous.projectName ||
-    state.dbPath !== previous.dbPath;
+    state.connection !== previous.connection;
   if (!hasContentChanged || !isProjectTracked()) return;
   if (pendingDirtyCheck) clearTimeout(pendingDirtyCheck);
   pendingDirtyCheck = setTimeout(() => {

@@ -4,6 +4,7 @@
  */
 import { applyNodeChanges, type NodeChange } from "@xyflow/react";
 import { quoteIdent } from "../../domain/sqlFormat";
+import { sqlDialectOf } from "../projectSnapshot";
 import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
 import type { SliceCreator } from "../graftState";
 import {
@@ -116,7 +117,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const id = get().openSqlBlock({
         title: table,
         blockType: "query",
-        sql: `SELECT * FROM ${quoteIdent(table)} LIMIT ${SELECT_PREVIEW_LIMIT};`,
+        sql: `SELECT * FROM ${quoteIdent(table, sqlDialectOf(get()))} LIMIT ${SELECT_PREVIEW_LIMIT};`,
       });
       void get().runBlock(id);
     },

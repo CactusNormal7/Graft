@@ -3,9 +3,9 @@
  * (plain JSON, Git-diff-friendly). Reading accepts every past version; writing
  * always produces the current one.
  */
+import { connectionFromLegacyFields, type DbConnection } from "../domain/connections";
 import type {
   DbSchema,
-  DbType,
   GroupBlockData,
   NotebookEdge,
   NotebookFile,
@@ -26,13 +26,12 @@ import {
   type Page,
 } from "./canvasModel";
 
-export const CURRENT_FILE_VERSION = 6;
+export const CURRENT_FILE_VERSION = 7;
 
 /** Everything a project file stores. */
 export interface ProjectSnapshot {
   name: string;
-  dbType: DbType;
-  dbPath: string | null;
+  connection: DbConnection | null;
   dbSchema: DbSchema;
   snippets: Snippet[];
   pages: Page[];
@@ -68,8 +67,7 @@ export function serializeProject(project: ProjectSnapshot): NotebookFile {
   return {
     version: CURRENT_FILE_VERSION,
     name: project.name,
-    dbType: project.dbType,
-    dbPath: project.dbPath,
+    connection: project.connection,
     dbSchema: project.dbSchema,
     snippets: project.snippets,
     pages: project.pages.map((page) => ({
@@ -136,8 +134,7 @@ export function deserializeProject(file: NotebookFile): ProjectSnapshot {
       : [deserializePage(createId("page"), "Page 1", file.nodes, file.edges)];
   return {
     name: file.name ?? "untitled",
-    dbType: file.dbType ?? "sqlite",
-    dbPath: file.dbPath ?? null,
+    connection: file.connection !== undefined ? file.connection : connectionFromLegacyFields(file.dbPath),
     dbSchema: file.dbSchema ?? [],
     snippets: file.snippets ?? [],
     pages,

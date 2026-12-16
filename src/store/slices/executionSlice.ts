@@ -3,7 +3,7 @@
  * Chains follow flow links (source before target) and stop at the first error,
  * like a migration run would.
  */
-import { invoke } from "@tauri-apps/api/core";
+import { executeSql } from "../../database";
 import { findDownstreamBlocks, findUpstreamBlocks, orderForExecution } from "../../domain/links";
 import type { ExecStatus, QueryResult } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
@@ -140,9 +140,9 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
     runBlock: async (id) => {
       const block = findSqlBlock(get(), id);
       if (!block) return false;
-      const { dbPath, dbStatus } = get();
-      if (!dbPath || dbStatus === "missing") {
-        const error = dbPath
+      const { connection, dbStatus } = get();
+      if (!connection || dbStatus === "missing") {
+        const error = connection
           ? "The database file can't be found. Relink it in the project settings."
           : "This project has no database.";
         set({ nodes: patchNodeData(get().nodes, id, { status: "error", error }) });
@@ -156,11 +156,8 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
       }
 
       try {
-        const result = await invoke<QueryResult>("execute_sql", {
-          dbPath,
-          sql: expandSnippets(block.data.sql, get().snippets),
-          maxRows: MAX_FETCH_ROWS,
-        });
+        const sql = expandSnippets(block.data.sql, get().snippets);
+        const result = await executeSql(connection, sql, MAX_FETCH_ROWS);
         writeOutcome(get, set, id, { status: "success", result, error: null });
         if (SCHEMA_CHANGING_STATEMENT.test(block.data.sql)) void get().refreshSchema();
         return true;

@@ -1,4 +1,6 @@
 /** Recently opened projects, persisted in the webview's localStorage. */
+import { ENGINE_LABEL } from "../domain/connections";
+import { basename } from "../domain/paths";
 import type { RecentProject } from "../types";
 
 const STORAGE_KEY = "graft.recentProjects";
@@ -40,4 +42,13 @@ export function withoutRecentProject(projects: RecentProject[], projectPath: str
   const next = projects.filter((project) => project.projectPath !== projectPath);
   saveRecentProjects(next);
   return next;
+}
+
+/** "SQLite · app.db", "PostgreSQL · me@db:5432/app"… Entries saved before
+ *  v7 only know their SQLite file. */
+export function describeRecentDatabase(project: RecentProject): string {
+  if (project.engine && project.connectionLabel) {
+    return `${ENGINE_LABEL[project.engine]} · ${project.connectionLabel}`;
+  }
+  return project.dbPath ? `SQLite · ${basename(project.dbPath)}` : "No database";
 }

@@ -3,8 +3,19 @@
  * the project lifecycle (create, open, save, rename, relink, close).
  */
 import { invoke } from "@tauri-apps/api/core";
+import {
+  deletePassword,
+  introspectSchema,
+  newCredentialId,
+  savePassword,
+} from "../../database";
+import {
+  describeConnection,
+  type DbConnection,
+  type ServerConnection,
+} from "../../domain/connections";
 import { pickProjectFile, pickSqliteFile } from "../../native";
-import type { DbSchema, DbType, NotebookFile, RecentProject } from "../../types";
+import type { DbSchema, NotebookFile, RecentProject } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
 import { createId, type Page } from "../canvasModel";
 import { deserializeProject, serializeProject } from "../notebookFormat";
@@ -25,16 +36,21 @@ export type View = "home" | "canvas";
  * - `ok`      : the database answered the last introspection
  * - `missing` : the SQLite file no longer exists (moved or deleted). Queries
  *               are refused rather than silently creating an empty database.
- * - `error`   : the database exists but could not be read
+ * - `error`   : the database could not be read, or the server not reached
  */
 export type DbStatus = "none" | "ok" | "missing" | "error";
+
+/** The database a new project starts with. */
+export type NewProjectDatabase =
+  /** `existingFile` empty means "create <name>.db next to the project". */
+  | { engine: "sqlite"; existingFile: string | null }
+  /** `password` empty means "no password" (e.g. trust authentication). */
+  | { engine: "server"; server: ServerConnection; password: string };
 
 export interface NewProjectOptions {
   name: string;
   directory: string;
-  dbType: DbType;
-  /** Existing SQLite file to use; empty means "create <name>.db". */
-  existingDbFile?: string | null;
+  database: NewProjectDatabase;
   /** Start with the sample migration → seed → report chain. */
   withSampleCanvas: boolean;
 }
@@ -44,9 +60,8 @@ export interface ProjectSlice {
   projectName: string | null;
   /** Absolute path of the `.graft` file; null while no project is open. */
   projectPath: string | null;
-  dbType: DbType;
-  /** SQLite database file of the project, or null if none. */
-  dbPath: string | null;
+  /** The project's database (SQLite file or server), or null if none. */
+  connection: DbConnection | null;
   dbStatus: DbStatus;
   /** Full database structure (types, PKs, foreign keys), cached in the file. */
   dbSchema: DbSchema;
@@ -67,6 +82,9 @@ export interface ProjectSlice {
   renameProject: (name: string) => void;
   /** Point the project at another SQLite file (picked in a native dialog). */
   relinkDatabaseFromDialog: () => Promise<void>;
+  /** Point the project at another database. For a server, `password`
+   *  replaces the saved one (empty string forgets it); null keeps it. */
+  changeConnection: (connection: DbConnection, password: string | null) => Promise<void>;
   /** Re-read the database structure. Only project creation may create the
    *  SQLite file; otherwise a missing file is reported as `missing`. */
   refreshSchema: (options?: { mayCreateDatabase?: boolean }) => Promise<void>;
@@ -80,8 +98,7 @@ function flattenSchema(dbSchema: DbSchema): Record<string, string[]> {
 const EMPTY_PROJECT = {
   projectName: null,
   projectPath: null,
-  dbType: "sqlite" as DbType,
-  dbPath: null,
+  connection: null,
   dbStatus: "none" as DbStatus,
   dbSchema: [],
   schema: {},
@@ -95,6 +112,18 @@ function singlePage(page: Omit<Page, "id" | "name">): Page {
   return { id: createId("page"), name: "Page 1", ...page };
 }
 
+/** Store a server password in the keychain and point the connection at it;
+ *  an empty password removes it. */
+async function rememberPassword(server: ServerConnection, password: string): Promise<ServerConnection> {
+  if (!password) {
+    if (server.credentialId) await deletePassword(server.credentialId);
+    return { ...server, credentialId: undefined };
+  }
+  const credentialId = server.credentialId ?? newCredentialId();
+  await savePassword(credentialId, password);
+  return { ...server, credentialId };
+}
+
 async function writeProjectFile(state: GraftState, projectPath: string) {
   await invoke("save_notebook", {
     path: projectPath,
@@ -104,14 +133,14 @@ async function writeProjectFile(state: GraftState, projectPath: string) {
 
 export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
   const rememberCurrentProject = () => {
-    const { projectName, projectPath, dbType, dbPath, recentProjects } = get();
+    const { projectName, projectPath, connection, recentProjects } = get();
     if (!projectPath) return;
     set({
       recentProjects: withRecentProject(recentProjects, {
         name: projectName ?? "untitled",
         projectPath,
-        dbType,
-        dbPath,
+        engine: connection?.engine,
+        connectionLabel: describeConnection(connection),
       }),
     });
   };
@@ -134,10 +163,19 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
         dir: options.directory,
         name: options.name,
       });
-      const chosenDbFile = options.existingDbFile?.trim();
-      const dbPath = options.dbType === "sqlite" ? chosenDbFile || paths.dbPath : null;
+      let connection: DbConnection;
+      if (options.database.engine === "sqlite") {
+        connection = { engine: "sqlite", path: options.database.existingFile?.trim() || paths.dbPath };
+      } else {
+        try {
+          connection = await rememberPassword(options.database.server, options.database.password);
+        } catch (error) {
+          get().notify("error", "Could not save the password in the keychain.", String(error));
+          return false;
+        }
+      }
       const firstPage = singlePage(
-        options.withSampleCanvas ? buildSampleCanvas() : { nodes: [], edges: [] },
+        options.withSampleCanvas ? buildSampleCanvas(connection.engine) : { nodes: [], edges: [] },
       );
 
       set({
@@ -145,8 +183,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
         view: "canvas",
         projectName: options.name,
         projectPath: paths.projectPath,
-        dbType: options.dbType,
-        dbPath,
+        connection,
         pages: [firstPage],
         activePageId: firstPage.id,
         nodes: firstPage.nodes,
@@ -181,13 +218,12 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
         view: "canvas",
         projectName: project.name,
         projectPath,
-        dbType: project.dbType,
-        dbPath: project.dbPath,
+        connection: project.connection,
         // The cached structure is usable right away; refreshSchema() then
         // reconciles it with the database as it is now.
         dbSchema: project.dbSchema,
         schema: flattenSchema(project.dbSchema),
-        dbStatus: project.dbPath ? "ok" : "none",
+        dbStatus: project.connection ? "ok" : "none",
         snippets: project.snippets,
         pages: project.pages,
         activePageId: activePage.id,
@@ -228,32 +264,51 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     },
 
     relinkDatabaseFromDialog: async () => {
-      const dbPath = await pickSqliteFile();
-      if (!dbPath) return;
-      set({ dbType: "sqlite", dbPath });
+      const path = await pickSqliteFile();
+      if (path) await get().changeConnection({ engine: "sqlite", path }, null);
+    },
+
+    changeConnection: async (connection, password) => {
+      let next = connection;
+      if (connection.engine !== "sqlite" && password !== null) {
+        try {
+          next = await rememberPassword(connection, password);
+        } catch (error) {
+          get().notify("error", "Could not save the password in the keychain.", String(error));
+          return;
+        }
+      }
+      set({ connection: next });
       await get().refreshSchema();
-      if (get().dbStatus === "ok") get().notify("success", "Database linked.");
+      if (get().dbStatus === "ok") get().notify("success", "Database connected.", describeConnection(next));
     },
 
     refreshSchema: async (options) => {
-      const { dbPath } = get();
-      if (!dbPath) {
+      const { connection } = get();
+      if (!connection) {
         set({ dbStatus: "none", schema: {}, dbSchema: [] });
         return;
       }
-      // An existing project whose file vanished must not get a fresh empty
-      // database created behind the user's back.
       try {
-        const exists = await invoke<boolean>("path_exists", { path: dbPath });
-        if (!exists && !options?.mayCreateDatabase) {
-          set({ dbStatus: "missing" });
-          return;
+        // An existing project whose file vanished must not get a fresh empty
+        // database created behind the user's back.
+        if (connection.engine === "sqlite" && !options?.mayCreateDatabase) {
+          const exists = await invoke<boolean>("path_exists", { path: connection.path });
+          if (!exists) {
+            set({ dbStatus: "missing" });
+            return;
+          }
         }
-        const dbSchema = await invoke<DbSchema>("introspect_schema", { dbPath });
+        const dbSchema = await introspectSchema(connection);
+        // The connection may have changed while the server was answering.
+        if (get().connection !== connection) return;
         set({ dbSchema, schema: flattenSchema(dbSchema), dbStatus: "ok" });
       } catch (error) {
+        if (get().connection !== connection) return;
         set({ dbStatus: "error" });
-        get().notify("error", "Could not read the database schema.", String(error));
+        const message =
+          connection.engine === "sqlite" ? "Could not read the database schema." : "Could not connect to the database.";
+        get().notify("error", message, String(error));
       }
     },
 

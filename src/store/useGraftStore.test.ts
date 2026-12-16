@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const files = new Map<string, string>();
 const existingDatabases = new Set<string>(["/tmp/x.db"]);
 const executedSql: string[] = [];
+const executedOn: unknown[] = [];
+const keychain = new Map<string, string>();
 let failingSql: string | null = null;
 
 const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
@@ -18,9 +20,18 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
       return existingDatabases.has(args!.path as string);
     case "introspect_schema":
       return [];
+    case "create_project_paths":
+      return { projectPath: `${args!.dir}/${args!.name}.graft`, dbPath: `${args!.dir}/${args!.name}.db` };
+    case "save_password":
+      keychain.set(args!.credentialId as string, args!.password as string);
+      return null;
+    case "delete_password":
+      keychain.delete(args!.credentialId as string);
+      return null;
     case "execute_sql": {
       const sql = args!.sql as string;
       executedSql.push(sql);
+      executedOn.push(args!.connection);
       if (sql === failingSql) throw new Error("boom");
       return { columns: ["x"], rows: [[1]], rows_affected: 0, elapsed_ms: 1 };
     }
@@ -53,6 +64,8 @@ function writeProject(path: string, name: string, extra: Record<string, unknown>
 beforeEach(async () => {
   files.clear();
   executedSql.length = 0;
+  executedOn.length = 0;
+  keychain.clear();
   failingSql = null;
   writeProject("/p/a.graft", "a");
   writeProject("/p/b.graft", "b");
@@ -203,5 +216,62 @@ describe("database file", () => {
     await store.getState().runBlock(id);
     expect(executedSql).toEqual([]);
     expect(store.getState().nodes[0].data.status).toBe("error");
+  });
+});
+
+describe("database connections", () => {
+  const server = {
+    engine: "postgres" as const,
+    host: "db.internal",
+    port: 5432,
+    database: "app",
+    user: "me",
+    sslMode: "require" as const,
+  };
+
+  it("reads the SQLite path of files saved before v7", () => {
+    expect(store.getState().connection).toEqual({ engine: "sqlite", path: "/tmp/x.db" });
+  });
+
+  it("keeps a server password in the keychain, never in the project file", async () => {
+    confirmDialog.mockResolvedValue(true);
+    const isCreated = await store.getState().createProject({
+      name: "prod",
+      directory: "/p",
+      database: { engine: "server", server, password: "s3cret" },
+      withSampleCanvas: true,
+    });
+    expect(isCreated).toBe(true);
+
+    const connection = store.getState().connection;
+    expect(connection).toMatchObject({ engine: "postgres", host: "db.internal" });
+    const credentialId = connection?.engine === "postgres" ? connection.credentialId : undefined;
+    expect(keychain.get(credentialId!)).toBe("s3cret");
+
+    const saved = files.get("/p/prod.graft")!;
+    expect(saved).not.toContain("s3cret");
+    expect(JSON.parse(saved)).toMatchObject({ version: 7, connection: { engine: "postgres", credentialId } });
+
+    // The sample chain is written for the server's dialect.
+    const seed = store.getState().nodes.find((node) => node.data.title === "Seed data");
+    expect(seed?.data.sql).toContain("ON CONFLICT DO NOTHING");
+
+    const report = store.getState().nodes.find((node) => node.data.title === "Revenue by customer")!;
+    await store.getState().runBlock(report.id);
+    expect(executedOn[executedOn.length - 1]).toEqual(connection);
+  });
+
+  it("forgets the saved password when the field is cleared", async () => {
+    keychain.set("graft-old", "x");
+    await store.getState().changeConnection({ ...server, credentialId: "graft-old" }, "");
+    expect(keychain.has("graft-old")).toBe(false);
+    expect(store.getState().connection).not.toHaveProperty("credentialId", "graft-old");
+  });
+
+  it("generates SQL in the project's dialect", () => {
+    store.setState({ connection: { ...server, engine: "mysql", port: 3306 } });
+    store.getState().addSelectBlock("orders");
+    const nodes = store.getState().nodes;
+    expect(nodes[nodes.length - 1].data.sql).toBe("SELECT * FROM `orders` LIMIT 100;");
   });
 });
