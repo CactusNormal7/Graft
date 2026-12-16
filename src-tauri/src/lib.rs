@@ -72,6 +72,7 @@ pub fn run() {
             notebook::read_text_file,
             notebook::default_project_dir,
             notebook::create_project_paths,
+            notebook::path_exists,
             dialogs::pick_project_file,
             dialogs::pick_sqlite_file,
             dialogs::pick_directory,

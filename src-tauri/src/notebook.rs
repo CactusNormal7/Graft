@@ -164,6 +164,14 @@ pub fn create_project_paths(dir: String, name: String) -> Result<ProjectPaths, S
     })
 }
 
+/// Whether a file exists at `path`. Only reveals existence (never contents),
+/// so the frontend can warn about a moved or deleted database file instead of
+/// letting SQLite silently create an empty one in its place.
+#[tauri::command]
+pub fn path_exists(path: String) -> bool {
+    Path::new(&path).is_file()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,6 +229,17 @@ mod tests {
 
         scope.grant(Access::Read, &file);
         assert_eq!(read_granted(&scope, &file).unwrap(), "SELECT 1;");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn path_exists_only_reports_files() {
+        let dir = scratch_dir("exists-check");
+        let file = dir.join("data.db");
+        assert!(!path_exists(file.to_string_lossy().into_owned()));
+        fs::write(&file, "").unwrap();
+        assert!(path_exists(file.to_string_lossy().into_owned()));
+        assert!(!path_exists(dir.to_string_lossy().into_owned()));
         fs::remove_dir_all(&dir).ok();
     }
 
