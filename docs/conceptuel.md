@@ -114,8 +114,9 @@ et pouvoir rejouer une séquence de travail dans le bon ordre.
   exécution inline, sauvegarde notebook JSON. ✅ *en place*
 - **v0.2** — éditeur riche **CodeMirror 6** (coloration, autocomplétion
   tables/colonnes, Ctrl/Cmd+Entrée), erreurs inline. 🔶 *en cours* (l'éditeur,
-  la coloration et l'autocomplétion schéma SQLite sont en place).
+  la coloration et l'autocomplétion schéma sont en place, pour les trois moteurs).
 - **v0.3** — explorateur de schéma, connexions visuelles blocs ↔ tables,
-  support Postgres + MySQL.
+  support Postgres + MySQL. 🔶 *en cours* (explorateur, dépendances détectées
+  entre blocs et connexions PostgreSQL / MySQL en place).
 - **v1.0** — UX canvas peaufinée (zoom, groupes, zones nommées), types de blocs
   différenciés, export de notebook, distribution desktop Tauri.

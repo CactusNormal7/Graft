@@ -43,13 +43,22 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
 - **New project** ouvre une modale en deux temps :
   - **Nom** du projet et **emplacement** (par défaut `~/Documents/Graft`,
     modifiable via *Browse*) ;
-  - **Base de données** : deux cartes au choix, **Nouvelle base** (Graft crée
+  - **Moteur** : **SQLite**, **PostgreSQL** ou **MySQL** (MariaDB fonctionne
+    aussi) ;
+  - pour **SQLite**, deux cartes au choix : **Nouvelle base** (Graft crée
     `<nom>.db` à côté du projet) ou **Base existante** (choisis un fichier
     `.db`/`.sqlite`, par exemple `data/sample.db`) ;
-  - **Moteur** : SQLite. PostgreSQL et MySQL sont affichés comme « bientôt » ;
-  - **Canvas d'exemple** (coché par défaut) : le projet démarre avec trois
-    blocs déjà reliés (création du schéma → données de test → requête de
-    rapport), pour voir tout de suite comment fonctionnent les chaînes.
+  - pour **PostgreSQL / MySQL**, un formulaire : hôte, port (5432 / 3306 par
+    défaut), base, utilisateur, mot de passe et chiffrement TLS (*Off*, *If
+    available*, *Required*). **Test connection** vérifie tout de suite et
+    affiche la version du serveur, ou l'erreur exacte. Le mot de passe est rangé
+    dans le **trousseau du système** (Trousseau macOS, Gestionnaire
+    d'identification Windows), jamais dans le fichier `.graft` : tu peux donc
+    committer et partager le projet sans risque ;
+  - **Canvas d'exemple** : le projet démarre avec trois blocs déjà reliés
+    (création du schéma → données de test → requête de rapport), écrits pour le
+    moteur choisi. Coché par défaut pour SQLite, décoché pour un serveur (il
+    créerait deux petites tables `customers` et `orders` dans ta base).
 
   À la validation, le projet est **créé et sauvegardé immédiatement**
   (`<emplacement>/<nom>.graft`). Un projet existant n'est **jamais écrasé** :
@@ -62,16 +71,20 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
   de recherche apparaît.
 - **Open file…** ouvre un `.graft` existant où qu'il soit.
 
-> Seul **SQLite** est fonctionnel pour l'instant (PostgreSQL et MySQL arrivent
-> dans la prochaine étape).
-
 ### Le projet ouvert
 - **Barre du haut** : bouton d'accueil, **nom du projet** (clic → réglages du
-  projet), **puce de la base** (vert = connectée, orange = fichier introuvable),
+  projet), **puce de la base** (fichier ou `utilisateur@hôte:port/base` ; vert =
+  connectée, orange = fichier introuvable ou serveur injoignable),
   **+ Block** (menu des types), **Zone**, **Run all**, bascule des
   **dépendances détectées**, **Import**, recherche (⌘K), **Save**, zoom.
-- **Réglages du projet** (clic sur le nom) : renommer le projet, voir son
-  chemin, **changer de fichier de base** (utile si la base a été déplacée).
+- **Réglages du projet** (clic sur le nom ou sur la puce) : renommer le projet,
+  voir l'état de la base (nombre de tables, ou l'erreur), **revérifier**,
+  changer de fichier SQLite, **modifier la connexion serveur** (laisser le mot
+  de passe vide garde celui du trousseau) ou même **changer de moteur**. Rien
+  n'est appliqué avant *Use this connection*.
+- **Serveur injoignable** : la puce passe à l'orange et une notification donne
+  l'erreur. Tu peux continuer à travailler ; les exécutions réessaient à chaque
+  fois.
 - **Base introuvable** : si le fichier SQLite n'existe plus, Graft ne le recrée
   **pas** en silence. La puce passe à l'orange et l'exécution est bloquée avec
   un message clair ; choisis le nouveau fichier depuis la puce ou les réglages.
@@ -264,7 +277,12 @@ Génère l'exécutable/installeur dans `src-tauri/target/release/` (et le bundle
 
 ## 6. Limites actuelles (v0.1)
 
-- Seul **SQLite** est supporté. PostgreSQL et MySQL sont la prochaine étape.
+- PostgreSQL : seules les tables des schémas du `search_path` (souvent `public`)
+  apparaissent dans l'explorateur.
+- Chaque exécution ouvre sa propre connexion : un `SET` ou une table temporaire
+  ne survit pas d'un bloc à l'autre. Mets les instructions liées dans le même
+  bloc (un bloc accepte un script de plusieurs instructions).
+- Pas encore de connexions nommées réutilisables entre projets.
 - Pas encore de LSP (`sql-language-server`) ni de diagnostics en ligne :
   l'autocomplétion vient du schéma en cache.
 - La barre de menus native (File / Edit / View / Window) n'est pas encore

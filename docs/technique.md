@@ -21,20 +21,35 @@
 
 ### Support multi-moteur (exigence forte)
 
-**Postgres, MySQL et SQLite sont les trois moteurs absolument indispensables** —
-SQLite seul (v0.1) n'est qu'un point de départ. `sqlx` est précisément choisi pour
-ça : une seule API async couvre les trois via des features de compilation
-(`postgres`, `mysql`, `sqlite`). Conséquences d'archi à anticiper dès maintenant :
+**Postgres, MySQL et SQLite sont les trois moteurs absolument indispensables**, et
+les trois sont **branchés** : `sqlx` couvre les trois via des features de
+compilation (`sqlite`, `postgres`, `mysql`, TLS via `tls-rustls-ring-native-roots`
+pour accepter les autorités de certification du système). Organisation :
 
-- le moteur devient une **dimension de la connexion** (type + chaîne de
-  connexion), plus un simple chemin de fichier comme en v0.1 ;
-- la commande d'exécution doit router vers le bon pool selon le moteur ;
-- le mapping des types et les spécificités de dialecte (DDL, procédures,
-  `RETURNING`, etc.) diffèrent par moteur — à abstraire proprement.
+- la base d'un projet est décrite par une **connexion** (`DbConnection` côté TS,
+  `ConnectionConfig` côté Rust) : `{ engine: "sqlite", path }` ou
+  `{ engine: "postgres" | "mysql", host, port, database, user, sslMode,
+  credentialId? }` (voir `src/domain/connections.ts`) ;
+- chaque commande (`execute_sql`, `introspect_schema`, `test_connection`) route
+  vers le module du moteur (`src-tauri/src/db/{sqlite,postgres,mysql}.rs`), qui
+  renvoie les mêmes formes (`QueryResult`, `TableInfo`) ;
+- le **SQL généré** par Graft (actions de ligne, INSERT, `SELECT` depuis la
+  sidebar, canvas d'exemple) suit le dialecte du projet : guillemets (`"x"` ou
+  `` `x` `` sur MySQL), échappement des antislashs sur MySQL, booléens
+  `TRUE`/`FALSE` sur PostgreSQL, `() VALUES ()` au lieu de `DEFAULT VALUES` sur
+  MySQL (`src/domain/sqlFormat.ts`, `sqlDialectOf(state)`) ;
+- l'éditeur CodeMirror utilise le dialecte du moteur (mots-clés, coloration).
 
-L'ambition « complète » (cf. `docs/conceptuel.md` § Ambition) implique aussi un
-**gestionnaire de connexions** (créer/éditer/sauver des connexions nommées,
-secrets) plutôt que la sélection de fichier ad hoc actuelle.
+Les **mots de passe** ne sont jamais dans le `.graft` : ils vont dans le trousseau
+du système (crate `keyring` : Trousseau macOS, Gestionnaire d'identification
+Windows, Secret Service sous Linux), sous un `credentialId` propre au projet. Le
+webview peut enregistrer ou effacer un mot de passe, mais ne le relit jamais :
+c'est le backend qui le récupère au moment de se connecter.
+
+Reste à faire pour l'ambition « complète » : un **gestionnaire de connexions**
+nommées réutilisables entre projets, les schémas PostgreSQL hors `search_path`,
+et un pool de connexions si l'ouverture d'une connexion par exécution devient un
+coût visible.
 
 ### Plateformes cibles
 
@@ -114,8 +129,10 @@ Graft/
 │   ├── App.tsx               # routeur de vue (home / canvas), coquille, raccourcis globaux (⌘S, ⌘K)
 │   ├── types.ts              # types domaine (BlockType, QueryResult, NotebookFile…)
 │   ├── native.ts             # dialogues natifs + confirmation + état « non sauvegardé » (commandes backend)
+│   ├── database.ts           # appels au backend base de données : exécution, introspection, test, trousseau
 │   ├── test/schema.ts        # fixtures de schéma partagées par les tests Vitest
 │   ├── domain/               # logique PURE (ni React, ni store, ni Tauri), testée
+│   │   ├── connections.ts    # description d'une connexion (SQLite / PostgreSQL / MySQL), libellés, validation
 │   │   ├── links.ts          # types de liens, validation (boucle, doublon), ordre d'exécution, amont/aval
 │   │   ├── sqlObjects.ts     # analyse légère du SQL : objets créés / utilisés
 │   │   ├── dependencies.ts   # liens « dépendance » déduits (B utilise une table créée par A)
@@ -158,7 +175,8 @@ Graft/
 │   │   ├── NewProjectModal.tsx      # création : nom, dossier, base nouvelle/existante, canvas d'exemple
 │   │   ├── ProjectSettingsModal.tsx # renommer, voir/changer la base, fermer le projet
 │   │   ├── Toasts.tsx        # notifications non bloquantes (remplacent alert())
-│   │   ├── SqlEditor.tsx     # CodeMirror 6 : coloration, autocomplétion schéma, ⌘↵ / ⇧⌘↵
+│   │   ├── SqlEditor.tsx     # CodeMirror 6 : dialecte du moteur, autocomplétion schéma, ⌘↵ / ⇧⌘↵
+│   │   ├── ServerConnectionForm.tsx # hôte, port, base, utilisateur, mot de passe, TLS + « Test connection »
 │   │   ├── editorRegistry.ts # registre id→EditorView pour insérer depuis la sidebar / la palette
 │   │   ├── shortcuts.ts      # libellés de raccourcis selon l'OS (⌘ / Ctrl)
 │   │   └── ui/               # primitives : Modal, ContextMenu, TextPrompt
@@ -175,7 +193,13 @@ Graft/
     └── src/
         ├── main.rs           # appelle graft_lib::run()
         ├── lib.rs            # Builder Tauri, commandes, garde fermeture/quit si non sauvegardé
-        ├── db.rs             # moteur SQLite (execute_sql, introspect_schema) + tests
+        ├── db/
+        │   ├── mod.rs        # ConnectionConfig, commandes execute_sql / introspect_schema / test_connection
+        │   ├── results.rs    # agrégation des résultats d'un script, conversion texte → JSON + tests
+        │   ├── sqlite.rs     # moteur SQLite (fichier) + tests
+        │   ├── postgres.rs   # moteur PostgreSQL (protocole simple) + tests d'intégration
+        │   └── mysql.rs      # moteur MySQL / MariaDB (requête texte) + tests d'intégration
+        ├── credentials.rs    # mots de passe dans le trousseau du système
         ├── notebook.rs       # E/S fichiers (atomique, .graft only / chemins accordés), projets, path_exists + tests
         ├── scope.rs          # FileScope : chemins accordés par dialogue pour la session + tests
         └── dialogs.rs        # dialogues natifs côté backend (fichiers, dossier, confirmation)
@@ -189,8 +213,18 @@ Graft/
    "missing"`), l'exécution est **refusée** avec un message : on ne laisse pas
    SQLite créer silencieusement une base vide à la place.
 2. Le store passe le bloc en `running` et appelle la commande Tauri
-   `invoke("execute_sql", { dbPath, sql, maxRows: MAX_FETCH_ROWS })`.
-3. Côté Rust (`db.rs`) : ouverture d'**une** connexion `SqliteConnection` sur
+   `execute_sql` avec `{ connection, sql, maxRows: MAX_FETCH_ROWS }`
+   (`src/database.ts`).
+3. Côté Rust, `db/mod.rs` choisit le moteur. **PostgreSQL / MySQL** : une
+   connexion est ouverte (délai max 10 s, message lisible si le serveur ne répond
+   pas), le mot de passe est lu dans le trousseau, puis le SQL est envoyé **sans
+   paramètres** (protocole simple PostgreSQL, requête texte MySQL). Ce mode
+   accepte un **script de plusieurs instructions** (migrations) et renvoie chaque
+   valeur en texte : nombres et booléens sont restaurés d'après le type de
+   colonne, le reste (dates, décimaux très longs, JSON, types d'extension) reste
+   du texte, sans perte. Les lignes affichées sont celles de la **dernière**
+   instruction qui en renvoie ; les `rows_affected` s'additionnent
+   (`db/results.rs`). **SQLite** (`db/sqlite.rs`) : ouverture d'**une** connexion `SqliteConnection` sur
    `dbPath` (`SqliteConnectOptions::filename` + `create_if_missing` — pas de
    parsing d'URL, donc les chemins Windows ou contenant `?`/`#` passent tels
    quels ; pas de pool pour une unité de travail unique), puis :
@@ -215,17 +249,22 @@ total (`total_rows`) et un drapeau `truncated` affiché dans le pied du bloc
 (« 5000 / 50000 row(s) · truncated »). L'UI pagine ensuite ces lignes (100/page).
 
 ### Projets (création / ouverture / sauvegarde)
-Un **projet** = un fichier `.graft` + une base (type + chemin). Le cycle de vie
-vit dans `projectSlice.ts` :
+Un **projet** = un fichier `.graft` + une **connexion** (fichier SQLite ou
+serveur PostgreSQL/MySQL). Le cycle de vie vit dans `projectSlice.ts` :
 
-- **Créer** (`createProject({ name, directory, dbType, existingDbFile,
-  withSampleCanvas })`) : `create_project_paths` valide le nom (non vide, ni
-  `.`/`..`, ni séparateur ni caractère interdit sous Windows), **refuse un
-  `.graft` déjà existant**, puis dérive `<dir>/<name>.graft` et `<dir>/<name>.db`.
-  La base est soit **nouvelle** (`<name>.db`, créée à l'introspection), soit un
-  **fichier existant** choisi dans la modale. Option **canvas d'exemple**
-  (`sampleCanvas.ts`) : trois blocs liés *Create schema → Seed data → Revenue by
-  customer* pour découvrir les chaînes. Le `.graft` est écrit immédiatement.
+- **Créer** (`createProject({ name, directory, database, withSampleCanvas })`) :
+  `create_project_paths` valide le nom (non vide, ni `.`/`..`, ni séparateur ni
+  caractère interdit sous Windows), **refuse un `.graft` déjà existant**, puis
+  dérive `<dir>/<name>.graft` et `<dir>/<name>.db`. `database` vaut
+  `{ engine: "sqlite", existingFile }` (nouvelle base `<name>.db`, créée à
+  l'introspection, ou fichier existant) ou `{ engine: "server", server,
+  password }` : le mot de passe est rangé dans le trousseau
+  (`save_password`) et la connexion ne garde que son `credentialId`. Option
+  **canvas d'exemple** (`sampleCanvas.ts`) : trois blocs liés *Create schema →
+  Seed data → Revenue by customer*, écrits pour le dialecte du moteur
+  (`INSERT OR IGNORE` / `ON CONFLICT DO NOTHING` / `INSERT IGNORE`) ; décoché
+  par défaut pour un serveur, qui contient souvent de vraies données. Le
+  `.graft` est écrit immédiatement.
 - **Sauvegarder** (`saveProject()`) : écrit dans le `projectPath` courant sans
   dialogue ; état d'exécution remis à zéro (fichiers diff-friendly) ; écriture
   **atomique** (`<fichier>.tmp` puis `rename`). Les erreurs arrivent en toast.
@@ -234,13 +273,19 @@ vit dans `projectSlice.ts` :
   illisible est retiré des récents.
 - **Réglages** (`ProjectSettingsModal`, clic sur le nom du projet ou sur la
   pastille de base) : renommer (`renameProject`), voir l'état de la base,
-  **choisir un autre fichier** (`relinkDatabaseFromDialog`), revérifier,
-  **fermer le projet** (`closeProject`, avec confirmation si non sauvegardé).
+  changer de moteur, **choisir un autre fichier** (`relinkDatabaseFromDialog`)
+  ou **modifier la connexion serveur** (`changeConnection(connection,
+  password)` : `null` garde le mot de passe enregistré, `""` l'efface),
+  revérifier, **fermer le projet** (`closeProject`, avec confirmation si non
+  sauvegardé). « Test connection » (`test_connection`) renvoie la version du
+  serveur avant d'enregistrer quoi que ce soit.
 - **Base introuvable** : `refreshSchema` vérifie d'abord l'existence du fichier
   (`path_exists`). Seule la création de projet peut créer la base
   (`{ mayCreateDatabase: true }`) ; sinon `dbStatus` passe à `missing`, la
   pastille de la toolbar devient rouge et les exécutions sont refusées jusqu'au
-  « relink ». `dbStatus` vaut `none` / `ok` / `missing` / `error`.
+  « relink ». `dbStatus` vaut `none` / `ok` / `missing` / `error` ; pour un
+  serveur, `error` signifie injoignable ou connexion refusée (les exécutions
+  restent possibles, le serveur peut revenir).
 - **Revenir** : `goHome()` garde le projet chargé ; l'accueil propose « Back to
   <projet> » (`resumeProject()`).
 
@@ -273,7 +318,8 @@ oui.
 
 ### Projets récents
 Liste persistée dans **`localStorage`** (`graft.recentProjects`, max 12) :
-`{ name, projectPath, dbType, dbPath, modifiedAt }`. Mise à jour (remontée en tête)
+`{ name, projectPath, engine, connectionLabel, modifiedAt }` (les entrées
+antérieures à la v7 ont `dbPath` à la place). Mise à jour (remontée en tête)
 à chaque création / ouverture / sauvegarde. Affichée sur l'accueil sous forme de
 cartes (base, date relative) ; un projet dont le fichier a disparu est signalé
 « File not found » (`path_exists`) ; recherche au-delà de 6 projets ; retrait de
@@ -332,7 +378,7 @@ la base.
 
 
 ### Éditeur SQL & autocomplétion
-- **`src/components/SqlEditor.tsx`** : CodeMirror 6 (dialecte SQLite), coloration
+- **`src/components/SqlEditor.tsx`** : CodeMirror 6 (dialecte du moteur du projet), coloration
   syntaxique, **numéros de ligne**, **active line**, **bracket matching** +
   auto-close, indentation à la volée, **autocomplétion** ouverte à la frappe
   (`activateOnTyping: true`, sources combinées `schemaCompletionSource` +
@@ -361,8 +407,10 @@ la base.
 
 | Commande | Signature | Rôle |
 |----------|-----------|------|
-| `execute_sql` | `(db_path: String, sql: String, max_rows: Option<usize>) -> Result<QueryResult, String>` | exécute un statement SQLite ; **plafonne** les lignes renvoyées (défaut 5000) |
-| `introspect_schema` | `(db_path: String) -> Result<Vec<TableInfo>, String>` | structure SQLite : tables/vues, colonnes (type, notnull, pk) et **clés étrangères** |
+| `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, String>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) |
+| `introspect_schema` | `(connection: ConnectionConfig) -> Result<Vec<TableInfo>, String>` | tables/vues, colonnes (type, notnull, pk, `generated`) et **clés étrangères** ; PostgreSQL : schémas du `search_path` ; MySQL : `DATABASE()` |
+| `test_connection` | `(connection: ConnectionConfig, password: Option<String>) -> Result<String, String>` | vérifie une connexion avant de l'enregistrer ; renvoie la version du serveur |
+| `save_password` / `delete_password` / `has_password` | `(credential_id, …)` | mot de passe d'une connexion dans le trousseau du système (jamais relu par le webview) |
 | `save_notebook` | `(path: String, contents: String) -> Result<(), String>` | écrit un `.graft` (atomique) |
 | `load_notebook` | `(path: String) -> Result<String, String>` | lit un `.graft` |
 | `write_text_file` | `(path: String, contents: String) -> Result<(), String>` | écrit un fichier texte (export `.sql`, atomique) — **chemin accordé en écriture** requis |
@@ -418,7 +466,14 @@ lire ou écrire n'importe quel fichier du disque.
 
 ## Format de fichier `.graft`
 
-**Version 6 (actuelle)** — les liens sont **typés** : chaque arête porte
+**Version 7 (actuelle)** — la base est décrite par `connection` (fichier SQLite
+ou serveur PostgreSQL/MySQL, **sans mot de passe**), à la place de `dbType` +
+`dbPath`. Migration à la lecture : un ancien `dbPath` devient
+`{ engine: "sqlite", path }`. Les colonnes du schéma en cache gagnent
+`generated` (clé remplie par la base : rowid, serial/identity, AUTO_INCREMENT) ;
+absent des anciens caches, il est alors déduit du type `INTEGER` (SQLite).
+
+**Version 6** — les liens sont **typés** : chaque arête porte
 `kind` (`"flow"` ou `"result"`) et, pour un lien `flow`, une légende
 optionnelle `label`. Les liens `dependency` ne sont jamais écrits (recalculés
 depuis le SQL). Migration à la lecture (`notebookFormat.ts`) : une arête sans
@@ -432,10 +487,12 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
 
 ```jsonc
 {
-  "version": 4,                            // 1 pré-blocs liés · 2 blocs liés · 3 groupes+parentId · 4 pages (rétro-compatible en lecture)
+  "version": 7,                            // 4 pages · 5 schéma+favoris · 6 liens typés · 7 connexion (rétro-compatible en lecture)
   "name": "analytics",
-  "dbType": "sqlite",                      // sqlite | postgres | mysql
-  "dbPath": "/chemin/vers/base.sqlite",   // ou null
+  "connection": { "engine": "sqlite", "path": "/chemin/vers/base.sqlite" },
+  // ou { "engine": "postgres", "host": "db", "port": 5432, "database": "app",
+  //      "user": "me", "sslMode": "prefer", "credentialId": "graft-…" }
+  // (jamais de mot de passe ; null si pas de base)
   "pages": [{ "id": "page-...", "name": "Page 1", "nodes": [
     {
       "id": "block-...",
@@ -669,14 +726,28 @@ pnpm build          # type-check (tsc) + build frontend seul
 cargo check         # (dans src-tauri/) vérifie le backend Rust
 pnpm test           # tests frontend (Vitest, une passe)
 pnpm test:watch     # Vitest en mode watch
-cargo test          # (dans src-tauri/) tests unitaires db.rs / notebook.rs / scope.rs
+cargo test          # (dans src-tauri/) tests unitaires db/, notebook.rs, scope.rs
 ```
+
+**Tests d'intégration PostgreSQL / MySQL** — ignorés silencieusement tant que les
+variables suivantes ne sont pas définies (format `hôte:port:base:utilisateur:mot_de_passe`) :
+
+```bash
+GRAFT_TEST_POSTGRES=localhost:5432:graft_test:postgres:secret \
+GRAFT_TEST_MYSQL=127.0.0.1:3306:graft_test:graft:secret \
+cargo test
+```
+
+Ils créent puis suppriment deux tables préfixées `graft_` (script multi-instructions,
+plafond de lignes, types restaurés, erreurs, introspection avec clés étrangères et
+clés générées). Vérifiés sur PostgreSQL 16 et MariaDB 10.11.
 
 **Tests frontend (Vitest)** — fichiers `*.test.ts` à côté du code testé,
 environnement `node`, config reprise de `vite.config.ts`. Couvrent les modules
-purs (`orm.ts`, `rowSql.ts`, `resultShape.ts`, `snippets.ts`, `sqlFormat.ts`,
-`paths.ts`) et le store (`useGraftStore.test.ts` : suivi des modifications non
-sauvegardées et confirmation, avec `@tauri-apps/api/core` et `src/native.ts`
+purs (`orm.ts`, `rowSql.ts`, `resultShape.ts`, `snippets.ts`, `sqlFormat.ts` avec
+ses trois dialectes, `links.ts`, `sqlObjects.ts`, `paths.ts`) et le store
+(`useGraftStore.test.ts` : modifications non sauvegardées, liens et chaînes,
+connexions serveur et trousseau, avec `@tauri-apps/api/core` et `src/native.ts`
 remplacés par des faux via `vi.mock`). Fixtures de schéma : `src/test/schema.ts`.
 
 > Sous Linux/WSL, `cargo check`/`cargo test` exigent les libs de dev GTK/WebKit
@@ -789,10 +860,12 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   tables/colonnes, double-clic pour insérer au curseur), actions par bloc
   (renommer, dupliquer, supprimer), table de résultats numérotée avec copie
   cellule au double-clic.
-- Autocomplétion alimentée par l'introspection **SQLite** uniquement (Postgres/MySQL
-  en v0.3).
-- Seul **SQLite** est branché (Postgres/MySQL en v0.3) — mais `sqlx` est déjà
-  choisi pour une API unifiée.
+- **SQLite, PostgreSQL et MySQL** sont branchés. PostgreSQL : seuls les schémas
+  du `search_path` sont introspectés (noms de tables non qualifiés). Une
+  connexion est ouverte par exécution (pas de pool) : l'état de session
+  (`SET`, tables temporaires) ne survit pas d'un bloc à l'autre.
+- Pas encore de **gestionnaire de connexions** nommées partagées entre projets :
+  chaque projet porte sa connexion.
 - Les liens ont désormais une sémantique d'exécution (`flow`, chaînes) ; la
   granularité des blocs reste une question ouverte.
 - La barre de menus native (Fichier / Édition / Affichage) n'est pas encore
