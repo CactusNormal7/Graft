@@ -1,0 +1,103 @@
+/**
+ * UI pieces shared by the SQL block and the result block, so both show
+ * status, result views and footers the same way.
+ */
+import {
+  BarChart3,
+  Braces,
+  CheckCircle2,
+  Circle,
+  Clock3,
+  LoaderCircle,
+  Table2,
+  XCircle,
+  type LucideIcon,
+} from "lucide-react";
+import type { BlockType, ExecStatus, QueryResult, ResultView } from "../../types";
+
+const ICON_SIZE = 12;
+
+const STATUS_META: Record<ExecStatus, { label: string; Icon: LucideIcon }> = {
+  idle: { label: "Ready", Icon: Circle },
+  queued: { label: "Queued", Icon: Clock3 },
+  running: { label: "Running", Icon: LoaderCircle },
+  success: { label: "Done", Icon: CheckCircle2 },
+  error: { label: "Error", Icon: XCircle },
+};
+
+/** Colour plus icon, so states stay distinguishable without colour vision. */
+export function StatusPill({ status }: { status: ExecStatus }) {
+  const { label, Icon } = STATUS_META[status];
+  return (
+    <span className={`status-pill status-pill--${status}`} title={label}>
+      <Icon size={ICON_SIZE} className={status === "running" ? "spin" : undefined} />
+      <span className="status-pill__label">{label}</span>
+    </span>
+  );
+}
+
+export const BLOCK_TYPE_LABEL: Record<BlockType, string> = {
+  query: "Query",
+  migration: "Migration",
+  procedure: "Procedure",
+  trigger: "Trigger",
+  view: "View",
+  script: "Script",
+};
+
+export const BLOCK_TYPES = Object.keys(BLOCK_TYPE_LABEL) as BlockType[];
+
+export function BlockTypeBadge({ blockType, onClick }: { blockType: BlockType; onClick?: (event: React.MouseEvent) => void }) {
+  return (
+    <button
+      className={`type-badge type-badge--${blockType} nodrag`}
+      title={onClick ? "Change block type" : BLOCK_TYPE_LABEL[blockType]}
+      onClick={onClick}
+      disabled={!onClick}
+    >
+      {BLOCK_TYPE_LABEL[blockType]}
+    </button>
+  );
+}
+
+const RESULT_VIEWS: { view: ResultView; label: string; Icon: LucideIcon }[] = [
+  { view: "table", label: "Table", Icon: Table2 },
+  { view: "json", label: "JSON tree", Icon: Braces },
+  { view: "chart", label: "Chart", Icon: BarChart3 },
+];
+
+export function ResultViewSwitcher({ view, onChange }: { view: ResultView; onChange: (view: ResultView) => void }) {
+  return (
+    <div className="segmented nodrag" role="tablist" aria-label="Result view">
+      {RESULT_VIEWS.map(({ view: option, label, Icon }) => (
+        <button
+          key={option}
+          role="tab"
+          aria-selected={view === option}
+          className={`segmented__option${view === option ? " is-active" : ""}`}
+          title={label}
+          onClick={() => onChange(option)}
+        >
+          <Icon size={ICON_SIZE} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Row count (with truncation notice) or affected rows, plus timing. */
+export function ResultFooter({ result }: { result: QueryResult }) {
+  const shownRows = result.rows.length;
+  const summary =
+    result.columns.length === 0
+      ? `${result.rows_affected} row(s) affected`
+      : result.truncated
+        ? `${shownRows} of ${result.total_rows} rows (truncated)`
+        : `${shownRows} row(s)`;
+  return (
+    <footer className="block-footer">
+      <span>{summary}</span>
+      <span className="text-muted">{result.elapsed_ms} ms</span>
+    </footer>
+  );
+}

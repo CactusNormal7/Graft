@@ -1,0 +1,292 @@
+import { useCallback, useState } from "react";
+import { NodeResizer, type NodeProps } from "@xyflow/react";
+import {
+  ArrowDownToLine,
+  ChevronDown,
+  ChevronRight,
+  ClipboardCopy,
+  Copy,
+  FileDown,
+  FileCode2,
+  ListEnd,
+  MoreHorizontal,
+  PanelRight,
+  Pencil,
+  Play,
+  Star,
+  Trash2,
+  Workflow,
+} from "lucide-react";
+import { useGraftStore, type SqlNode } from "../../store/useGraftStore";
+import { SqlEditor } from "../../components/SqlEditor";
+import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
+import { TextPrompt } from "../../components/ui/TextPrompt";
+import { shortcutLabel } from "../../components/shortcuts";
+import { ResultTable } from "../results/ResultTable";
+import { useInnerScroll } from "../results/useInnerScroll";
+import { normalizeResultView, type ChartConfig } from "../../types";
+import { BlockConnectors } from "./BlockConnectors";
+import {
+  BLOCK_TYPES,
+  BLOCK_TYPE_LABEL,
+  BlockTypeBadge,
+  ResultFooter,
+  ResultViewSwitcher,
+  StatusPill,
+} from "./blockChrome";
+import { useEditableTitle } from "./useEditableTitle";
+
+const MIN_SIZE = { width: 320, height: 160 };
+const MENU_ICON_SIZE = 14;
+
+type MenuAnchor = { x: number; y: number; kind: "block" | "type" };
+
+function anchorBelow(event: React.MouseEvent): { x: number; y: number } {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  return { x: rect.left, y: rect.bottom + 4 };
+}
+
+/** A SQL block: header (type, title, status, run), editor, and inline result. */
+export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
+  const schema = useGraftStore((s) => s.schema);
+  const isRunningBatch = useGraftStore((s) => s.isRunningBatch);
+  const hasLinksAfter = useGraftStore((s) =>
+    s.edges.some((edge) => edge.source === id && edge.data?.kind === "flow"),
+  );
+  const hasLinksBefore = useGraftStore((s) =>
+    s.edges.some((edge) => edge.target === id && edge.data?.kind === "flow"),
+  );
+  const actions = useGraftStore.getState;
+
+  const isCollapsed = data.collapsed === true;
+  const isResultSeparate = data.emitToBlock === true;
+  const isBusy = data.status === "running" || data.status === "queued";
+  const resultView = normalizeResultView(data.resultView);
+  const hasInlineResult = !isResultSeparate && data.status === "success" && data.result !== null;
+  const hasResultRows = (data.result?.rows.length ?? 0) > 0 || data.linkedResultId != null;
+
+  const editorScrollRef = useInnerScroll<HTMLDivElement>(selected === true);
+  const resultScrollRef = useInnerScroll<HTMLDivElement>(selected === true);
+  const title = useEditableTitle(data.title, (next) => actions().renameBlock(id, next));
+  const [menu, setMenu] = useState<MenuAnchor | null>(null);
+  const [isNamingFavorite, setNamingFavorite] = useState(false);
+
+  // Stable identity so the memoized <ResultTable> skips editor keystrokes.
+  const handleChartConfig = useCallback(
+    (config: ChartConfig) => actions().setChartConfig(id, config),
+    [id, actions],
+  );
+
+  const run = () => void actions().runBlock(id);
+  const runChain = () => void actions().runChain(id);
+
+  const blockMenu: MenuAction[] = [
+    { label: "Run", icon: <Play size={MENU_ICON_SIZE} />, shortcut: shortcutLabel("Mod+Enter"), onClick: run },
+    {
+      label: "Run chain",
+      icon: <Workflow size={MENU_ICON_SIZE} />,
+      shortcut: shortcutLabel("Shift+Mod+Enter"),
+      hint: "Run this block, then every block linked after it",
+      disabled: !hasLinksAfter,
+      onClick: runChain,
+    },
+    {
+      label: "Run up to here",
+      icon: <ArrowDownToLine size={MENU_ICON_SIZE} />,
+      hint: "Run every block linked before this one, then this one",
+      disabled: !hasLinksBefore,
+      onClick: () => void actions().runUpTo(id),
+    },
+    { separator: true },
+    { label: "Rename", icon: <Pencil size={MENU_ICON_SIZE} />, onClick: title.startEditing },
+    { label: "Duplicate", icon: <Copy size={MENU_ICON_SIZE} />, onClick: () => actions().duplicateBlock(id) },
+    {
+      label: isCollapsed ? "Expand" : "Collapse",
+      icon: isCollapsed ? <ChevronDown size={MENU_ICON_SIZE} /> : <ChevronRight size={MENU_ICON_SIZE} />,
+      onClick: () => actions().toggleCollapse(id),
+    },
+    { label: "Save as favorite…", icon: <Star size={MENU_ICON_SIZE} />, onClick: () => setNamingFavorite(true) },
+    {
+      label: "Copy SQL",
+      icon: <ClipboardCopy size={MENU_ICON_SIZE} />,
+      onClick: () => void navigator.clipboard.writeText(data.sql),
+    },
+    { separator: true },
+    {
+      label: "Show result in a separate block",
+      icon: <PanelRight size={MENU_ICON_SIZE} />,
+      isChecked: isResultSeparate,
+      onClick: () => actions().setResultInSeparateBlock(id, !isResultSeparate),
+    },
+    {
+      label: "Generate INSERTs as a new block",
+      icon: <FileCode2 size={MENU_ICON_SIZE} />,
+      disabled: !hasResultRows,
+      onClick: () => actions().generateInserts(id),
+    },
+    {
+      label: "Copy INSERTs",
+      icon: <ListEnd size={MENU_ICON_SIZE} />,
+      disabled: !hasResultRows,
+      onClick: () => void actions().copyInserts(id),
+    },
+    {
+      label: "Export INSERTs (.sql)…",
+      icon: <FileDown size={MENU_ICON_SIZE} />,
+      disabled: !hasResultRows,
+      onClick: () => void actions().exportInserts(id),
+    },
+    { separator: true },
+    {
+      label: "Delete",
+      icon: <Trash2 size={MENU_ICON_SIZE} />,
+      shortcut: shortcutLabel("Del"),
+      danger: true,
+      onClick: () => actions().deleteNodes([id]),
+    },
+  ];
+
+  const typeMenu: MenuAction[] = BLOCK_TYPES.map((blockType) => ({
+    label: BLOCK_TYPE_LABEL[blockType],
+    isChecked: blockType === data.blockType,
+    icon: <span className={`type-dot type-dot--${blockType}`} />,
+    onClick: () => actions().setBlockType(id, blockType),
+  }));
+
+  const openContextMenu = (event: React.MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setMenu({ x: event.clientX, y: event.clientY, kind: "block" });
+  };
+
+  return (
+    <div
+      className={`block block--sql block--${data.blockType}${selected ? " is-selected" : ""}${isCollapsed ? " is-collapsed" : ""} is-${data.status}`}
+      onContextMenu={openContextMenu}
+    >
+      <NodeResizer
+        minWidth={MIN_SIZE.width}
+        minHeight={MIN_SIZE.height}
+        isVisible={!isCollapsed}
+        lineClassName="block-resize-line"
+        handleClassName="block-resize-handle"
+        onResizeEnd={(_event, size) => actions().resizeNode(id, size.width, size.height)}
+      />
+      <BlockConnectors blockId={id} />
+
+      <header className="block-header">
+        <button
+          className="icon-button icon-button--sm nodrag"
+          title={isCollapsed ? "Expand" : "Collapse"}
+          onClick={() => actions().toggleCollapse(id)}
+        >
+          {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+        </button>
+        <BlockTypeBadge
+          blockType={data.blockType}
+          onClick={(event) => setMenu({ ...anchorBelow(event), kind: "type" })}
+        />
+        {title.isEditing ? (
+          <input autoFocus className="block-title-input nodrag" {...title.inputProps} />
+        ) : (
+          <span className="block-title" title="Double-click to rename" onDoubleClick={title.startEditing}>
+            {data.title}
+          </span>
+        )}
+        <StatusPill status={data.status} />
+
+        <div className="block-header__actions nodrag">
+          {hasLinksAfter && (
+            <button
+              className="icon-button icon-button--sm"
+              title={`Run chain (${shortcutLabel("Shift+Mod+Enter")})`}
+              disabled={isBusy || isRunningBatch}
+              onClick={runChain}
+            >
+              <Workflow size={14} />
+            </button>
+          )}
+          <button
+            className="icon-button icon-button--sm"
+            title="More actions"
+            onClick={(event) => setMenu({ ...anchorBelow(event), kind: "block" })}
+          >
+            <MoreHorizontal size={14} />
+          </button>
+          <button
+            className="run-button"
+            title={`Run (${shortcutLabel("Mod+Enter")})`}
+            disabled={isBusy}
+            onClick={run}
+          >
+            <Play size={12} fill="currentColor" />
+          </button>
+        </div>
+      </header>
+
+      {!isCollapsed && (
+        <div className="block-editor" ref={editorScrollRef}>
+          <SqlEditor
+            blockId={id}
+            value={data.sql}
+            schema={schema}
+            onChange={(sql) => actions().updateSql(id, sql)}
+            onRun={run}
+            onRunChain={runChain}
+            onFocus={() => actions().setFocusedBlock(id)}
+          />
+        </div>
+      )}
+
+      {!isCollapsed && data.status === "error" && data.error && !isResultSeparate && (
+        <pre className="block-error">{data.error}</pre>
+      )}
+
+      {!isCollapsed && hasInlineResult && data.result && (
+        <>
+          {data.result.columns.length > 0 && (
+            <div className="block-result" ref={resultScrollRef}>
+              <div className="block-result__toolbar nodrag">
+                <ResultViewSwitcher view={resultView} onChange={(view) => actions().setResultView(id, view)} />
+              </div>
+              <ResultTable
+                result={data.result}
+                view={resultView}
+                chartConfig={data.chartConfig}
+                onChartConfigChange={handleChartConfig}
+              />
+            </div>
+          )}
+          <ResultFooter result={data.result} />
+        </>
+      )}
+
+      {!isCollapsed && isResultSeparate && !data.linkedResultId && (
+        <footer className="block-footer text-muted">The result will open in its own block when you run.</footer>
+      )}
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          actions={menu.kind === "type" ? typeMenu : blockMenu}
+          onClose={() => setMenu(null)}
+        />
+      )}
+      {isNamingFavorite && (
+        <TextPrompt
+          title="Save as favorite"
+          label="Favorite name"
+          hint="Reuse it in any block as {{name}}: it is expanded into a subquery."
+          initialValue={data.title}
+          submitLabel="Save"
+          onSubmit={(name) => {
+            actions().saveBlockAsSnippet(id, name);
+            setNamingFavorite(false);
+          }}
+          onCancel={() => setNamingFavorite(false)}
+        />
+      )}
+    </div>
+  );
+}

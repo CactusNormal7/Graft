@@ -19,7 +19,7 @@ import {
   indentOnInput,
   foldKeymap,
 } from "@codemirror/language";
-import { registerEditor, unregisterEditor } from "../canvas/editorRegistry";
+import { registerEditor, unregisterEditor } from "./editorRegistry";
 
 interface SqlEditorProps {
   blockId: string;
@@ -28,13 +28,16 @@ interface SqlEditorProps {
   schema: Record<string, string[]>;
   onChange: (value: string) => void;
   onRun: () => void;
+  /** Shift+Mod+Enter: run this block and every block linked after it. */
+  onRunChain: () => void;
   onFocus?: () => void;
 }
 
 /**
  * SQL editor for a block: CodeMirror 6 with SQLite dialect highlighting,
  * schema-aware autocompletion (tables/columns + keywords), line numbers,
- * bracket matching, and Cmd/Ctrl+Enter to run the block.
+ * bracket matching, Cmd/Ctrl+Enter to run the block and Shift+Cmd/Ctrl+Enter
+ * to run its chain.
  */
 export function SqlEditor({
   blockId,
@@ -42,11 +45,14 @@ export function SqlEditor({
   schema,
   onChange,
   onRun,
+  onRunChain,
   onFocus,
 }: SqlEditorProps) {
   // Keep callbacks current without rebuilding the editor extensions.
   const runRef = useRef(onRun);
   runRef.current = onRun;
+  const runChainRef = useRef(onRunChain);
+  runChainRef.current = onRunChain;
   const focusRef = useRef(onFocus);
   focusRef.current = onFocus;
 
@@ -94,6 +100,13 @@ export function SqlEditor({
             key: "Mod-Enter",
             run: () => {
               runRef.current();
+              return true;
+            },
+          },
+          {
+            key: "Shift-Mod-Enter",
+            run: () => {
+              runChainRef.current();
               return true;
             },
           },
@@ -173,7 +186,7 @@ export function SqlEditor({
 
   return (
     <CodeMirror
-      className="nodrag sql-block__cm"
+      className="nodrag block-editor__cm"
       value={value}
       theme="dark"
       basicSetup={{

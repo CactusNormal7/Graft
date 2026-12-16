@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Cell } from "./resultShape";
+import type { Cell } from "../../domain/resultShape";
 import { copyToClipboard } from "./clipboard";
 
 type FoldMode = "auto" | "open" | "closed";
@@ -31,7 +31,7 @@ export function JsonTreeView({ items }: { items: unknown[] }) {
     <div className="jsonx">
       <div className="jsonx__toolbar">
         <button
-          className="btn jsonx__tbtn"
+          className="chip-button jsonx__tbtn"
           onClick={() => {
             setMode("open");
             setOverrides({});
@@ -41,7 +41,7 @@ export function JsonTreeView({ items }: { items: unknown[] }) {
           ▼ all
         </button>
         <button
-          className="btn jsonx__tbtn"
+          className="chip-button jsonx__tbtn"
           onClick={() => {
             setMode("closed");
             setOverrides({});

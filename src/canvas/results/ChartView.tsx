@@ -16,8 +16,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { ChartConfig, ChartType, QueryResult } from "../types";
-import { rowToObject, type Cell } from "./resultShape";
+import type { ChartConfig, ChartType, QueryResult } from "../../types";
+import { rowToObject, type Cell } from "../../domain/resultShape";
 
 /** Max marks plotted in the chart view (readability + render cost). */
 const CHART_MAX_POINTS = 500;

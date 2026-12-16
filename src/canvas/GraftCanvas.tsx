@@ -1,97 +1,255 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   Background,
   BackgroundVariant,
-  Controls,
   MiniMap,
   ReactFlow,
   useReactFlow,
+  type EdgeChange,
+  type FinalConnectionState,
+  type OnBeforeDelete,
 } from "@xyflow/react";
-import { useGraftStore, type AnyNode } from "../store/useGraftStore";
-import { SqlBlockNode } from "./SqlBlockNode";
-import { ResultBlockNode } from "./ResultBlockNode";
-import { GroupNode } from "./GroupNode";
+import { ArrowLeftRight, Boxes, Link2, Maximize, Pencil, Trash2, Workflow, X } from "lucide-react";
+import { useGraftStore, type AnyNode, type LinkEdge as LinkEdgeType } from "../store/useGraftStore";
+import { ContextMenu, type MenuAction } from "../components/ui/ContextMenu";
+import { SqlBlockNode } from "./nodes/SqlBlockNode";
+import { ResultBlockNode } from "./nodes/ResultBlockNode";
+import { GroupNode } from "./nodes/GroupNode";
+import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "./nodes/blockChrome";
+import { LinkEdge } from "./links/LinkEdge";
+import { LinkMarkers } from "./links/LinkMarkers";
+import { ConnectionPreview } from "./links/ConnectionPreview";
+import { useDependencyLinks } from "./links/useCanvasLinks";
+import { EmptyCanvas } from "./EmptyCanvas";
 
-/** The infinite canvas hosting all SQL blocks (wireframe screens 02/03). */
+const NODE_TYPES = { sqlBlock: SqlBlockNode, resultBlock: ResultBlockNode, group: GroupNode };
+const EDGE_TYPES = { link: LinkEdge };
+const DELETE_KEYS = ["Backspace", "Delete"];
+const MENU_ICON_SIZE = 14;
+const MINIMAP_SIZE = { width: 160, height: 110 };
+/** Distance within which a dragged link snaps to a block. */
+const CONNECTION_SNAP_RADIUS = 40;
+/** New block created by dropping a link on empty canvas: centred under the pointer. */
+const DROPPED_BLOCK_OFFSET = { x: 40, y: 24 };
+
+type CanvasMenu = { x: number; y: number; actions: MenuAction[] };
+
+/** The infinite canvas: blocks, zones and the links between them. */
 export function GraftCanvas() {
   const nodes = useGraftStore((s) => s.nodes);
-  const edges = useGraftStore((s) => s.edges);
-  const onNodesChange = useGraftStore((s) => s.onNodesChange);
-  const onEdgesChange = useGraftStore((s) => s.onEdgesChange);
-  const onConnect = useGraftStore((s) => s.onConnect);
-  const addBlock = useGraftStore((s) => s.addBlock);
-  const reparentNode = useGraftStore((s) => s.reparentNode);
+  const storedLinks = useGraftStore((s) => s.edges);
+  const showDependencyLinks = useGraftStore((s) => s.showDependencyLinks);
+  const actions = useGraftStore.getState;
+  const { getIntersectingNodes, getInternalNode, screenToFlowPosition, fitView } = useReactFlow();
 
-  const { getIntersectingNodes, getInternalNode } = useReactFlow();
+  const dependencyLinks = useDependencyLinks(storedLinks, showDependencyLinks);
+  // Derived links live outside the store, so their selection is kept here.
+  const [selectedDerivedLinkId, setSelectedDerivedLinkId] = useState<string | null>(null);
+  const [menu, setMenu] = useState<CanvasMenu | null>(null);
 
-  const nodeTypes = useMemo(
-    () => ({ sqlBlock: SqlBlockNode, resultBlock: ResultBlockNode, group: GroupNode }),
-    [],
+  const links = useMemo(
+    () => [
+      ...storedLinks,
+      ...dependencyLinks.map((link) => ({ ...link, selected: link.id === selectedDerivedLinkId })),
+    ],
+    [storedLinks, dependencyLinks, selectedDerivedLinkId],
   );
 
-  // On drop, attach a block to the group it overlaps (or detach it), converting
-  // the block's position between absolute and group-relative coordinates.
-  const onNodeDragStop = useCallback(
-    (_evt: MouseEvent | TouchEvent, node: AnyNode) => {
-      if (node.type === "group") return; // moving a group already carries kids
-      const overGroups = getIntersectingNodes(node).filter(
-        (n) => n.type === "group",
-      );
-      const targetId = overGroups[0]?.id ?? null;
-      const currentParent = node.parentId ?? null;
-      if (targetId === currentParent) return;
-
-      const nodeAbs =
-        getInternalNode(node.id)?.internals.positionAbsolute ?? node.position;
-      let position = { x: nodeAbs.x, y: nodeAbs.y };
-      if (targetId) {
-        const gAbs =
-          getInternalNode(targetId)?.internals.positionAbsolute ?? { x: 0, y: 0 };
-        position = { x: nodeAbs.x - gAbs.x, y: nodeAbs.y - gAbs.y };
+  const handleLinkChanges = useCallback(
+    (changes: EdgeChange<LinkEdgeType>[]) => {
+      const isDerived = (id: string) => id.startsWith("dependency:");
+      for (const change of changes) {
+        if (change.type === "select" && isDerived(change.id)) {
+          setSelectedDerivedLinkId(change.selected ? change.id : null);
+        }
       }
-      reparentNode(node.id, targetId, position);
+      actions().onEdgesChange(changes.filter((change) => !("id" in change) || !isDerived(change.id)));
     },
-    [getIntersectingNodes, getInternalNode, reparentNode],
+    [actions],
   );
+
+  // Node deletion goes through the store so cascades run (a block takes its
+  // result block along, a zone releases its blocks).
+  const handleBeforeDelete: OnBeforeDelete<AnyNode, LinkEdgeType> = useCallback(
+    async ({ nodes: doomedNodes, edges: doomedLinks }) => {
+      if (doomedNodes.length > 0) actions().deleteNodes(doomedNodes.map((node) => node.id));
+      return { nodes: [], edges: doomedLinks.filter((link) => link.data?.kind === "flow") };
+    },
+    [actions],
+  );
+
+  const isValidConnection = useCallback(
+    (connection: { source: string; target: string }) =>
+      actions().checkConnection(connection.source, connection.target).isAllowed,
+    [actions],
+  );
+
+  // Dropping a link on empty canvas creates the next block, already linked.
+  // Dropping it on a block that refuses it explains why.
+  const handleConnectEnd = useCallback(
+    (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
+      if (state.isValid || !state.fromNode) return;
+      if (state.toNode) {
+        const check = actions().checkConnection(state.fromNode.id, state.toNode.id);
+        if (!check.isAllowed) actions().notify("info", check.reason);
+        return;
+      }
+      const pointer = "changedTouches" in event ? event.changedTouches[0] : event;
+      const position = screenToFlowPosition({ x: pointer.clientX, y: pointer.clientY });
+      const newBlockId = actions().addBlock("query", {
+        x: position.x - DROPPED_BLOCK_OFFSET.x,
+        y: position.y - DROPPED_BLOCK_OFFSET.y,
+      });
+      actions().connectBlocks({ source: state.fromNode.id, target: newBlockId, sourceHandle: null, targetHandle: null });
+    },
+    [actions, screenToFlowPosition],
+  );
+
+  // On drop, attach a block to the zone it overlaps (or detach it), converting
+  // its position between absolute and zone-relative coordinates.
+  const handleNodeDragStop = useCallback(
+    (_event: React.MouseEvent | MouseEvent | TouchEvent, node: AnyNode) => {
+      if (node.type === "group") return;
+      const zoneId = getIntersectingNodes(node).find((candidate) => candidate.type === "group")?.id ?? null;
+      if (zoneId === (node.parentId ?? null)) return;
+      const absolute = getInternalNode(node.id)?.internals.positionAbsolute ?? node.position;
+      const zoneOrigin = zoneId ? getInternalNode(zoneId)?.internals.positionAbsolute : null;
+      const position = zoneOrigin
+        ? { x: absolute.x - zoneOrigin.x, y: absolute.y - zoneOrigin.y }
+        : { x: absolute.x, y: absolute.y };
+      actions().reparentNode(node.id, zoneId, position);
+    },
+    [actions, getIntersectingNodes, getInternalNode],
+  );
+
+  const openPaneMenu = (event: React.MouseEvent | MouseEvent) => {
+    event.preventDefault();
+    const position = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    setMenu({
+      x: event.clientX,
+      y: event.clientY,
+      actions: [
+        ...BLOCK_TYPES.map((blockType) => ({
+          label: `New ${BLOCK_TYPE_LABEL[blockType].toLowerCase()}`,
+          icon: <span className={`type-dot type-dot--${blockType}`} />,
+          onClick: () => void actions().addBlock(blockType, position),
+        })),
+        { separator: true as const },
+        { label: "New zone", icon: <Boxes size={MENU_ICON_SIZE} />, onClick: () => actions().addGroup(position) },
+        {
+          label: "Show detected dependencies",
+          icon: <Link2 size={MENU_ICON_SIZE} />,
+          isChecked: actions().showDependencyLinks,
+          onClick: () => actions().toggleDependencyLinks(),
+        },
+        { label: "Fit to screen", icon: <Maximize size={MENU_ICON_SIZE} />, onClick: () => void fitView({ duration: 250 }) },
+      ],
+    });
+  };
+
+  const openLinkMenu = (event: React.MouseEvent, link: LinkEdgeType) => {
+    event.preventDefault();
+    const kind = link.data?.kind;
+    const linkActions: MenuAction[] =
+      kind === "flow"
+        ? [
+            {
+              label: "Edit caption",
+              icon: <Pencil size={MENU_ICON_SIZE} />,
+              onClick: () => actions().setEditingLinkId(link.id),
+            },
+            {
+              label: "Reverse direction",
+              icon: <ArrowLeftRight size={MENU_ICON_SIZE} />,
+              onClick: () => actions().reverseLink(link.id),
+            },
+            {
+              label: "Run chain from here",
+              icon: <Workflow size={MENU_ICON_SIZE} />,
+              onClick: () => void actions().runChain(link.source),
+            },
+            { separator: true },
+            {
+              label: "Delete link",
+              icon: <Trash2 size={MENU_ICON_SIZE} />,
+              danger: true,
+              onClick: () => actions().deleteLink(link.id),
+            },
+          ]
+        : kind === "dependency"
+          ? [
+              {
+                label: "Turn into an execution link",
+                icon: <Workflow size={MENU_ICON_SIZE} />,
+                hint: "Run chain will then run the target after the source",
+                onClick: () =>
+                  actions().connectBlocks({ source: link.source, target: link.target, sourceHandle: null, targetHandle: null }),
+              },
+              {
+                label: "Hide detected dependencies",
+                icon: <Link2 size={MENU_ICON_SIZE} />,
+                onClick: () => actions().toggleDependencyLinks(),
+              },
+            ]
+          : [
+              {
+                label: "Close the result block",
+                icon: <X size={MENU_ICON_SIZE} />,
+                onClick: () => actions().deleteNodes([link.target]),
+              },
+            ];
+    setMenu({ x: event.clientX, y: event.clientY, actions: linkActions });
+  };
+
+  const addBlockAtPointer = (event: React.MouseEvent) => {
+    const position = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    actions().addBlock("query", { x: position.x - DROPPED_BLOCK_OFFSET.x, y: position.y - DROPPED_BLOCK_OFFSET.y });
+  };
 
   return (
-    <div style={{ flex: 1, position: "relative", minWidth: 0 }}>
-      <ReactFlow
+    <div className="canvas">
+      <LinkMarkers />
+      <ReactFlow<AnyNode, LinkEdgeType>
         nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onConnect={onConnect}
-        onNodeDragStop={onNodeDragStop}
+        edges={links}
+        nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
+        onNodesChange={actions().onNodesChange}
+        onEdgesChange={handleLinkChanges}
+        onConnect={actions().connectBlocks}
+        onConnectEnd={handleConnectEnd}
+        isValidConnection={isValidConnection}
+        connectionLineComponent={ConnectionPreview}
+        connectionRadius={CONNECTION_SNAP_RADIUS}
+        onBeforeDelete={handleBeforeDelete}
+        deleteKeyCode={DELETE_KEYS}
+        onNodeDragStop={handleNodeDragStop}
+        onPaneContextMenu={openPaneMenu}
+        onEdgeContextMenu={openLinkMenu}
+        onDoubleClick={(event) => {
+          // Only a double-click on the empty background, not inside a block.
+          if ((event.target as HTMLElement).classList.contains("react-flow__pane")) addBlockAtPointer(event);
+        }}
+        zoomOnDoubleClick={false}
         fitView
-        minZoom={0.2}
-        proOptions={{ hideAttribution: true }}
-        // Trackpad feel: two-finger scroll pans the canvas, pinch zooms.
+        fitViewOptions={{ maxZoom: 1 }}
+        minZoom={0.15}
+        maxZoom={2}
+        // Trackpad feel: two-finger scroll pans, pinch zooms.
         panOnScroll
         zoomOnScroll={false}
         zoomOnPinch
-        // Keep group containers behind blocks even when a group is selected.
+        // Zones stay behind blocks even when selected.
         elevateNodesOnSelect={false}
-        // Deletion goes through the ✕ buttons so cascades (linked results,
-        // group children) run — keyboard delete would bypass them.
-        deleteKeyCode={null}
+        elevateEdgesOnSelect
+        proOptions={{ hideAttribution: true }}
       >
-        <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#2d3242" />
-        <Controls showInteractive={false} />
-        <MiniMap pannable zoomable nodeColor="#2d3242" maskColor="rgba(15,17,23,0.6)" />
+        <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} className="canvas-background" />
+        <MiniMap pannable zoomable className="canvas-minimap" nodeBorderRadius={8} style={MINIMAP_SIZE} />
       </ReactFlow>
 
-      {nodes.length === 0 && (
-        <div className="empty-state">
-          <div className="empty-state__icon">+</div>
-          <div className="empty-state__title">No blocks yet.</div>
-          <div className="text-muted">Add a block from the toolbar.</div>
-          <button className="btn-accent" onClick={() => addBlock("query")}>
-            + Add block
-          </button>
-        </div>
-      )}
+      {nodes.length === 0 && <EmptyCanvas />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} actions={menu.actions} onClose={() => setMenu(null)} />}
     </div>
   );
 }

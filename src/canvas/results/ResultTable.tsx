@@ -1,8 +1,8 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import type { ChartConfig, QueryResult, ResultView } from "../types";
-import { quoteIdent, sqlEquals, sqlLiteral } from "../sqlFormat";
-import { useGraftStore } from "../store/useGraftStore";
-import { BlockContextMenu, type MenuAction } from "./BlockContextMenu";
+import type { ChartConfig, QueryResult, ResultView } from "../../types";
+import { quoteIdent, sqlEquals, sqlLiteral } from "../../domain/sqlFormat";
+import { useGraftStore } from "../../store/useGraftStore";
+import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
 import { ChartView } from "./ChartView";
 import { JsonTreeView } from "./JsonTreeView";
 import { copyToClipboard as copy } from "./clipboard";
@@ -14,7 +14,7 @@ import {
   type Cell,
   type NestedGroup,
   type NestedShape,
-} from "./resultShape";
+} from "../../domain/resultShape";
 import {
   deleteRowSql,
   duplicateRowSql,
@@ -25,7 +25,7 @@ import {
   updateCellSql,
   type RowTarget,
   type RowTargetResult,
-} from "./rowSql";
+} from "../../domain/rowSql";
 
 interface ResultTableProps {
   result: QueryResult;
@@ -80,7 +80,7 @@ export const ResultTable = memo(function ResultTable({
   );
   const env: ActionEnv = {
     target,
-    openSql: (title, sql) => openSqlBlock(title, sql, "script"),
+    openSql: (title, sql) => openSqlBlock({ title, sql, blockType: "script" }),
   };
 
   const [page, setPage] = useState(0);
@@ -181,7 +181,7 @@ export const ResultTable = memo(function ResultTable({
       {showPager && (
         <div className="result-pager nodrag">
           <button
-            className="btn result-pager__btn"
+            className="chip-button result-pager__btn"
             disabled={clampedPage <= 0}
             onClick={() => setPage((p) => Math.max(0, p - 1))}
             title="Previous page"
@@ -193,7 +193,7 @@ export const ResultTable = memo(function ResultTable({
             <span className="text-muted">/ {total}</span>
           </span>
           <button
-            className="btn result-pager__btn"
+            className="chip-button result-pager__btn"
             disabled={clampedPage >= pageCount - 1}
             onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
             title="Next page"
@@ -221,7 +221,7 @@ export const ResultTable = memo(function ResultTable({
         </div>
       )}
       {menu && (
-        <BlockContextMenu
+        <ContextMenu
           x={menu.x}
           y={menu.y}
           actions={menu.actions}
