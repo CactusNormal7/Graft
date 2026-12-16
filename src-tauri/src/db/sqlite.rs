@@ -1,38 +1,16 @@
-//! SQLite execution engine for Graft v0.1.
+//! SQLite engine: the project's database is a local file.
 //!
-//! `execute_sql` opens (creating if missing) a SQLite database at the given
-//! path, runs the SQL, and returns a structured result the frontend can render
-//! in a table. `introspect_schema` returns the tables/views with their columns
-//! and foreign keys.
+//! The frontend checks that the file exists before running anything (see the
+//! `path_exists` command), so opening with `create_if_missing` only creates a
+//! database when a new project asks for one.
 
 use std::time::Instant;
 
 use futures_util::TryStreamExt;
-use serde::Serialize;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow};
 use sqlx::{Column, ConnectOptions, Connection, Executor, Row, Statement};
 
-/// Default cap on how many rows are converted to JSON and shipped to the
-/// frontend. The UI paginates anyway, and serializing a very large result over
-/// the Tauri IPC bridge is what makes a big query feel slow.
-const DEFAULT_MAX_ROWS: usize = 5_000;
-
-/// Result of running a single SQL statement.
-#[derive(Serialize)]
-pub struct QueryResult {
-    /// Column names (empty for statements that return no rows).
-    pub columns: Vec<String>,
-    /// Row values, each cell serialized to a JSON value. Capped at `max_rows`.
-    pub rows: Vec<Vec<serde_json::Value>>,
-    /// Rows affected, for INSERT/UPDATE/DELETE/DDL statements.
-    pub rows_affected: u64,
-    /// Wall-clock execution time in milliseconds.
-    pub elapsed_ms: u64,
-    /// Total rows the query produced — may exceed `rows.len()`.
-    pub total_rows: usize,
-    /// True when `rows` was capped and isn't the whole result set.
-    pub truncated: bool,
-}
+use super::{strip_leading_comments, ColumnInfo, ForeignKey, QueryResult, TableInfo};
 
 /// Open a single connection to the database file. A pool would be overkill:
 /// each command runs one unit of work and closes the connection afterwards.
@@ -68,21 +46,6 @@ fn cell_to_json(row: &SqliteRow, idx: usize) -> serde_json::Value {
         return v.map_or(Value::Null, |b| Value::from(format!("<{} bytes>", b.len())));
     }
     Value::Null
-}
-
-/// Skip leading whitespace and SQL comments (`-- …` and `/* … */`) so the
-/// statement keyword can be inspected.
-fn strip_leading_comments(sql: &str) -> &str {
-    let mut rest = sql.trim_start();
-    loop {
-        if let Some(after) = rest.strip_prefix("--") {
-            rest = after.find('\n').map_or("", |i| &after[i + 1..]).trim_start();
-        } else if let Some(after) = rest.strip_prefix("/*") {
-            rest = after.find("*/").map_or("", |i| &after[i + 2..]).trim_start();
-        } else {
-            return rest;
-        }
-    }
 }
 
 /// True when `word` appears in `haystack` as a standalone keyword (not as part
@@ -139,7 +102,7 @@ async fn fetch_rows(
     Ok((columns, rows, total_rows))
 }
 
-async fn run(db_path: &str, sql: &str, max_rows: usize) -> Result<QueryResult, sqlx::Error> {
+async fn run_sql(db_path: &str, sql: &str, max_rows: usize) -> Result<QueryResult, sqlx::Error> {
     let mut conn = connect(db_path).await?;
 
     let started = Instant::now();
@@ -173,48 +136,19 @@ fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-/// Execute SQL against the SQLite database at `db_path`.
-/// `max_rows` caps how many rows are returned (defaults to `DEFAULT_MAX_ROWS`).
-/// Errors are returned as their string representation for display in the block.
-#[tauri::command]
-pub async fn execute_sql(
-    db_path: String,
-    sql: String,
-    max_rows: Option<usize>,
-) -> Result<QueryResult, String> {
-    let max = max_rows.unwrap_or(DEFAULT_MAX_ROWS).max(1);
-    run(&db_path, &sql, max).await.map_err(|e| e.to_string())
+pub async fn run(db_path: &str, sql: &str, max_rows: usize) -> Result<QueryResult, String> {
+    run_sql(db_path, sql, max_rows).await.map_err(|error| error.to_string())
 }
 
-/// One column of a table/view.
-#[derive(Serialize)]
-pub struct ColumnInfo {
-    pub name: String,
-    /// Declared SQLite type (may be empty for views / untyped columns).
-    pub data_type: String,
-    pub notnull: bool,
-    /// True when the column is part of the primary key.
-    pub pk: bool,
-}
-
-/// A foreign key: `column` in this table references `to_table(to_column)`.
-#[derive(Serialize)]
-pub struct ForeignKey {
-    pub column: String,
-    pub to_table: String,
-    /// Empty when the FK implicitly targets the parent's primary key.
-    pub to_column: String,
-}
-
-/// A table or view, with everything the ORM/nested features need to rebuild
-/// relations without re-deriving them from query results.
-#[derive(Serialize)]
-pub struct TableInfo {
-    pub name: String,
-    /// "table" or "view".
-    pub kind: String,
-    pub columns: Vec<ColumnInfo>,
-    pub foreign_keys: Vec<ForeignKey>,
+pub async fn server_version(db_path: &str) -> Result<String, String> {
+    let read_version = async {
+        let mut conn = connect(db_path).await?;
+        let version: String = sqlx::query_scalar("SELECT sqlite_version()").fetch_one(&mut conn).await?;
+        conn.close().await?;
+        Ok::<_, sqlx::Error>(version)
+    };
+    let version = read_version.await.map_err(|error| error.to_string())?;
+    Ok(format!("SQLite {version}"))
 }
 
 async fn table_columns(
@@ -232,11 +166,17 @@ async fn table_columns(
 
     Ok(rows
         .into_iter()
-        .map(|(name, data_type, notnull, pk)| ColumnInfo {
-            name,
-            data_type: data_type.unwrap_or_default(),
-            notnull: notnull != 0,
-            pk: pk != 0,
+        .map(|(name, data_type, notnull, pk)| {
+            let data_type = data_type.unwrap_or_default();
+            ColumnInfo {
+                // A lone INTEGER PRIMARY KEY aliases the rowid, which SQLite
+                // assigns itself.
+                generated: pk == 1 && data_type.eq_ignore_ascii_case("integer"),
+                name,
+                data_type,
+                notnull: notnull != 0,
+                pk: pk != 0,
+            }
         })
         .collect())
 }
@@ -263,7 +203,7 @@ async fn table_foreign_keys(
         .collect())
 }
 
-async fn introspect(db_path: &str) -> Result<Vec<TableInfo>, sqlx::Error> {
+async fn read_schema(db_path: &str) -> Result<Vec<TableInfo>, sqlx::Error> {
     let mut conn = connect(db_path).await?;
 
     let entries: Vec<(String, String)> = sqlx::query_as(
@@ -290,12 +230,8 @@ async fn introspect(db_path: &str) -> Result<Vec<TableInfo>, sqlx::Error> {
     Ok(schema)
 }
 
-/// Introspect the SQLite database at `db_path`: tables/views with their
-/// columns (type, notnull, pk) and foreign keys. Powers editor autocompletion
-/// and the relation-aware (ORM) features; cached in the project file.
-#[tauri::command]
-pub async fn introspect_schema(db_path: String) -> Result<Vec<TableInfo>, String> {
-    introspect(&db_path).await.map_err(|e| e.to_string())
+pub async fn introspect(db_path: &str) -> Result<Vec<TableInfo>, String> {
+    read_schema(db_path).await.map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -344,6 +280,7 @@ mod tests {
         assert_eq!(schema.len(), 1);
         assert_eq!(schema[0].columns.len(), 2);
         assert!(schema[0].columns[0].pk);
+        assert!(schema[0].columns[0].generated, "INTEGER PRIMARY KEY aliases the rowid");
 
         std::fs::remove_dir_all(&dir).ok();
     }

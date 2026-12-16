@@ -1,0 +1,267 @@
+//! Database engines behind Graft's blocks: SQLite, PostgreSQL and MySQL.
+//!
+//! The frontend describes the project's database with a [`ConnectionConfig`]
+//! and calls three commands: [`execute_sql`], [`introspect_schema`] and
+//! [`test_connection`]. Each engine module turns that into a connection, runs
+//! the work, and answers with the same [`QueryResult`] / [`TableInfo`] shapes,
+//! so the canvas never has to know which engine it talks to.
+//!
+//! Every command opens its own connection and closes it afterwards: a block run
+//! is one unit of work, and it keeps engine-side session state predictable.
+
+mod mysql;
+mod postgres;
+mod results;
+mod sqlite;
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::credentials;
+
+/// Default cap on how many rows are converted to JSON and shipped to the
+/// frontend. The UI paginates anyway, and serializing a very large result over
+/// the Tauri IPC bridge is what makes a big query feel slow.
+const DEFAULT_MAX_ROWS: usize = 5_000;
+
+/// A server that does not answer within this delay is reported as unreachable
+/// instead of leaving the block spinning.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The database a project works on, as described by the frontend.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(tag = "engine", rename_all = "lowercase")]
+pub enum ConnectionConfig {
+    Sqlite { path: String },
+    Postgres(ServerConnection),
+    Mysql(ServerConnection),
+}
+
+/// How a network connection negotiates TLS.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SslMode {
+    Disable,
+    /// Use TLS when the server offers it, plain text otherwise.
+    #[default]
+    Prefer,
+    Require,
+}
+
+/// Settings shared by the PostgreSQL and MySQL engines. The password is never
+/// part of it: it lives in the OS keychain under `credential_id`.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerConnection {
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    #[serde(default)]
+    pub ssl_mode: SslMode,
+    /// Keychain entry holding the password, if one was saved.
+    #[serde(default)]
+    pub credential_id: Option<String>,
+}
+
+impl ServerConnection {
+    /// The password to connect with: the one typed in a form that is not
+    /// saved yet, otherwise the one stored in the keychain.
+    fn resolve_password(&self, typed_password: Option<String>) -> Result<Option<String>, String> {
+        if typed_password.is_some() {
+            return Ok(typed_password);
+        }
+        match &self.credential_id {
+            Some(credential_id) => credentials::read_password(credential_id),
+            None => Ok(None),
+        }
+    }
+}
+
+/// Result of running a block's SQL.
+#[derive(Serialize, Debug, Default)]
+pub struct QueryResult {
+    /// Column names (empty for statements that return no rows).
+    pub columns: Vec<String>,
+    /// Row values, each cell serialized to a JSON value. Capped at `max_rows`.
+    pub rows: Vec<Vec<serde_json::Value>>,
+    /// Rows affected, for INSERT/UPDATE/DELETE/DDL statements.
+    pub rows_affected: u64,
+    /// Wall-clock execution time in milliseconds.
+    pub elapsed_ms: u64,
+    /// Total rows the query produced — may exceed `rows.len()`.
+    pub total_rows: usize,
+    /// True when `rows` was capped and isn't the whole result set.
+    pub truncated: bool,
+}
+
+/// One column of a table/view.
+#[derive(Serialize, Debug)]
+pub struct ColumnInfo {
+    pub name: String,
+    /// Declared type, as the engine spells it (may be empty for SQLite views).
+    pub data_type: String,
+    pub notnull: bool,
+    /// True when the column is part of the primary key.
+    pub pk: bool,
+    /// True when the database fills the value itself (SQLite rowid alias,
+    /// PostgreSQL serial/identity, MySQL AUTO_INCREMENT).
+    pub generated: bool,
+}
+
+/// A foreign key: `column` in this table references `to_table(to_column)`.
+#[derive(Serialize, Debug)]
+pub struct ForeignKey {
+    pub column: String,
+    pub to_table: String,
+    /// Empty when the FK implicitly targets the parent's primary key.
+    pub to_column: String,
+}
+
+/// A table or view, with everything the relation-aware features need.
+#[derive(Serialize, Debug)]
+pub struct TableInfo {
+    pub name: String,
+    /// "table" or "view".
+    pub kind: String,
+    pub columns: Vec<ColumnInfo>,
+    pub foreign_keys: Vec<ForeignKey>,
+}
+
+/// Execute a block's SQL. `max_rows` caps how many rows are returned
+/// (defaults to `DEFAULT_MAX_ROWS`). Errors come back as display strings.
+#[tauri::command]
+pub async fn execute_sql(
+    connection: ConnectionConfig,
+    sql: String,
+    max_rows: Option<usize>,
+) -> Result<QueryResult, String> {
+    let max_rows = max_rows.unwrap_or(DEFAULT_MAX_ROWS).max(1);
+    match connection {
+        ConnectionConfig::Sqlite { path } => sqlite::run(&path, &sql, max_rows).await,
+        ConnectionConfig::Postgres(server) => {
+            let password = server.resolve_password(None)?;
+            postgres::run(&server, password.as_deref(), &sql, max_rows).await
+        }
+        ConnectionConfig::Mysql(server) => {
+            let password = server.resolve_password(None)?;
+            mysql::run(&server, password.as_deref(), &sql, max_rows).await
+        }
+    }
+}
+
+/// Read the database structure: tables/views with their columns and foreign
+/// keys. Powers autocompletion, the schema explorer and the ORM features.
+#[tauri::command]
+pub async fn introspect_schema(connection: ConnectionConfig) -> Result<Vec<TableInfo>, String> {
+    match connection {
+        ConnectionConfig::Sqlite { path } => sqlite::introspect(&path).await,
+        ConnectionConfig::Postgres(server) => {
+            let password = server.resolve_password(None)?;
+            postgres::introspect(&server, password.as_deref()).await
+        }
+        ConnectionConfig::Mysql(server) => {
+            let password = server.resolve_password(None)?;
+            mysql::introspect(&server, password.as_deref()).await
+        }
+    }
+}
+
+/// Check that a connection works, before it is saved. `password` is the one
+/// typed in the form; when absent, the keychain entry is used.
+/// Answers with the server version on success.
+#[tauri::command]
+pub async fn test_connection(
+    connection: ConnectionConfig,
+    password: Option<String>,
+) -> Result<String, String> {
+    match connection {
+        ConnectionConfig::Sqlite { path } => sqlite::server_version(&path).await,
+        ConnectionConfig::Postgres(server) => {
+            let password = server.resolve_password(password)?;
+            postgres::server_version(&server, password.as_deref()).await
+        }
+        ConnectionConfig::Mysql(server) => {
+            let password = server.resolve_password(password)?;
+            mysql::server_version(&server, password.as_deref()).await
+        }
+    }
+}
+
+/// Bound a connection attempt by [`CONNECT_TIMEOUT`], with a readable error.
+async fn connect_with_timeout<C, F>(server: &ServerConnection, connect: F) -> Result<C, String>
+where
+    F: std::future::Future<Output = Result<C, sqlx::Error>>,
+{
+    match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
+        Ok(connection) => connection.map_err(|error| error.to_string()),
+        Err(_) => Err(format!(
+            "{}:{} did not answer within {} seconds",
+            server.host,
+            server.port,
+            CONNECT_TIMEOUT.as_secs()
+        )),
+    }
+}
+
+/// Skip leading whitespace and SQL comments (`-- …` and `/* … */`) so the
+/// statement keyword can be inspected.
+fn strip_leading_comments(sql: &str) -> &str {
+    let mut rest = sql.trim_start();
+    loop {
+        if let Some(after) = rest.strip_prefix("--") {
+            rest = after.find('\n').map_or("", |i| &after[i + 1..]).trim_start();
+        } else if let Some(after) = rest.strip_prefix("/*") {
+            rest = after.find("*/").map_or("", |i| &after[i + 2..]).trim_start();
+        } else {
+            return rest;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_connection_configs_from_the_frontend() {
+        let sqlite: ConnectionConfig =
+            serde_json::from_str(r#"{"engine":"sqlite","path":"/tmp/a.db"}"#).unwrap();
+        assert!(matches!(sqlite, ConnectionConfig::Sqlite { path } if path == "/tmp/a.db"));
+
+        let postgres: ConnectionConfig = serde_json::from_str(
+            r#"{"engine":"postgres","host":"db","port":5432,"database":"app","user":"me",
+                "sslMode":"require","credentialId":"graft-1"}"#,
+        )
+        .unwrap();
+        let ConnectionConfig::Postgres(server) = postgres else {
+            panic!("expected a postgres connection");
+        };
+        assert_eq!(server.ssl_mode, SslMode::Require);
+        assert_eq!(server.credential_id.as_deref(), Some("graft-1"));
+
+        let mysql: ConnectionConfig = serde_json::from_str(
+            r#"{"engine":"mysql","host":"db","port":3306,"database":"app","user":"me"}"#,
+        )
+        .unwrap();
+        let ConnectionConfig::Mysql(server) = mysql else {
+            panic!("expected a mysql connection");
+        };
+        assert_eq!(server.ssl_mode, SslMode::Prefer);
+    }
+
+    #[test]
+    fn a_typed_password_wins_over_the_keychain() {
+        let server = ServerConnection {
+            host: "db".into(),
+            port: 5432,
+            database: "app".into(),
+            user: "me".into(),
+            ssl_mode: SslMode::Prefer,
+            credential_id: None,
+        };
+        assert_eq!(server.resolve_password(Some("typed".into())).unwrap().as_deref(), Some("typed"));
+        assert_eq!(server.resolve_password(None).unwrap(), None);
+    }
+}

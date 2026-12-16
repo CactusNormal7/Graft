@@ -1,3 +1,4 @@
+mod credentials;
 mod db;
 mod dialogs;
 mod notebook;
@@ -66,6 +67,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             db::execute_sql,
             db::introspect_schema,
+            db::test_connection,
+            credentials::save_password,
+            credentials::delete_password,
+            credentials::has_password,
             notebook::save_notebook,
             notebook::load_notebook,
             notebook::write_text_file,
