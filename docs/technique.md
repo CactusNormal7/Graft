@@ -808,12 +808,18 @@ anciennes valeurs `records`/`nested` vers `json`) :
   (`isFullScan`). MySQL garde la vue table : son format JSON diffère entre
   MySQL et MariaDB.
 
+**Placement des nouveaux nœuds** — blocs, notes et tables ajoutés (barre
+d'outils, palette, menu du canvas, explorateur) passent par `placeNewNode` :
+la position demandée, ou la prochaine case de la grille, puis `findClearSpot`
+(`canvasModel.ts`) qui la fait glisser sous tout nœud qu'elle couvrirait. Un
+nouveau nœud ne se pose donc jamais sur un autre.
+
 **Plan d'exécution** — `blocksSlice.explainBlock(id)` (menu ⋯ → *Explain plan*)
 ouvre un bloc « Plan · <titre> » à droite de la source (`findClearSpot` le fait
 glisser sous les blocs déjà présents dans cette colonne, sans chevauchement),
 plus haut qu'un bloc par défaut, en vue `plan`, et l'exécute. `explainStatement` n'explique que la
 **première instruction** (`firstStatement`, qui ignore commentaires et `;` entre
-guillemets) : envoyer un script entier ferait réellement exécuter les
+guillemets, `sqlStatements.ts`) : envoyer un script entier ferait réellement exécuter les
 instructions suivantes. Sans `ANALYZE`, rien n'est exécuté. Le bloc plan n'a
 aucun lien d'exécution, il ne s'exécute donc jamais dans une chaîne.
 

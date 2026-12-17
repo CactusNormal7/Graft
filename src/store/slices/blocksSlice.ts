@@ -8,7 +8,7 @@ import { canDrawPlan, explainStatement } from "../../domain/explainPlan";
 import { formatSqlText } from "../../domain/formatSql";
 import { TABLE_STATEMENT_LABEL, tableStatementSql, type TableStatement } from "../../domain/tableSql";
 import { replaceInEditor } from "../../components/editorRegistry";
-import { TABLE_NODE_WIDTH } from "../../domain/schemaDiagram";
+import { TABLE_NODE_WIDTH, estimatedTableHeight } from "../../domain/schemaDiagram";
 import { sqlDialectOf } from "../projectSnapshot";
 import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
 import type { SliceCreator } from "../graftState";
@@ -17,13 +17,13 @@ import {
   DEFAULT_SQL,
   absolutePosition,
   nodeSize,
+  type Size,
   GROUP_COLORS,
   GROUP_SIZE,
   NOTE_SIZE,
   createId,
   createSqlNode,
   findClearSpot,
-  findFreePosition,
   gridPosition,
   isGroupNode,
   isResultNode,
@@ -120,9 +120,11 @@ function releaseChildren(nodes: AnyNode[], group: AnyNode): AnyNode[] {
 }
 
 export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
-  const placeNewNode = (position: Position | undefined) => {
+  /** Where a new node of `size` goes: `position`, or the next grid spot,
+   *  moved down past any node it would cover. */
+  const placeNewNode = (position: Position | undefined, size: Size) => {
     const nodes = get().nodes;
-    return findFreePosition(position ?? gridPosition(nodes.length), nodes);
+    return findClearSpot(position ?? gridPosition(nodes.length), size, nodes);
   };
 
   const addSqlNode = (node: SqlNode) => {
@@ -139,7 +141,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
     addBlock: (blockType, position) => {
       const blockCount = get().nodes.filter(isSqlNode).length;
       return addSqlNode(
-        createSqlNode(placeNewNode(position), {
+        createSqlNode(placeNewNode(position, BLOCK_SIZE), {
           title: `${capitalize(blockType)} ${blockCount + 1}`,
           blockType,
           sql: DEFAULT_SQL[blockType],
@@ -147,7 +149,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       );
     },
 
-    openSqlBlock: (fields, position) => addSqlNode(createSqlNode(placeNewNode(position), fields)),
+    openSqlBlock: (fields, position) => addSqlNode(createSqlNode(placeNewNode(position, BLOCK_SIZE), fields)),
 
     addSelectBlock: (table) => {
       const id = get().openSqlBlock({
@@ -330,10 +332,12 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
     addTableNode: (table, position) => {
       const existing = get().nodes.find((node) => isTableNode(node) && node.data.table === table);
       if (existing) return existing.id;
+      const tableInfo = get().dbSchema.find((candidate) => candidate.name === table);
+      const tableHeight = tableInfo ? estimatedTableHeight(tableInfo) : BLOCK_SIZE.height;
       const tableNode: TableNode = {
         id: createId("table"),
         type: "table",
-        position: placeNewNode(position),
+        position: placeNewNode(position, { width: TABLE_NODE_WIDTH, height: tableHeight }),
         width: TABLE_NODE_WIDTH,
         data: { table, width: TABLE_NODE_WIDTH },
       };
@@ -345,7 +349,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const note: NoteNode = {
         id: createId("note"),
         type: "note",
-        position: placeNewNode(position),
+        position: placeNewNode(position, NOTE_SIZE),
         width: NOTE_SIZE.width,
         height: NOTE_SIZE.height,
         data: { text: "", width: NOTE_SIZE.width, height: NOTE_SIZE.height },

@@ -149,7 +149,7 @@ export function sqlBlocksInReadingOrder(nodes: AnyNode[]): SqlNode[] {
     .map(({ node }) => node);
 }
 
-interface Size {
+export interface Size {
   width: number;
   height: number;
 }
@@ -186,27 +186,3 @@ function rectanglesOverlap(a: Rectangle, b: Rectangle): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
-/** Nudge `desired` diagonally until no block sits on (almost) the same spot,
- *  so repeatedly adding blocks at the viewport centre fans them out. */
-export function findFreePosition(
-  desired: { x: number; y: number },
-  nodes: AnyNode[],
-): { x: number; y: number } {
-  const CASCADE_STEP = 32;
-  const SAME_SPOT_DISTANCE = 16;
-  const MAX_ATTEMPTS = 50;
-  const occupied = nodes
-    .filter((node) => !isGroupNode(node))
-    .map((node) => absolutePosition(node, nodes));
-  let candidate = desired;
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    const isTaken = occupied.some(
-      (spot) =>
-        Math.abs(spot.x - candidate.x) < SAME_SPOT_DISTANCE &&
-        Math.abs(spot.y - candidate.y) < SAME_SPOT_DISTANCE,
-    );
-    if (!isTaken) return candidate;
-    candidate = { x: candidate.x + CASCADE_STEP, y: candidate.y + CASCADE_STEP };
-  }
-  return candidate;
-}

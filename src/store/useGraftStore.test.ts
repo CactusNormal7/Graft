@@ -148,6 +148,20 @@ describe("unsaved changes", () => {
   });
 });
 
+describe("placing new nodes", () => {
+  it("never drops a new block or note on top of another", () => {
+    const spot = { x: 400, y: 300 };
+    const first = store.getState().addBlock("query", spot);
+    const second = store.getState().addBlock("query", spot);
+    const note = store.getState().addNote(spot);
+    const positionOf = (id: string) => store.getState().nodes.find((node) => node.id === id)!.position;
+
+    expect(positionOf(first)).toEqual(spot);
+    expect(positionOf(second).y).toBeGreaterThan(spot.y);
+    expect(positionOf(note).y).toBeGreaterThan(positionOf(second).y);
+  });
+});
+
 describe("links", () => {
   const addQuery = (sql: string) => {
     const id = store.getState().addBlock("query");
