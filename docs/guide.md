@@ -181,7 +181,8 @@ ou l'annuler.
 
 Tant qu'une transaction est ouverte, la barre d'état affiche **Transaction
 open** en orange, avec deux boutons : **Commit** valide les changements,
-**Rollback** les annule. Impossible d'oublier un `BEGIN` resté ouvert.
+**Rollback** les annule. La palette propose aussi *Commit transaction* et
+*Roll back transaction* tant qu'elle est ouverte. Impossible d'oublier un `BEGIN` resté ouvert.
 (PostgreSQL, MariaDB et SQLite ; MySQL ne permet pas de le savoir.)
 
 **Reset session** (réglages du projet, palette ⌘K ou menu *Block*) repart d'une

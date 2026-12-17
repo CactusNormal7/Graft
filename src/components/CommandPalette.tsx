@@ -3,6 +3,7 @@ import { useReactFlow } from "@xyflow/react";
 import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
 import {
   Boxes,
+  Check,
   Command,
   FileInput,
   FileOutput,
@@ -16,6 +17,7 @@ import {
   Save,
   Settings,
   Square,
+  Undo2,
   Star,
   StickyNote,
 } from "lucide-react";
@@ -61,6 +63,7 @@ function usePaletteEntries(): PaletteEntry[] {
   const activePageId = useGraftStore((s) => s.activePageId);
   const snippets = useGraftStore((s) => s.snippets);
   const focusedBlockId = useGraftStore((s) => s.focusedBlockId);
+  const isInTransaction = useGraftStore((s) => s.isInTransaction);
   const { fitView } = useReactFlow();
   const openSchemaDiagram = useOpenSchemaDiagram();
   const actions = useGraftStore.getState;
@@ -147,6 +150,26 @@ function usePaletteEntries(): PaletteEntry[] {
       { id: "home", section: "Commands", label: "Go to projects", icon: <House size={ICON_SIZE} />, run: () => actions().goHome() },
     ];
 
+    // Ending a transaction only makes sense while one is open.
+    const transactionCommands: PaletteEntry[] = isInTransaction
+      ? [
+          {
+            id: "commit-transaction",
+            section: "Commands",
+            label: "Commit transaction",
+            icon: <Check size={ICON_SIZE} />,
+            run: () => void actions().endTransaction("commit"),
+          },
+          {
+            id: "rollback-transaction",
+            section: "Commands",
+            label: "Roll back transaction",
+            icon: <Undo2 size={ICON_SIZE} />,
+            run: () => void actions().endTransaction("rollback"),
+          },
+        ]
+      : [];
+
     // Picking a block or a note on another page opens that page first.
     const showOnPage = (pageId: string, nodeId: string, onShown?: () => void) => {
       const show = () => {
@@ -200,8 +223,8 @@ function usePaletteEntries(): PaletteEntry[] {
         focusedBlockId ? actions().insertSnippetReference(snippet.id) : actions().addBlockFromSnippet(snippet.id),
     }));
 
-    return [...commands, ...blocks, ...notes, ...favorites];
-  }, [nodes, pages, activePageId, snippets, focusedBlockId, fitView, openSchemaDiagram, actions]);
+    return [...transactionCommands, ...commands, ...blocks, ...notes, ...favorites];
+  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, fitView, openSchemaDiagram, actions]);
 }
 
 /** ⌘K / Ctrl+K: run a command, jump to a block, or use a favorite. */
