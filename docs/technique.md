@@ -430,6 +430,11 @@ oui.
   est remis à zéro avant de fermer pour ne pas redemander.
 - **⌘S / Ctrl+S** sauvegarde (écouteur global dans `App.tsx`, actif sur le
   canvas, y compris depuis un éditeur).
+- **Sauvegarde automatique** (préférence `isAutoSaveEnabled`, `uiSlice`,
+  activée par défaut, rangée dans `localStorage` avec les autres préférences) :
+  un `subscribe` de `useGraftStore.ts` lance `saveProject` 1,5 s après que
+  `isDirty` passe à vrai, délai relancé à chaque changement de `nodes`, si bien
+  qu'un glisser ne déclenche qu'une écriture à la fin. Bascule dans la palette.
 
 ### Projets récents
 Liste persistée dans **`localStorage`** (`graft.recentProjects`, max 12) :

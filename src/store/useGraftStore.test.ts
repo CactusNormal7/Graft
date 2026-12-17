@@ -75,6 +75,8 @@ function writeProject(path: string, name: string, extra: Record<string, unknown>
 }
 
 beforeEach(async () => {
+  // Auto-save timers would outlive a test and write into the next one.
+  store.setState({ isAutoSaveEnabled: false });
   files.clear();
   executedSql.length = 0;
   executedOn.length = 0;
@@ -142,6 +144,34 @@ describe("unsaved changes", () => {
       expect(store.getState().isDirty).toBe(true);
       await store.getState().saveProject();
       expect(store.getState().isDirty).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("auto-save", () => {
+  it("saves the project once changes have settled", async () => {
+    vi.useFakeTimers();
+    try {
+      store.setState({ isAutoSaveEnabled: true });
+      store.getState().addBlock("query");
+      await vi.advanceTimersByTimeAsync(5000);
+
+      expect(unsaved()).toBe(false);
+      expect(files.get("/p/a.graft")).toContain('"blockType": "query"');
+    } finally {
+      store.setState({ isAutoSaveEnabled: false });
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves changes unsaved when turned off", async () => {
+    vi.useFakeTimers();
+    try {
+      store.getState().addBlock("query");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(unsaved()).toBe(true);
     } finally {
       vi.useRealTimers();
     }

@@ -55,6 +55,7 @@ function DatabaseChip() {
 export function Toolbar() {
   const projectName = useGraftStore((s) => s.projectName);
   const isDirty = useGraftStore((s) => s.isDirty);
+  const isAutoSaveEnabled = useGraftStore((s) => s.isAutoSaveEnabled);
   const hasBlocks = useGraftStore((s) => s.nodes.some((node) => node.type === "sqlBlock"));
   const isRunningBatch = useGraftStore((s) => s.isRunningBatch);
   const showDependencyLinks = useGraftStore((s) => s.showDependencyLinks);
@@ -148,7 +149,7 @@ export function Toolbar() {
         </button>
         <button
           className={`icon-button${isDirty ? " is-attention" : ""}`}
-          title={`Save (${shortcutLabel("Mod+S")})`}
+          title={`Save (${shortcutLabel("Mod+S")})${isAutoSaveEnabled ? ", auto-save is on" : ""}`}
           onClick={() => void actions().saveProject()}
         >
           <Save size={ICON_SIZE} />

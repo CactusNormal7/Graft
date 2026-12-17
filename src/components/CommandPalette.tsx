@@ -64,6 +64,7 @@ function usePaletteEntries(): PaletteEntry[] {
   const snippets = useGraftStore((s) => s.snippets);
   const focusedBlockId = useGraftStore((s) => s.focusedBlockId);
   const isInTransaction = useGraftStore((s) => s.isInTransaction);
+  const isAutoSaveEnabled = useGraftStore((s) => s.isAutoSaveEnabled);
   const { fitView } = useReactFlow();
   const openSchemaDiagram = useOpenSchemaDiagram();
   const actions = useGraftStore.getState;
@@ -138,6 +139,14 @@ function usePaletteEntries(): PaletteEntry[] {
         run: () => void actions().exportActivePage("markdown"),
       },
       { id: "save", section: "Commands", label: "Save project", detail: shortcutLabel("Mod+S"), icon: <Save size={ICON_SIZE} />, run: () => void actions().saveProject() },
+      {
+        id: "toggle-auto-save",
+        section: "Commands",
+        label: isAutoSaveEnabled ? "Turn auto-save off" : "Turn auto-save on",
+        detail: "saves a moment after each change",
+        icon: <Save size={ICON_SIZE} />,
+        run: () => actions().toggleAutoSave(),
+      },
       {
         id: "settings",
         section: "Commands",
@@ -223,7 +232,7 @@ function usePaletteEntries(): PaletteEntry[] {
     }));
 
     return [...transactionCommands, ...commands, ...blocks, ...notes, ...favorites];
-  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, fitView, openSchemaDiagram, actions]);
+  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, isAutoSaveEnabled, fitView, openSchemaDiagram, actions]);
 }
 
 /** ⌘K / Ctrl+K: run a command, jump to a block, or use a favorite. */

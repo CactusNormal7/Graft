@@ -109,7 +109,9 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
   projet signale des modifications non sauvegardées (SQL, position ou taille des
   blocs, liens, pages, favoris…). Exécuter une requête n'en est pas une. Ouvrir
   un autre projet, revenir à l'accueil ou fermer la fenêtre demande alors
-  confirmation.
+  confirmation. La **sauvegarde automatique** (active par défaut) enregistre
+  le projet une seconde et demie après la dernière modification ; palette ⌘K →
+  *Turn auto-save off* pour la couper.
 
 ### Les blocs SQL
 1. **Créer un bloc** : **+ Block** dans la barre (choix du type), **double-clic

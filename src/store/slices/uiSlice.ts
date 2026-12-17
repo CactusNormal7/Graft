@@ -37,6 +37,10 @@ export interface UiSlice {
   showDependencyLinks: boolean;
   toggleDependencyLinks: () => void;
 
+  /** Save the project on its own shortly after each change. */
+  isAutoSaveEnabled: boolean;
+  toggleAutoSave: () => void;
+
   /** Tag the sidebar's block list is narrowed to, if any. */
   blockTagFilter: string | null;
   /** Narrow the sidebar's block list to `tag` (null shows every block), showing the sidebar. */
@@ -49,10 +53,11 @@ const PREFERENCES_KEY = "graft.preferences";
 interface Preferences {
   showDependencyLinks: boolean;
   isSidebarVisible: boolean;
+  isAutoSaveEnabled: boolean;
 }
 
 function loadPreferences(): Preferences {
-  const defaults: Preferences = { showDependencyLinks: true, isSidebarVisible: true };
+  const defaults: Preferences = { showDependencyLinks: true, isSidebarVisible: true, isAutoSaveEnabled: true };
   try {
     const stored = localStorage.getItem(PREFERENCES_KEY);
     return stored ? { ...defaults, ...(JSON.parse(stored) as Partial<Preferences>) } : defaults;
@@ -62,7 +67,8 @@ function loadPreferences(): Preferences {
   }
 }
 
-function savePreferences(preferences: Preferences) {
+function savePreferences({ showDependencyLinks, isSidebarVisible, isAutoSaveEnabled }: Preferences) {
+  const preferences: Preferences = { showDependencyLinks, isSidebarVisible, isAutoSaveEnabled };
   try {
     localStorage.setItem(PREFERENCES_KEY, JSON.stringify(preferences));
   } catch {
@@ -96,9 +102,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
 
   isSidebarVisible: initialPreferences.isSidebarVisible,
   toggleSidebar: () => {
-    const isSidebarVisible = !get().isSidebarVisible;
-    savePreferences({ showDependencyLinks: get().showDependencyLinks, isSidebarVisible });
-    set({ isSidebarVisible });
+    set({ isSidebarVisible: !get().isSidebarVisible });
+    savePreferences(get());
   },
 
   editingLinkId: null,
@@ -106,9 +111,14 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
 
   showDependencyLinks: initialPreferences.showDependencyLinks,
   toggleDependencyLinks: () => {
-    const showDependencyLinks = !get().showDependencyLinks;
-    savePreferences({ showDependencyLinks, isSidebarVisible: get().isSidebarVisible });
-    set({ showDependencyLinks });
+    set({ showDependencyLinks: !get().showDependencyLinks });
+    savePreferences(get());
+  },
+
+  isAutoSaveEnabled: initialPreferences.isAutoSaveEnabled,
+  toggleAutoSave: () => {
+    set({ isAutoSaveEnabled: !get().isAutoSaveEnabled });
+    savePreferences(get());
   },
 
   blockTagFilter: null,

@@ -60,3 +60,21 @@ useGraftStore.subscribe((state, previous) => {
     useGraftStore.getState().notify("error", "Could not sync the unsaved-changes guard.", String(error)),
   );
 });
+
+// Auto-save: write the project once its content has been still for a moment.
+// Waiting for the dirty check above keeps a drag from saving on every frame.
+const AUTO_SAVE_DELAY_MS = 1500;
+let pendingAutoSave: ReturnType<typeof setTimeout> | null = null;
+
+useGraftStore.subscribe((state, previous) => {
+  const shouldSave = state.isAutoSaveEnabled && state.isDirty && state.projectPath !== null;
+  const hasNewChange = state.isDirty !== previous.isDirty || state.nodes !== previous.nodes;
+  if (shouldSave && !hasNewChange) return;
+  if (pendingAutoSave) clearTimeout(pendingAutoSave);
+  pendingAutoSave = null;
+  if (!shouldSave) return;
+  pendingAutoSave = setTimeout(() => {
+    pendingAutoSave = null;
+    void useGraftStore.getState().saveProject();
+  }, AUTO_SAVE_DELAY_MS);
+});
