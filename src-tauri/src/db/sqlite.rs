@@ -6,12 +6,12 @@
 
 use std::collections::HashMap;
 use std::ptr::NonNull;
-use std::time::Instant;
 
 use futures_util::TryStreamExt;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow};
-use sqlx::{Column, ConnectOptions, Connection, Executor, Row, Statement};
+use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, Statement};
 
+use super::results::ResultCollector;
 use super::{
     group_index_columns, strip_leading_comments, ColumnInfo, DatabaseSchema, ForeignKey,
     IndexColumnRow, IndexInfo, QueryResult, TableInfo, TriggerInfo, EXPRESSION_PLACEHOLDER,
@@ -93,86 +93,56 @@ fn contains_keyword(haystack: &str, word: &str) -> bool {
     })
 }
 
-/// True for statements that yield a result set we should fetch and display.
+/// True for statements that yield a result set: an empty one still shows its
+/// column headers.
 fn returns_rows(sql: &str) -> bool {
     const ROW_KEYWORDS: [&str; 5] = ["select", "with", "pragma", "explain", "values"];
     let head = strip_leading_comments(sql).to_ascii_lowercase();
     ROW_KEYWORDS.iter().any(|k| head.starts_with(k)) || contains_keyword(&head, "returning")
 }
 
-/// Fetch a result set, converting at most `max_rows` rows to JSON. The rest of
-/// the stream is only counted — never materialized — so a huge result costs
-/// neither memory nor IPC payload.
-async fn fetch_rows(
-    conn: &mut SqliteConnection,
-    sql: &str,
-    max_rows: usize,
-) -> Result<(Vec<String>, Vec<Vec<serde_json::Value>>, usize), sqlx::Error> {
-    let mut columns: Vec<String> = Vec::new();
-    let mut rows = Vec::new();
-    let mut total_rows = 0usize;
-
-    {
-        let mut stream = sqlx::query(sql).fetch(&mut *conn);
-        while let Some(row) = stream.try_next().await? {
-            if total_rows == 0 {
-                columns = row.columns().iter().map(|c| c.name().to_string()).collect();
-            }
-            if total_rows < max_rows {
-                rows.push((0..row.len()).map(|i| cell_to_json(&row, i)).collect());
-            }
-            total_rows += 1;
-        }
-    }
-
-    // An empty result still has columns: ask SQLite for the statement's shape
-    // so the UI can show headers. Best effort — some scripts can't be prepared.
-    if columns.is_empty() {
-        if let Ok(stmt) = conn.prepare(sql).await {
-            columns = stmt
-                .columns()
-                .iter()
-                .map(|c| c.name().to_string())
-                .collect();
-        }
-    }
-
-    Ok((columns, rows, total_rows))
-}
-
 /// Run a block's SQL on an open connection (a session kept between blocks).
+/// At most `max_rows` rows per statement are converted to JSON; the rest are
+/// only counted, never materialized.
 pub(super) async fn run_on(
     conn: &mut SqliteConnection,
     sql: &str,
     max_rows: usize,
 ) -> Result<QueryResult, sqlx::Error> {
-    let started = Instant::now();
-    let result = if returns_rows(sql) {
-        let (columns, rows, total_rows) = fetch_rows(conn, sql, max_rows).await?;
-        QueryResult {
-            columns,
-            truncated: total_rows > rows.len(),
-            rows,
-            rows_affected: 0,
-            elapsed_ms: elapsed_ms(started),
-            total_rows,
+    let mut collector = ResultCollector::new(max_rows);
+    {
+        let mut outcomes = conn.fetch_many(sql);
+        while let Some(outcome) = outcomes.try_next().await? {
+            match outcome {
+                Either::Left(statement) => collector.end_statement(statement.rows_affected()),
+                Either::Right(row) => collector.add_row(
+                    || column_names(&row),
+                    || (0..row.len()).map(|i| cell_to_json(&row, i)).collect(),
+                ),
+            }
         }
-    } else {
-        let outcome = sqlx::query(sql).execute(&mut *conn).await?;
-        QueryResult {
-            columns: vec![],
-            rows: vec![],
-            rows_affected: outcome.rows_affected(),
-            elapsed_ms: elapsed_ms(started),
-            total_rows: 0,
-            truncated: false,
+    }
+
+    // An empty result still has columns: ask SQLite for the statement's shape
+    // so the UI can show headers. Best effort — some scripts can't be prepared.
+    if !collector.has_rows() && returns_rows(sql) {
+        if let Ok(statement) = conn.prepare(sql).await {
+            let columns = statement
+                .columns()
+                .iter()
+                .map(|column| column.name().to_string())
+                .collect();
+            collector.set_empty_result_columns(columns);
         }
-    };
-    Ok(result)
+    }
+    Ok(collector.finish())
 }
 
-fn elapsed_ms(started: Instant) -> u64 {
-    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+fn column_names(row: &SqliteRow) -> Vec<String> {
+    row.columns()
+        .iter()
+        .map(|column| column.name().to_string())
+        .collect()
 }
 
 #[cfg(test)]
@@ -389,6 +359,7 @@ pub async fn introspect(db_path: &str) -> Result<DatabaseSchema, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::ResultSet;
 
     #[test]
     fn reads_trigger_timing_and_event_from_the_header_only() {
@@ -447,6 +418,25 @@ mod tests {
         assert_eq!(capped.rows.len(), 2);
         assert_eq!(capped.total_rows, 3);
         assert!(capped.truncated);
+
+        let script = run(
+            &db,
+            "SELECT count(*) AS total FROM t; UPDATE t SET name = name; SELECT id FROM t",
+            2,
+        )
+        .await
+        .unwrap();
+        assert_eq!(script.columns, vec!["id"]);
+        assert_eq!(script.total_rows, 3);
+        assert_eq!(
+            script.earlier_result_sets,
+            vec![ResultSet {
+                columns: vec!["total".into()],
+                rows: vec![vec![3.into()]],
+                total_rows: 1,
+                truncated: false,
+            }]
+        );
 
         let empty = run(&db, "SELECT id, name FROM t WHERE 0", 10)
             .await

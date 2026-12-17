@@ -10,7 +10,7 @@ import { usePlan } from "../results/usePlan";
 import { useInnerScroll } from "../results/useInnerScroll";
 import { PassiveAnchors } from "./BlockConnectors";
 import { resultExportActions } from "./resultExportActions";
-import { ResultFooter, ResultViewSwitcher, StatusPill } from "./blockChrome";
+import { ResultFooter, ResultViewSwitcher, StatementResultSwitcher, StatusPill } from "./blockChrome";
 
 const MIN_SIZE = { width: 320, height: 160 };
 const MENU_ICON_SIZE = 14;
@@ -99,11 +99,17 @@ export function ResultBlockNode({ id, data, selected }: NodeProps<ResultNode>) {
         <StatusPill status={data.status} />
         <div className="block-header__actions nodrag">
           {data.result && data.result.columns.length > 0 && (
-            <ResultViewSwitcher
-              view={resultView}
-              onChange={(view) => actions().setResultView(id, view)}
-              hasPlan={hasPlan}
-            />
+            <>
+              <StatementResultSwitcher
+                result={data.result}
+                onShow={(index) => actions().showStatementResult(id, index)}
+              />
+              <ResultViewSwitcher
+                view={resultView}
+                onChange={(view) => actions().setResultView(id, view)}
+                hasPlan={hasPlan}
+              />
+            </>
           )}
           <button
             className="icon-button icon-button--sm"

@@ -125,6 +125,34 @@ export function ResultViewSwitcher({ view, onChange, hasPlan }: ResultViewSwitch
   );
 }
 
+interface StatementResultSwitcherProps {
+  result: QueryResult;
+  onShow: (index: number) => void;
+}
+
+/** One button per statement of the script that returned rows; nothing for a single result. */
+export function StatementResultSwitcher({ result, onShow }: StatementResultSwitcherProps) {
+  const resultSets = result.statement_results ?? [];
+  if (resultSets.length < 2) return null;
+  const shownIndex = result.shown_statement_result ?? resultSets.length - 1;
+  return (
+    <div className="segmented segmented--statements nodrag" role="tablist" aria-label="Statement results">
+      {resultSets.map((resultSet, index) => (
+        <button
+          key={index}
+          role="tab"
+          aria-selected={index === shownIndex}
+          className={`segmented__option${index === shownIndex ? " is-active" : ""}`}
+          title={`Result of statement ${index + 1} of ${resultSets.length}: ${resultSet.total_rows} row(s)`}
+          onClick={() => onShow(index)}
+        >
+          {index + 1}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Row count (with truncation notice) or affected rows, plus timing. */
 export function ResultFooter({ result }: { result: QueryResult }) {
   const shownRows = result.rows.length;

@@ -427,6 +427,19 @@ mod tests {
             selected.columns,
             vec!["id", "name", "vip", "total", "placed_on"]
         );
+
+        let script = run(
+            &server,
+            password,
+            "SELECT count(*) AS customers FROM graft_customers; SELECT name FROM graft_customers ORDER BY id",
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(script.columns, vec!["name"]);
+        assert_eq!(script.earlier_result_sets.len(), 1);
+        assert_eq!(script.earlier_result_sets[0].columns, vec!["customers"]);
+        assert_eq!(script.earlier_result_sets[0].total_rows, 1);
         assert_eq!(selected.total_rows, 2);
         assert!(selected.truncated);
         assert_eq!(

@@ -201,6 +201,13 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    est un plan d'exécution). Les résultats peuvent aussi
    vivre dans un **bloc résultat séparé**, relié au bloc source par un lien
    « résultat » et déplaçable librement.
+   - **Script à plusieurs résultats** : quand plusieurs instructions d'un
+     bloc renvoient des lignes (`SELECT …; SELECT …;`), des boutons **1, 2,
+     3…** apparaissent à gauche de la barre du résultat ; le dernier est
+     affiché d'abord, un clic montre celui d'une autre instruction (le survol
+     donne son nombre de lignes). Les exports, la référence et les INSERT
+     générés portent sur le résultat affiché. Jusqu'à 20 résultats par
+     exécution sont gardés.
    - La table est paginée. **Clic sur un en-tête** : tri croissant, puis
      décroissant, puis ordre d'origine (nombres par valeur, texte dans l'ordre
      naturel, NULL toujours en dernier). Dès 10 lignes, un champ **Filter

@@ -25,6 +25,19 @@ export interface QueryResult {
   total_rows?: number;
   /** True when the backend capped the returned rows. */
   truncated?: boolean;
+  /** Every statement of the script that returned rows, in order, when there
+   *  are several (see domain/resultSets); the fields above show one of them. */
+  statement_results?: ResultSet[];
+  /** Index in `statement_results` of the result set shown above. */
+  shown_statement_result?: number;
+}
+
+/** The rows one statement of a script returned. */
+export interface ResultSet {
+  columns: string[];
+  rows: QueryResult["rows"];
+  total_rows: number;
+  truncated: boolean;
 }
 
 /** Character offsets in a block's SQL, `from` included, `to` excluded. */

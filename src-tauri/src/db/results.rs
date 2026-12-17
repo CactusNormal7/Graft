@@ -1,20 +1,25 @@
 //! Turning a stream of statement outcomes into one [`QueryResult`], shared by
-//! the PostgreSQL and MySQL engines.
+//! the three engines.
 //!
 //! A block may hold a whole script. Rows-affected counts add up across its
-//! statements, and the rows shown are those of the *last* statement that
-//! returned rows, which is what the user expects to see after a script like
-//! `INSERT …; SELECT …;`.
+//! statements, the rows shown first are those of the *last* statement that
+//! returned rows (what the user expects after `INSERT …; SELECT …;`), and the
+//! earlier statements' rows come along so the block can show each of them.
 
 use std::time::Instant;
 
 use serde_json::Value;
 
-use super::QueryResult;
+use super::{QueryResult, ResultSet};
+
+/// Result sets kept per run besides the last one: a script of diagnostics
+/// stays readable, a generated script of thousands of SELECTs stays cheap.
+const MAX_EARLIER_RESULT_SETS: usize = 19;
 
 pub struct ResultCollector {
     max_rows: usize,
     started: Instant,
+    earlier_result_sets: Vec<ResultSet>,
     columns: Vec<String>,
     rows: Vec<Vec<Value>>,
     total_rows: usize,
@@ -29,6 +34,7 @@ impl ResultCollector {
         Self {
             max_rows,
             started: Instant::now(),
+            earlier_result_sets: Vec::new(),
             columns: Vec::new(),
             rows: Vec::new(),
             total_rows: 0,
@@ -45,9 +51,7 @@ impl ResultCollector {
         cells: impl FnOnce() -> Vec<Value>,
     ) {
         if self.is_between_statements {
-            self.columns.clear();
-            self.rows.clear();
-            self.total_rows = 0;
+            self.set_aside_current_result_set();
             self.is_between_statements = false;
         }
         if self.total_rows == 0 {
@@ -59,6 +63,20 @@ impl ResultCollector {
         self.total_rows += 1;
     }
 
+    fn set_aside_current_result_set(&mut self) {
+        let finished = ResultSet {
+            truncated: self.total_rows > self.rows.len(),
+            columns: std::mem::take(&mut self.columns),
+            rows: std::mem::take(&mut self.rows),
+            total_rows: self.total_rows,
+        };
+        self.total_rows = 0;
+        if self.earlier_result_sets.len() == MAX_EARLIER_RESULT_SETS {
+            self.earlier_result_sets.remove(0);
+        }
+        self.earlier_result_sets.push(finished);
+    }
+
     /// Record the end of one statement.
     pub fn end_statement(&mut self, rows_affected: u64) {
         self.rows_affected += rows_affected;
@@ -67,8 +85,21 @@ impl ResultCollector {
         }
     }
 
+    /// Whether some statement returned rows.
+    pub fn has_rows(&self) -> bool {
+        !self.columns.is_empty()
+    }
+
+    /// The last result set had no rows, but the engine still knows its
+    /// columns: show them as headers.
+    pub fn set_empty_result_columns(&mut self, columns: Vec<String>) {
+        if !self.has_rows() {
+            self.columns = columns;
+        }
+    }
+
     pub fn finish(self) -> QueryResult {
-        let has_rows = !self.columns.is_empty();
+        let has_rows = self.has_rows();
         QueryResult {
             truncated: self.total_rows > self.rows.len(),
             columns: self.columns,
@@ -77,6 +108,7 @@ impl ResultCollector {
             rows_affected: if has_rows { 0 } else { self.rows_affected },
             elapsed_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
             total_rows: self.total_rows,
+            earlier_result_sets: self.earlier_result_sets,
         }
     }
 }

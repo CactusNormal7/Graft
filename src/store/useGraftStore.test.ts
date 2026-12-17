@@ -14,6 +14,7 @@ let failure: unknown = new Error("boom");
 let sessionResets = 0;
 let isInTransaction: boolean | null = false;
 let introspectedTables: unknown[] = [];
+const TWO_RESULTS_SCRIPT = "SELECT count(*) AS total FROM t; SELECT 1 AS x";
 
 const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
   switch (command) {
@@ -47,6 +48,10 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
       executedSql.push(sql);
       executedOn.push(args!.connection);
       if (sql === failingSql) throw failure;
+      if (sql.startsWith(TWO_RESULTS_SCRIPT)) {
+        const earlier_result_sets = [{ columns: ["total"], rows: [[3]], total_rows: 1, truncated: false }];
+        return { columns: ["x"], rows: [[1]], rows_affected: 0, elapsed_ms: 1, earlier_result_sets };
+      }
       return { columns: ["x"], rows: [[1]], rows_affected: 0, elapsed_ms: 1 };
     }
   }
@@ -379,6 +384,19 @@ describe("migrations", () => {
 
     await store.getState().runPendingMigrations();
     expect(executedSql).toEqual(["CREATE TABLE b (id INTEGER, name TEXT);", "CREATE TABLE c (id INTEGER);"]);
+  });
+});
+
+describe("scripts returning several results", () => {
+  it("shows the last result first and switches to an earlier one", async () => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, TWO_RESULTS_SCRIPT);
+    await store.getState().runBlock(id);
+    const resultOf = () => (store.getState().nodes.find((node) => node.id === id)!.data as SqlBlockData).result!;
+    expect(resultOf().columns).toEqual(["x"]);
+
+    store.getState().showStatementResult(id, 0);
+    expect(resultOf()).toMatchObject({ columns: ["total"], rows: [[3]], shown_statement_result: 0 });
   });
 });
 

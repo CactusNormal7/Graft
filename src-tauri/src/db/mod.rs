@@ -102,6 +102,19 @@ pub struct QueryResult {
     pub total_rows: usize,
     /// True when `rows` was capped and isn't the whole result set.
     pub truncated: bool,
+    /// The rows of the script's earlier statements that returned rows, in
+    /// order; the fields above hold the last one. Absent for a single result.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub earlier_result_sets: Vec<ResultSet>,
+}
+
+/// The rows one statement of a script returned.
+#[derive(Serialize, Debug, Default, PartialEq)]
+pub struct ResultSet {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<serde_json::Value>>,
+    pub total_rows: usize,
+    pub truncated: bool,
 }
 
 /// A failed run, as the block shows it: the message, and where the engine

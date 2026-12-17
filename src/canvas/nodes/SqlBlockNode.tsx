@@ -53,6 +53,7 @@ import {
   MigrationStateChip,
   ResultFooter,
   ResultViewSwitcher,
+  StatementResultSwitcher,
   StatusPill,
 } from "./blockChrome";
 import { useEditableTitle } from "./useEditableTitle";
@@ -404,6 +405,10 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
           {data.result.columns.length > 0 && (
             <div className="block-result" ref={resultScrollRef}>
               <div className="block-result__toolbar nodrag">
+                <StatementResultSwitcher
+                  result={data.result}
+                  onShow={(index) => actions().showStatementResult(id, index)}
+                />
                 <ResultViewSwitcher
                   view={resultView}
                   onChange={(view) => actions().setResultView(id, view)}

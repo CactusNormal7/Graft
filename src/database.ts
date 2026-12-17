@@ -6,10 +6,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { DbConnection } from "./domain/connections";
 import type { DatabaseIntrospection, QueryResult } from "./types";
+import { withStatementResults, type BackendQueryResult } from "./domain/resultSets";
 
 /** Rejects with a `SqlError` (see `readSqlError`). */
-export const executeSql = (connection: DbConnection, sql: string, maxRows: number) =>
-  invoke<QueryResult>("execute_sql", { connection, sql, maxRows });
+export const executeSql = async (connection: DbConnection, sql: string, maxRows: number): Promise<QueryResult> =>
+  withStatementResults(await invoke<BackendQueryResult>("execute_sql", { connection, sql, maxRows }));
 
 /** A failed run: the engine's message and, on PostgreSQL, the 0-based
  *  character position of the problem in the submitted SQL. */

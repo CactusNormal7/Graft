@@ -208,6 +208,18 @@
   display: none;
 }
 
+/* Statement results sit on the left, the view switcher stays on the right. */
+.block-result__toolbar .segmented--statements {
+  margin-right: auto;
+}
+
+.segmented--statements .segmented__option {
+  min-width: 20px;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
 .migration-chip {
   padding: 1px 7px;
   border-radius: var(--radius-full);
@@ -289,6 +301,7 @@
 .block-result__toolbar {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
   padding: 4px 8px;
   border-bottom: 1px solid var(--border);
   background: var(--panel);

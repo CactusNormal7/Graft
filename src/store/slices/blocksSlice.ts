@@ -15,6 +15,7 @@ import { splitScript } from "../../domain/scriptSplit";
 import { orderForExecution, rewireFlowLinksForMerge } from "../../domain/links";
 import { copyNodes, pasteNodes, type CanvasClipboard } from "../canvasClipboard";
 import { recordApplication } from "../../domain/migrationStatus";
+import { showStatementResult } from "../../domain/resultSets";
 import { migrationTarget } from "../pendingMigrations";
 import { ENGINE_LABEL } from "../../domain/connections";
 import { sqlDialectOf } from "../projectSnapshot";
@@ -74,6 +75,8 @@ export interface BlocksSlice {
   /** Pretty-print the block's SQL in its database's dialect (undoable in the editor). */
   formatBlockSql: (id: string) => void;
   setResultView: (id: string, view: ResultView) => void;
+  /** Show another statement's result set, in the block or result block holding the result. */
+  showStatementResult: (id: string, index: number) => void;
   /** Keep the block's displayed result to compare the next runs with
    *  (true), or forget it (false); kept for the session only. */
   setResultBaseline: (id: string, isKept: boolean) => void;
@@ -310,6 +313,13 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
     setBlockType: (id, blockType) => set({ nodes: patchNodeData(get().nodes, id, { blockType }) }),
 
     setResultView: (id, view) => set({ nodes: patchNodeData(get().nodes, id, { resultView: view }) }),
+
+    showStatementResult: (id, index) => {
+      const holder = get().nodes.find((node) => node.id === id);
+      const result = holder && (isSqlNode(holder) || isResultNode(holder)) ? holder.data.result : null;
+      if (!result) return;
+      set({ nodes: patchNodeData(get().nodes, id, { result: showStatementResult(result, index) }) });
+    },
 
     setChartConfig: (id, config) => set({ nodes: patchNodeData(get().nodes, id, { chartConfig: config }) }),
 

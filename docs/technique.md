@@ -232,6 +232,7 @@ Graft/
 │   │   ├── tableSql.ts       # modèles SELECT / INSERT / UPDATE / DELETE / CREATE TABLE d'une table de l'explorateur
 │   │   ├── resultDiff.ts     # écart entre un résultat de référence et le dernier (par clé primaire ou ligne entière)
 │   │   ├── migrationStatus.ts # état d'une migration (pending / applied / edited / applied elsewhere), empreinte du SQL
+│   │   ├── resultSets.ts     # un jeu de résultats par instruction d'un script : liste, affichage de l'un d'eux
 │   │   ├── cellValueView.ts  # valeur entière d'une cellule pour la visionneuse (JSON objet/tableau mis en forme)
 │   │   ├── schemaChanges.ts  # écart entre deux lectures du schéma (tables, colonnes, index, triggers) et son résumé
 │   │   ├── relativeTime.ts   # « 5 min ago », « yesterday » (accueil, migrations)
@@ -360,23 +361,28 @@ Graft/
    accepte un **script de plusieurs instructions** (migrations) et renvoie chaque
    valeur en texte : nombres et booléens sont restaurés d'après le type de
    colonne, le reste (dates, décimaux très longs, JSON, types d'extension) reste
-   du texte, sans perte. Les lignes affichées sont celles de la **dernière**
-   instruction qui en renvoie ; les `rows_affected` s'additionnent
-   (`db/results.rs`). **SQLite** (`db/sqlite.rs`) : connexion `SqliteConnection`
-   sur le fichier (`SqliteConnectOptions::filename` + `create_if_missing` — pas
-   de parsing d'URL, donc les chemins Windows ou contenant `?`/`#` passent tels
-   quels), puis :
-   - statement qui renvoie des lignes — détecté après avoir sauté les
-     **commentaires de tête** (`-- …`, `/* … */`) : `select`/`with`/`pragma`/
-     `explain`/`values`, ou tout statement contenant le mot-clé `RETURNING` →
-     lecture en **flux** (`fetch`) : seules les `max_rows` premières lignes sont
-     converties en `serde_json::Value` (sondage de types i64 → f64 → bool →
-     String → blob), les suivantes sont seulement **comptées** (jamais
-     matérialisées en mémoire). Un résultat vide garde ses **noms de colonnes**
-     (lus via `prepare` du statement) pour afficher les en-têtes ;
-   - sinon (`INSERT`/`UPDATE`/DDL…) → `execute`, on renvoie `rows_affected`.
+   du texte, sans perte. **SQLite** (`db/sqlite.rs`) : connexion
+   `SqliteConnection` sur le fichier (`SqliteConnectOptions::filename` +
+   `create_if_missing` — pas de parsing d'URL, donc les chemins Windows ou
+   contenant `?`/`#` passent tels quels) ; chaque cellule est sondée i64 → f64
+   → bool → String → blob.
+   Les trois moteurs lisent le script en **flux** (`fetch_many`) dans un
+   `ResultCollector` (`db/results.rs`) : seules les `max_rows` premières lignes
+   **de chaque instruction** sont converties en `serde_json::Value`, les
+   suivantes sont seulement **comptées** ; les `rows_affected` s'additionnent.
+   La **dernière** instruction qui renvoie des lignes remplit le résultat, et
+   les précédentes arrivent dans `earlier_result_sets` (19 au plus, les plus
+   récentes ; absent pour un résultat unique). Sur SQLite, un résultat vide
+   garde ses **noms de colonnes** (lus via `prepare`) pour afficher les
+   en-têtes.
 4. Le résultat (`QueryResult { columns, rows, rows_affected, elapsed_ms,
-   total_rows, truncated }`) revient au store, qui met le bloc en `success` (ou
+   total_rows, truncated }`) passe par `withStatementResults`
+   (`domain/resultSets.ts`) : s'il y a plusieurs jeux de résultats, il les
+   range tous dans `statement_results` (le dernier affiché,
+   `shown_statement_result`) ; `showStatementResult` recopie un autre jeu dans
+   les champs du résultat, si bien que tout ce qui agit sur « le résultat »
+   (exports, référence, INSERT générés) suit celui qui est affiché. Il revient
+   ensuite au store, qui met le bloc en `success` (ou
    `error`) et déclenche le rendu inline (`ResultTable` ou message d'erreur).
 
 **Plafond de lignes (perf)** — la conversion JSON + la sérialisation IPC de
