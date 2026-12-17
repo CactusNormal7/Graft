@@ -9,7 +9,7 @@ import {
   schemaCompletionSource,
   type SQLNamespace,
 } from "@codemirror/lang-sql";
-import { EditorView, keymap } from "@codemirror/view";
+import { EditorView, keymap, tooltips } from "@codemirror/view";
 import { Prec } from "@codemirror/state";
 import {
   autocompletion,
@@ -23,10 +23,11 @@ import {
 } from "@codemirror/language";
 import type { DbEngine } from "../domain/connections";
 import type { SqlErrorRange } from "../domain/sqlErrorLocation";
-import type { TextRange } from "../types";
+import type { TableInfo, TextRange } from "../types";
 import { registerEditor, unregisterEditor } from "./editorRegistry";
 import { showSqlError, sqlErrorHighlight } from "./sqlErrorHighlight";
 import { knownTablesFacet, unknownTableHighlight } from "./unknownTableHighlight";
+import { schemaTablesFacet, tableHoverTooltip } from "./tableHoverTooltip";
 
 const CODEMIRROR_DIALECT = { sqlite: SQLite, postgres: PostgreSQL, mysql: MySQL } as const;
 
@@ -37,6 +38,8 @@ interface SqlEditorProps {
   schema: Record<string, string[]>;
   /** Engine of the project database: drives keywords and highlighting. */
   engine: DbEngine;
+  /** The database's tables, shown when hovering their name. */
+  schemaTables: TableInfo[];
   /** Table names the page knows; others are underlined as unknown. */
   knownTables: ReadonlySet<string>;
   /** Where the last run failed, underlined until the next edit. */
@@ -62,6 +65,7 @@ export function SqlEditor({
   value,
   schema,
   engine,
+  schemaTables,
   knownTables,
   errorRange = null,
   onChange,
@@ -124,6 +128,10 @@ export function SqlEditor({
       sqlErrorHighlight,
       knownTablesFacet.of(knownTables),
       unknownTableHighlight,
+      schemaTablesFacet.of(schemaTables),
+      tableHoverTooltip,
+      // Blocks clip their content: tooltips and completions live in <body>.
+      tooltips({ parent: document.body }),
       closeBrackets(),
       bracketMatching(),
       indentOnInput(),
@@ -217,6 +225,13 @@ export function SqlEditor({
             boxShadow: "var(--shadow-float)",
             fontFamily: "var(--font-mono)",
           },
+          ".table-hover": { padding: "6px 10px", fontSize: "11px", maxWidth: "360px" },
+          ".table-hover__title": { marginBottom: "4px", color: "var(--text)", fontWeight: "600" },
+          ".table-hover__column": { display: "flex", gap: "8px", lineHeight: "1.6" },
+          ".table-hover__key": { width: "16px", color: "var(--accent)", fontSize: "9px", fontWeight: "600" },
+          ".table-hover__name": { color: "var(--text)" },
+          ".table-hover__type, .table-hover__more": { color: "var(--muted)" },
+          ".table-hover__reference": { color: "var(--link-reference)" },
           ".cm-tooltip-autocomplete ul li[aria-selected]": {
             backgroundColor: "var(--accent-dim)",
             color: "var(--accent)",
@@ -225,7 +240,7 @@ export function SqlEditor({
         { dark: true },
       ),
     ];
-  }, [schema, engine, knownTables]);
+  }, [schema, engine, knownTables, schemaTables]);
 
   // Keep the module-level registry (used by the sidebar and the command
   // palette to insert into the focused block) free of destroyed views.

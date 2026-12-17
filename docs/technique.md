@@ -229,6 +229,7 @@ Graft/
 │   │   ├── runHistory.ts     # historique des exécutions d'un bloc (20 dernières, session seulement)
 │   │   ├── textSearch.ts     # recherche par mots (palette) et extrait autour de la correspondance
 │   │   ├── unknownTables.ts  # tables nommées par un bloc mais inconnues (soulignées à la frappe)
+│   │   ├── tableHover.ts     # infobulle au survol d'une table (colonnes, types, clés)
 │   │   ├── textReplace.ts    # chercher / remplacer du texte littéral (casse, mots entiers)
 │   │   ├── sqlStatements.ts  # découpage d'un script en instructions, détection des écritures (garde production)
 │   │   ├── explainPlan.ts    # instruction EXPLAIN par moteur et plan d'exécution remis en arbre
@@ -524,6 +525,12 @@ la base.
   système (`information_schema`, `pg_*`, `sqlite_*`), clauses `FOR UPDATE` /
   `ON DUPLICATE KEY UPDATE`. Désactivée tant que le schéma n'est pas lu. Premier
   pas « LSP » sans serveur ; `sql-language-server` reste prévu.
+- **Survol d'une table** : `tableHoverTooltip` (`hoverTooltip` de
+  CodeMirror) affiche les colonnes, types, clé primaire et clés étrangères de
+  la table survolée (`domain/tableHover.ts` : `wordAt`, `findHoveredTable`,
+  `summarizeTable`, 12 colonnes au plus). Les tables viennent de `dbSchema` via
+  `schemaTablesFacet`. Infobulles et complétion sont rendues dans `<body>`
+  (`tooltips({ parent: document.body })`) : un bloc rogne son contenu.
 - **Erreurs situées** : quand une exécution échoue, `executionSlice` lit
   l'erreur (`readSqlError`) et calcule `data.errorRange` avec
   `locateSqlError` (`src/domain/sqlErrorLocation.ts`) : position renvoyée par

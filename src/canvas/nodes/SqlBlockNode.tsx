@@ -67,6 +67,7 @@ function anchorBelow(event: React.MouseEvent): { x: number; y: number } {
 /** A SQL block: header (type, title, status, run), editor, and inline result. */
 export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const schema = useGraftStore((s) => s.schema);
+  const schemaTables = useGraftStore((s) => s.dbSchema);
   const knownTablesText = useGraftStore(knownTablesKey);
   const knownTables = useMemo(
     () => new Set(knownTablesText === "" ? [] : knownTablesText.split("\n")),
@@ -328,6 +329,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
             value={data.sql}
             schema={schema}
             engine={engine}
+            schemaTables={schemaTables}
             knownTables={knownTables}
             errorRange={data.errorRange}
             onChange={(sql) => actions().updateSql(id, sql)}
