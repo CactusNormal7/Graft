@@ -39,7 +39,9 @@ const PAGE_FILE: Record<PageExportFormat, ExportFileKind> = {
 const RESULT_FILE: Record<ResultFormat, ExportFileKind> = {
   csv: { title: "Export result as CSV", filterName: "CSV", extension: RESULT_FORMAT_EXTENSION.csv },
   json: { title: "Export result as JSON", filterName: "JSON", extension: RESULT_FORMAT_EXTENSION.json },
+  markdown: { title: "Export result as Markdown", filterName: "Markdown", extension: RESULT_FORMAT_EXTENSION.markdown },
 };
+const RESULT_FORMAT_LABEL: Record<ResultFormat, string> = { csv: "CSV", json: "JSON", markdown: "a Markdown table" };
 const CHARACTERS_NOT_IN_FILE_NAMES = /[\\/:*?"<>|]/g;
 
 /** Notes of the page, top to bottom then left to right. */
@@ -135,7 +137,7 @@ export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, g
       const exportable = exportableResult(blockId);
       if (!exportable) return;
       await navigator.clipboard.writeText(formatResult(exportable.result, format));
-      get().notify("success", `Result copied as ${format.toUpperCase()}.`);
+      get().notify("success", `Result copied as ${RESULT_FORMAT_LABEL[format]}.`);
     },
 
     exportResult: async (blockId, format) => {

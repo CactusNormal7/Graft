@@ -170,7 +170,9 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      rows…** ne garde que les lignes contenant tous les mots tapés (Échap
      l'efface). Tri et filtre ne changent que l'affichage, pas la requête.
    - **Copier ou exporter tout le résultat** (menu ⋯ du bloc ou du bloc
-     résultat) : *Copy result as CSV / JSON*, *Export result (.csv / .json)…*.
+     résultat) : *Copy result as CSV / JSON / Markdown*, *Export result
+     (.csv / .json)…*. Le Markdown donne un tableau prêt à coller dans un
+     ticket, une pull request ou un wiki.
      Le CSV s'ouvre dans un tableur ; NULL y devient une cellule vide. Seules les
      lignes récupérées (5 000 au plus) sont incluses, Graft le signale.
    - **Clic droit sur une cellule** : copier la valeur, la ligne (JSON, TSV,

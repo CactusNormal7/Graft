@@ -24,3 +24,20 @@ describe("result export", () => {
     expect(JSON.parse(formatResult(result, "json"))[1]).toEqual({ name: "Linus", note: null, total: 3 });
   });
 });
+
+describe("Markdown result tables", () => {
+  it("writes a table, escapes pipes and line breaks, and shows NULL", () => {
+    const result = {
+      columns: ["name", "note"],
+      rows: [
+        ["a|b", null],
+        ["c", "two\nlines"],
+      ],
+      rows_affected: 0,
+      elapsed_ms: 1,
+    };
+    expect(formatResult(result, "markdown")).toBe(
+      "| name | note |\n| --- | --- |\n| a\\|b | NULL |\n| c | two lines |\n",
+    );
+  });
+});

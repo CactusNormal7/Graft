@@ -1,4 +1,4 @@
-import { Braces, FileJson, FileSpreadsheet, Sheet } from "lucide-react";
+import { Braces, FileJson, FileSpreadsheet, Sheet, Table } from "lucide-react";
 import type { MenuAction } from "../../components/ui/ContextMenu";
 import { useGraftStore } from "../../store/useGraftStore";
 
@@ -20,6 +20,13 @@ export function resultExportActions(blockId: string, hasColumns: boolean): MenuA
       icon: <Braces size={MENU_ICON_SIZE} />,
       disabled,
       onClick: () => void actions().copyResult(blockId, "json"),
+    },
+    {
+      label: "Copy result as Markdown",
+      icon: <Table size={MENU_ICON_SIZE} />,
+      hint: "A table to paste in a ticket, a pull request or a wiki",
+      disabled,
+      onClick: () => void actions().copyResult(blockId, "markdown"),
     },
     {
       label: "Export result (.csv)…",
