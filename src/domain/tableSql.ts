@@ -89,7 +89,7 @@ function whereKeySql(keys: ColumnInfo[], dialect: DbEngine): string {
 }
 
 /** The table as the schema explorer knows it: columns, types, NOT NULL,
- *  primary and foreign keys, indexes. Defaults and CHECK constraints are not
+ *  defaults, primary and foreign keys, indexes. CHECK constraints are not
  *  introspected, and the header says so. */
 function createTableSql(table: TableInfo, dialect: DbEngine): string {
   const quotedTable = quoteTableName(table.name, dialect);
@@ -102,14 +102,15 @@ function createTableSql(table: TableInfo, dialect: DbEngine): string {
         `REFERENCES ${quoteTableName(foreignKey.to_table, dialect)} (${quoteIdent(foreignKey.to_column, dialect)})`,
     ),
   ];
-  const header = "-- Rebuilt from the schema: defaults and CHECK constraints are not included.";
+  const header = "-- Rebuilt from the schema: CHECK constraints are not included.";
   const createTable = `CREATE TABLE ${quotedTable} (\n${definitions.map((line) => INDENT + line).join(",\n")}\n);`;
   return [header, createTable, ...indexStatements(table, dialect)].join("\n");
 }
 
 function columnDefinition(column: ColumnInfo, dialect: DbEngine): string {
   const notNull = column.notnull && !column.pk ? " NOT NULL" : "";
-  return `${quoteIdent(column.name, dialect)} ${column.data_type}${notNull}`;
+  const defaultValue = column.default !== undefined ? ` DEFAULT ${column.default}` : "";
+  return `${quoteIdent(column.name, dialect)} ${column.data_type}${notNull}${defaultValue}`;
 }
 
 function primaryKeyConstraint(table: TableInfo, dialect: DbEngine): string[] {

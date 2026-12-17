@@ -278,6 +278,9 @@ async fn read_routines(connection: &mut PgConnection) -> Result<Vec<RoutineInfo>
         .collect())
 }
 
+/// Relation, name, type, NOT NULL, primary key, generated, default.
+type ColumnRow = (String, String, String, bool, bool, bool, Option<String>);
+
 /// Name, schema, kind, row estimate and (for a view) its definition.
 type RelationRow = (String, String, String, Option<i64>, Option<String>);
 
@@ -298,11 +301,13 @@ async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
     .fetch_all(&mut *connection)
     .await?;
 
-    let columns: Vec<(String, String, String, bool, bool, bool)> = sqlx::query_as(&format!(
+    // A generated column's expression is not a default (attgenerated, PostgreSQL 12+).
+    let columns: Vec<ColumnRow> = sqlx::query_as(&format!(
         "SELECT {RELATION_NAME}, a.attname::text, format_type(a.atttypid, a.atttypmod), \
                 a.attnotnull, \
                 COALESCE(a.attnum = ANY (pk.indkey), false), \
-                a.attidentity <> '' OR COALESCE(pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%', false) \
+                a.attidentity <> '' OR COALESCE(pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%', false), \
+                CASE WHEN a.attgenerated = '' THEN pg_get_expr(d.adbin, d.adrelid) END \
          FROM pg_attribute a \
          JOIN pg_class c ON c.oid = a.attrelid \
          JOIN pg_namespace n ON n.oid = c.relnamespace \
@@ -383,12 +388,14 @@ async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
                     .iter()
                     .filter(|column| column.0 == name)
                     .map(
-                        |(_, column, data_type, notnull, pk, generated)| ColumnInfo {
+                        |(_, column, data_type, notnull, pk, generated, default)| ColumnInfo {
                             name: column.clone(),
                             data_type: data_type.clone(),
                             notnull: *notnull,
                             pk: *pk,
                             generated: *generated,
+                            // A serial's nextval(…) is implied by `generated`.
+                            default: if *generated { None } else { default.clone() },
                         },
                     )
                     .collect(),
@@ -472,7 +479,8 @@ mod tests {
         let created = run(
             &server,
             password,
-            "CREATE TABLE graft_customers (id serial PRIMARY KEY, name text NOT NULL, vip boolean);\n\
+            "CREATE TABLE graft_customers (id serial PRIMARY KEY, name text NOT NULL, vip boolean, \
+               country char(2) DEFAULT 'eu');\n\
              CREATE TABLE graft_orders (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, \
                customer_id int REFERENCES graft_customers(id), total numeric(10,2), placed_on date);\n\
              INSERT INTO graft_customers (name, vip) VALUES ('Ada', true), ('Linus', false);\n\
@@ -546,6 +554,19 @@ mod tests {
         .unwrap();
         let introspected = introspect(&server, password).await.unwrap();
         let schema = &introspected.tables;
+        let customers_table = schema
+            .iter()
+            .find(|table| table.name == "graft_customers")
+            .unwrap();
+        let country = customers_table
+            .columns
+            .iter()
+            .find(|column| column.name == "country");
+        assert_eq!(country.unwrap().default.as_deref(), Some("'eu'::bpchar"));
+        assert!(
+            customers_table.columns[0].default.is_none(),
+            "a serial's nextval is not a default"
+        );
         let vips = schema
             .iter()
             .find(|table| table.name == "graft_vips")

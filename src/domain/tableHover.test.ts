@@ -7,7 +7,7 @@ const orders: TableInfo = {
   kind: "table",
   columns: [
     { name: "id", data_type: "INTEGER", notnull: true, pk: true },
-    { name: "customer_id", data_type: "INTEGER", notnull: true, pk: false },
+    { name: "customer_id", data_type: "INTEGER", notnull: true, pk: false, default: "0" },
   ],
   foreign_keys: [{ column: "customer_id", to_table: "customers", to_column: "id" }],
 };
@@ -30,7 +30,7 @@ describe("table hover", () => {
       title: "orders · table, 2 column(s)",
       columns: [
         { name: "id", type: "integer", isPrimaryKey: true, references: null },
-        { name: "customer_id", type: "integer", isPrimaryKey: false, references: "customers.id" },
+        { name: "customer_id", type: "integer = 0", isPrimaryKey: false, references: "customers.id" },
       ],
       hiddenColumnCount: 0,
     });

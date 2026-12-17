@@ -123,7 +123,8 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    est **soulignée en orange** dès la frappe (faute de frappe probable), de même
    qu'une colonne qualifiée absente de sa table (`o.totl` pour `orders o`) ; le
    survol dit pourquoi, et rien n'empêche d'exécuter. **Survoler le nom d'une
-   table** affiche ses colonnes, leurs types, ses clés (PK, FK → cible) et,
+   table** affiche ses colonnes, leurs types et valeurs par défaut
+   (`char(2) = 'eu'`), ses clés (PK, FK → cible) et,
    sur PostgreSQL et MySQL, une estimation de son nombre de lignes
    (`≈ 1.2K rows`, tirée des statistiques du serveur ; aussi au survol de la
    table dans l'explorateur).
@@ -362,7 +363,7 @@ affiche toute la sidebar.
   colonnes), `INSERT` (les colonnes à remplir, avec leur type), `UPDATE` et
   `DELETE` (filtrés sur la clé primaire ; tels quels ils ne touchent aucune
   ligne, `= NULL` ne correspondant à rien), et le `CREATE TABLE` reconstruit
-  depuis le schéma (colonnes, clés, index ; sans valeurs par défaut ni `CHECK`).
+  depuis le schéma (colonnes, valeurs par défaut, clés, index ; sans `CHECK`).
   Chacun s'ouvre dans un nouveau bloc, sans être exécuté. *Find blocks using
   it* ouvre la palette déjà filtrée sur le nom de la table, pour retrouver
   tous les blocs, de toutes les pages, qui la mentionnent.

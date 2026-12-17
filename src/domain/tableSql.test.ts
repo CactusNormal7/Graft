@@ -8,7 +8,7 @@ const orders: TableInfo = {
   columns: [
     { name: "id", data_type: "INTEGER", notnull: false, pk: true, generated: true },
     { name: "customer_id", data_type: "INTEGER", notnull: true, pk: false },
-    { name: "total", data_type: "REAL", notnull: false, pk: false },
+    { name: "total", data_type: "REAL", notnull: false, pk: false, default: "0" },
   ],
   foreign_keys: [{ column: "customer_id", to_table: "customers", to_column: "id" }],
   indexes: [
@@ -48,11 +48,11 @@ describe("table statement templates", () => {
   it("rebuilds the CREATE TABLE with keys and indexes", () => {
     expect(tableStatementSql(orders, "create", "sqlite")).toBe(
       [
-        "-- Rebuilt from the schema: defaults and CHECK constraints are not included.",
+        "-- Rebuilt from the schema: CHECK constraints are not included.",
         'CREATE TABLE "orders" (',
         '  "id" INTEGER,',
         '  "customer_id" INTEGER NOT NULL,',
-        '  "total" REAL,',
+        '  "total" REAL DEFAULT 0,',
         '  PRIMARY KEY ("id"),',
         '  FOREIGN KEY ("customer_id") REFERENCES "customers" ("id")',
         ");",

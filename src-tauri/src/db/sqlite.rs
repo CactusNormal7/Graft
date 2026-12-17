@@ -184,21 +184,25 @@ pub async fn server_version(db_path: &str) -> Result<String, String> {
     Ok(format!("SQLite {version}"))
 }
 
+/// Name, declared type, NOT NULL, position in the primary key, default.
+type PragmaColumnRow = (String, Option<String>, i64, i64, Option<String>);
+
 async fn table_columns(
     conn: &mut SqliteConnection,
     table: &str,
 ) -> Result<Vec<ColumnInfo>, sqlx::Error> {
     // Table-valued pragma functions take the name as a bound parameter, so no
     // identifier escaping is needed.
-    let rows: Vec<(String, Option<String>, i64, i64)> =
-        sqlx::query_as("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?) ORDER BY cid")
-            .bind(table)
-            .fetch_all(&mut *conn)
-            .await?;
+    let rows: Vec<PragmaColumnRow> = sqlx::query_as(
+        "SELECT name, type, \"notnull\", pk, dflt_value FROM pragma_table_info(?) ORDER BY cid",
+    )
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await?;
 
     Ok(rows
         .into_iter()
-        .map(|(name, data_type, notnull, pk)| {
+        .map(|(name, data_type, notnull, pk, default)| {
             let data_type = data_type.unwrap_or_default();
             ColumnInfo {
                 // A lone INTEGER PRIMARY KEY aliases the rowid, which SQLite
@@ -208,6 +212,7 @@ async fn table_columns(
                 data_type,
                 notnull: notnull != 0,
                 pk: pk != 0,
+                default,
             }
         })
         .collect())
@@ -400,7 +405,7 @@ mod tests {
 
         run(
             &db,
-            "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT); \
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT DEFAULT 'none'); \
              CREATE UNIQUE INDEX uq_t_name ON t (name); \
              CREATE INDEX idx_t_lower_name ON t (lower(name)); \
              CREATE TRIGGER t_no_blank_name AFTER UPDATE OF name ON t \
@@ -457,6 +462,7 @@ mod tests {
         );
         assert_eq!(schema.len(), 1);
         assert!(schema[0].definition.is_none());
+        assert_eq!(schema[0].columns[1].default.as_deref(), Some("'none'"));
         assert_eq!(schema[0].columns.len(), 2);
         assert!(schema[0].columns[0].pk);
         assert!(

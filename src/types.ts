@@ -183,6 +183,9 @@ export interface ColumnInfo {
   /** The database fills it itself (rowid alias, serial, AUTO_INCREMENT).
    *  Absent from schemas cached before v7. */
   generated?: boolean;
+  /** Default value as SQL (`'eu'`, `0`, `now()`); absent without one, for
+   *  generated columns, and in schemas cached before defaults were read. */
+  default?: string;
 }
 
 /** `column` in this table references `to_table(to_column)`. */

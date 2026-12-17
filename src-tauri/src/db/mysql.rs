@@ -284,6 +284,59 @@ const ROUTINE_DEFINITION_COLUMN: usize = 2;
 /// MySQL always names the primary key's index `PRIMARY`.
 const MYSQL_PRIMARY_INDEX: &str = "PRIMARY";
 
+/// Table, name, type, NOT NULL, primary key, auto-increment, default, extra.
+type ColumnRow = (
+    String,
+    String,
+    String,
+    i64,
+    i64,
+    i64,
+    Option<String>,
+    String,
+);
+
+/// Types whose default MySQL prints as a bare literal that SQL takes as is.
+const BARE_DEFAULT_TYPES: [&str; 10] = [
+    "tinyint",
+    "smallint",
+    "mediumint",
+    "int",
+    "bigint",
+    "decimal",
+    "numeric",
+    "float",
+    "double",
+    "bit",
+];
+
+/// `information_schema.COLUMNS.COLUMN_DEFAULT` as SQL. MariaDB (10.2.7+)
+/// already prints literals quoted and expressions bare; MySQL 8 prints a
+/// string literal unquoted, and flags an expression with `DEFAULT_GENERATED`.
+/// Both spell an explicit `DEFAULT NULL` as `NULL`, which is no default.
+fn default_as_sql(
+    raw: Option<&str>,
+    data_type: &str,
+    extra: &str,
+    is_mariadb: bool,
+) -> Option<String> {
+    let raw = raw.filter(|value| !value.eq_ignore_ascii_case("NULL"))?;
+    if is_mariadb {
+        return Some(raw.to_string());
+    }
+    if extra.contains("DEFAULT_GENERATED") {
+        return Some(format!("({raw})"));
+    }
+    let lowercase_type = data_type.to_ascii_lowercase();
+    if BARE_DEFAULT_TYPES
+        .iter()
+        .any(|bare| lowercase_type.starts_with(bare))
+    {
+        return Some(raw.to_string());
+    }
+    Some(format!("'{}'", raw.replace('\'', "''")))
+}
+
 async fn read_tables(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
     let mut triggers_by_table = read_triggers(connection).await?;
     // TABLE_ROWS is an estimate for InnoDB and NULL for a view.
@@ -303,10 +356,14 @@ async fn read_tables(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>,
     .fetch_all(&mut *connection)
     .await?;
 
-    let columns: Vec<(String, String, String, i64, i64, i64)> = sqlx::query_as(
+    let is_mariadb: i64 = sqlx::query_scalar("SELECT CAST(VERSION() LIKE '%MariaDB%' AS SIGNED)")
+        .fetch_one(&mut *connection)
+        .await?;
+    let columns: Vec<ColumnRow> = sqlx::query_as(
         "SELECT CAST(TABLE_NAME AS CHAR), CAST(COLUMN_NAME AS CHAR), CAST(COLUMN_TYPE AS CHAR), \
                 CAST(IS_NULLABLE = 'NO' AS SIGNED), CAST(COLUMN_KEY = 'PRI' AS SIGNED), \
-                CAST(EXTRA LIKE '%auto_increment%' AS SIGNED) \
+                CAST(EXTRA LIKE '%auto_increment%' AS SIGNED), \
+                CAST(COLUMN_DEFAULT AS CHAR), CAST(EXTRA AS CHAR) \
          FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() \
          ORDER BY TABLE_NAME, ORDINAL_POSITION",
     )
@@ -358,12 +415,18 @@ async fn read_tables(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>,
                 .iter()
                 .filter(|column| column.0 == name)
                 .map(
-                    |(_, column, data_type, notnull, pk, generated)| ColumnInfo {
+                    |(_, column, data_type, notnull, pk, generated, default, extra)| ColumnInfo {
                         name: column.clone(),
                         data_type: data_type.clone(),
                         notnull: *notnull != 0,
                         pk: *pk != 0,
                         generated: *generated != 0,
+                        default: default_as_sql(
+                            default.as_deref(),
+                            data_type,
+                            extra,
+                            is_mariadb != 0,
+                        ),
                     },
                 )
                 .collect(),
@@ -389,6 +452,38 @@ mod tests {
     use super::super::test_support::server_from_env;
     use super::*;
 
+    #[test]
+    fn spells_mysql_defaults_as_sql() {
+        assert_eq!(
+            default_as_sql(Some("eu"), "varchar(2)", "", false).as_deref(),
+            Some("'eu'")
+        );
+        assert_eq!(
+            default_as_sql(Some("it's"), "text", "", false).as_deref(),
+            Some("'it''s'")
+        );
+        assert_eq!(
+            default_as_sql(Some("0"), "int unsigned", "", false).as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            default_as_sql(
+                Some("CURRENT_TIMESTAMP"),
+                "timestamp",
+                "DEFAULT_GENERATED",
+                false
+            )
+            .as_deref(),
+            Some("(CURRENT_TIMESTAMP)")
+        );
+        assert_eq!(
+            default_as_sql(Some("'eu'"), "varchar(2)", "", true).as_deref(),
+            Some("'eu'")
+        );
+        assert_eq!(default_as_sql(Some("NULL"), "varchar(2)", "", true), None);
+        assert_eq!(default_as_sql(None, "int", "", false), None);
+    }
+
     #[tokio::test]
     async fn runs_scripts_and_reads_the_schema() {
         let Some((server, password)) = server_from_env("GRAFT_TEST_MYSQL") else {
@@ -407,7 +502,8 @@ mod tests {
         let created = run(
             &server,
             password,
-            "CREATE TABLE graft_customers (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(50) NOT NULL, vip BOOLEAN);\n\
+            "CREATE TABLE graft_customers (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(50) NOT NULL, \
+               vip BOOLEAN, country CHAR(2) DEFAULT 'eu');\n\
              CREATE TABLE graft_orders (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, customer_id INT, \
                total DECIMAL(10,2), placed_on DATE, \
                FOREIGN KEY (customer_id) REFERENCES graft_customers(id));\n\
@@ -475,6 +571,19 @@ mod tests {
         .unwrap();
         let introspected = introspect(&server, password).await.unwrap();
         let schema = &introspected.tables;
+        let customers_table = schema
+            .iter()
+            .find(|table| table.name == "graft_customers")
+            .unwrap();
+        let country = customers_table
+            .columns
+            .iter()
+            .find(|column| column.name == "country");
+        assert_eq!(country.unwrap().default.as_deref(), Some("'eu'"));
+        assert!(
+            customers_table.columns[0].default.is_none(),
+            "AUTO_INCREMENT has no default"
+        );
         let vips = schema
             .iter()
             .find(|table| table.name == "graft_vips")

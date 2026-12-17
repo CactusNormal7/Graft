@@ -72,6 +72,16 @@ en InnoDB). Absent pour les vues et pour SQLite, où il faudrait un
 `COUNT(*)` par table. Affiché par `rowEstimateLabel` (`≈ 1.2K rows`) dans la
 carte de survol et l'infobulle de l'explorateur.
 
+**Valeurs par défaut** : `ColumnInfo.default` est l'expression SQL telle que
+le moteur la donne : PostgreSQL `pg_get_expr(adbin)` (hors colonnes générées,
+et absente pour un `serial`, dont le `nextval` est sous-entendu par
+`generated`), SQLite `pragma_table_info.dflt_value`, MySQL
+`COLUMN_DEFAULT` remis en SQL par `default_as_sql` : MariaDB l'écrit déjà
+quoté, MySQL 8 écrit une chaîne sans guillemets (requotée selon le type) et
+marque une expression `DEFAULT_GENERATED` (mise entre parenthèses) ; un
+`DEFAULT NULL` explicite ne compte pas. Utilisée par le `CREATE TABLE`
+reconstruit et la carte de survol (`char(2) = 'eu'`, coupée à 24 caractères).
+
 **Définition des vues** : `TableInfo.definition` (vues seulement) donne un
 `CREATE` prêt à modifier : PostgreSQL `CREATE OR REPLACE VIEW` (ou `CREATE
 MATERIALIZED VIEW`) + `c.oid::regclass` + `pg_get_viewdef(c.oid, true)`,
@@ -944,7 +954,8 @@ CREATE TABLE) sans l'exécuter. `UPDATE`/`DELETE` filtrent sur la clé primaire
 (toutes les colonnes sans clé) avec `= NULL` : exécutés tels quels, ils ne
 touchent aucune ligne. Le `CREATE TABLE` est reconstruit depuis `TableInfo`
 (types, `NOT NULL`, PK, FK, index hors PK) ; un commentaire en tête rappelle que
-les valeurs par défaut et les `CHECK` ne sont pas introspectés.
+les `CHECK` ne sont pas introspectés ; les valeurs par défaut le sont
+(`ColumnInfo.default`).
 
 **Migrations appliquées (`migrationStatus.ts`, `store/pendingMigrations.ts`)**
 — quand un bloc `migration` s'exécute **en entier** sans erreur (pas une

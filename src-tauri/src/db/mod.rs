@@ -149,6 +149,10 @@ pub struct ColumnInfo {
     /// True when the database fills the value itself (SQLite rowid alias,
     /// PostgreSQL serial/identity, MySQL AUTO_INCREMENT).
     pub generated: bool,
+    /// The default value as SQL (`'eu'`, `0`, `now()`); absent without one,
+    /// and for generated columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
 }
 
 /// A foreign key: `column` in this table references `to_table(to_column)`.
