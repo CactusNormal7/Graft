@@ -27,6 +27,15 @@ export function revealInEditor(id: string, from: number, to: number) {
   view.focus();
 }
 
+/** Put the caret back in the block's editor. Answers false when the editor
+ *  isn't mounted (collapsed block). */
+export function focusEditor(id: string): boolean {
+  const view = views.get(id);
+  if (!view) return false;
+  view.focus();
+  return true;
+}
+
 /** Insert `text` at the caret of the block's editor, focus it, and place the
  *  caret right after the inserted text. No-op if the editor isn't mounted. */
 export function insertIntoEditor(id: string, text: string) {

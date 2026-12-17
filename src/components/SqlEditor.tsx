@@ -53,6 +53,8 @@ interface SqlEditorProps {
   /** Shift+Alt+F: reformat the SQL. */
   onFormat: () => void;
   onFocus?: () => void;
+  /** Escape: the caret leaves the editor, so the canvas keys apply again. */
+  onLeave?: () => void;
   /** Mod+click on a name: show where that table is defined. Answers whether
    *  it found somewhere to go. */
   onGoToTable?: (name: string) => boolean;
@@ -77,6 +79,7 @@ export function SqlEditor({
   onRunChain,
   onFormat,
   onFocus,
+  onLeave,
   onGoToTable,
 }: SqlEditorProps) {
   // Keep callbacks current without rebuilding the editor extensions.
@@ -88,6 +91,8 @@ export function SqlEditor({
   formatRef.current = onFormat;
   const focusRef = useRef(onFocus);
   focusRef.current = onFocus;
+  const leaveRef = useRef(onLeave);
+  leaveRef.current = onLeave;
   const goToTableRef = useRef(onGoToTable);
   goToTableRef.current = onGoToTable;
 
@@ -171,6 +176,18 @@ export function SqlEditor({
           ...foldKeymap,
         ]),
       ),
+      // Default precedence: an open completion list keeps Escape to close itself.
+      keymap.of([
+        {
+          key: "Escape",
+          run: (view) => {
+            if (!leaveRef.current) return false;
+            view.contentDOM.blur();
+            leaveRef.current();
+            return true;
+          },
+        },
+      ]),
       EditorView.domEventHandlers({
         focus: () => {
           focusRef.current?.();

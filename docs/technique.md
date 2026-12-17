@@ -286,6 +286,7 @@ Graft/
 │   │   └── ui/               # primitives : Modal, ContextMenu, TextPrompt
 │   └── canvas/
 │       ├── GraftCanvas.tsx   # <ReactFlow> : nœuds, liens, menus contextuels, suppression clavier, drag→zone
+│       ├── useBlockKeyboardNavigation.ts # ⌥↑/↓ entre blocs (ordre de lecture), Entrée → éditeur
 │       ├── EmptyCanvas.tsx   # aide sur une page vide
 │       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, NoteNode, TableNode, BlockConnectors, RunHistoryModal, BlockTagsModal, blockChrome, useEditableTitle
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
@@ -510,7 +511,11 @@ la base.
   syntaxique, **numéros de ligne**, **active line**, **bracket matching** +
   auto-close, indentation à la volée, **autocomplétion** ouverte à la frappe
   (`activateOnTyping: true`, sources combinées `schemaCompletionSource` +
-  `keywordCompletionSource`) et raccourci **`Mod-Enter` (Ctrl/Cmd+Entrée)** pour
+  `keywordCompletionSource`), **Échap** qui rend la main au canvas en
+  sélectionnant le bloc (la liste de complétion garde Échap pour se fermer ;
+  `useBlockKeyboardNavigation` écoute ensuite, en phase de capture pour passer
+  avant React Flow qui décalerait le nœud, ⌥↑/↓ — `adjacentSqlBlock`, ordre de
+  lecture — et Entrée) et raccourci **`Mod-Enter` (Ctrl/Cmd+Entrée)** pour
   exécuter le bloc focalisé (keymap en `Prec.highest`).
 - **Tables et colonnes inconnues, avant exécution** : `unknownNameHighlight`
   (`src/components/unknownNameHighlight.ts`, un `ViewPlugin`) souligne en

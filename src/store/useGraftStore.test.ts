@@ -237,6 +237,20 @@ describe("moving a block to another page", () => {
   });
 });
 
+describe("selecting a block", () => {
+  it("selects that block alone and makes it the focused one", () => {
+    const first = store.getState().addBlock("query");
+    const second = store.getState().addBlock("query");
+    store.getState().selectOnlyBlock(first);
+
+    store.getState().selectOnlyBlock(second);
+
+    const selected = store.getState().nodes.filter((node) => node.selected).map((node) => node.id);
+    expect(selected).toEqual([second]);
+    expect(store.getState().focusedBlockId).toBe(second);
+  });
+});
+
 describe("placing new nodes", () => {
   it("never drops a new block or note on top of another", () => {
     const spot = { x: 400, y: 300 };

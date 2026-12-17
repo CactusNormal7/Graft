@@ -440,6 +440,9 @@ d'exécuter.
 | Exécuter la chaîne à partir du bloc | ⇧⌘↵ | Shift+Ctrl+Enter |
 | Exécuter tous les blocs de la page | ⇧⌘R | Shift+Ctrl+R |
 | Mettre en forme le SQL du bloc | ⇧⌥F | Shift+Alt+F |
+| Quitter l'éditeur (le bloc reste sélectionné) | Échap | Échap |
+| Bloc suivant / précédent (hors éditeur, ordre de lecture) | ⌥↓ / ⌥↑ | Alt+↓ / Alt+↑ |
+| Revenir dans l'éditeur du bloc sélectionné | ↵ | Enter |
 | Sauvegarder | ⌘S | Ctrl+S |
 | Nouveau projet / Ouvrir | ⌘N / ⌘O | Ctrl+N / Ctrl+O |
 | Réglages du projet | ⌘, | Ctrl+, |

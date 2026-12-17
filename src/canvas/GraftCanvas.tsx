@@ -24,6 +24,7 @@ import { LinkMarkers } from "./links/LinkMarkers";
 import { ConnectionPreview } from "./links/ConnectionPreview";
 import { useDependencyLinks, useForeignKeyLinks } from "./links/useCanvasLinks";
 import { EmptyCanvas } from "./EmptyCanvas";
+import { useBlockKeyboardNavigation } from "./useBlockKeyboardNavigation";
 
 const NODE_TYPES = {
   sqlBlock: SqlBlockNode,
@@ -50,6 +51,7 @@ export function GraftCanvas() {
   const showDependencyLinks = useGraftStore((s) => s.showDependencyLinks);
   const actions = useGraftStore.getState;
   const { getIntersectingNodes, getInternalNode, screenToFlowPosition, fitView } = useReactFlow();
+  useBlockKeyboardNavigation();
 
   const dependencyLinks = useDependencyLinks(storedLinks, showDependencyLinks);
   const foreignKeyLinks = useForeignKeyLinks();

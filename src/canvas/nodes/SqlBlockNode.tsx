@@ -346,6 +346,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
             onRunChain={runChain}
             onFormat={() => actions().formatBlockSql(id)}
             onFocus={() => actions().setFocusedBlock(id)}
+            onLeave={() => actions().selectOnlyBlock(id)}
             onGoToTable={goToTable}
           />
         </div>

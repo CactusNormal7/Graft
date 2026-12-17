@@ -76,6 +76,8 @@ export interface BlocksSlice {
    *  along, a group releases its children, links to removed nodes vanish. */
   deleteNodes: (ids: string[]) => void;
   setFocusedBlock: (id: string | null) => void;
+  /** Select this node alone, as a click on it would, and make it the focused block. */
+  selectOnlyBlock: (id: string) => void;
 
   addGroup: (position?: Position) => void;
   /** Draw a table of the database on the page (once: an existing one is returned). */
@@ -310,6 +312,14 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
     },
 
     setFocusedBlock: (id) => set({ focusedBlockId: id }),
+
+    selectOnlyBlock: (id) =>
+      set({
+        nodes: get().nodes.map((node) =>
+          node.selected === (node.id === id) ? node : { ...node, selected: node.id === id },
+        ),
+        focusedBlockId: id,
+      }),
 
     addGroup: (position) => {
       const groupCount = get().nodes.filter(isGroupNode).length;

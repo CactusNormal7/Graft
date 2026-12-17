@@ -149,6 +149,21 @@ export function sqlBlocksInReadingOrder(nodes: AnyNode[]): SqlNode[] {
     .map(({ node }) => node);
 }
 
+export type ReadingDirection = "next" | "previous";
+
+/** The SQL block before or after `currentId` in reading order. Without a
+ *  current block, the first (or last) one; past either end, none. */
+export function adjacentSqlBlock(
+  nodes: AnyNode[],
+  currentId: string | null,
+  direction: ReadingDirection,
+): SqlNode | undefined {
+  const ordered = sqlBlocksInReadingOrder(nodes);
+  const index = ordered.findIndex((node) => node.id === currentId);
+  if (index === -1) return direction === "next" ? ordered[0] : ordered[ordered.length - 1];
+  return ordered[direction === "next" ? index + 1 : index - 1];
+}
+
 export interface Size {
   width: number;
   height: number;
