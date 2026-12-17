@@ -122,13 +122,19 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    - **double-clic sur le titre** pour le renommer ;
    - le menu **⋯** regroupe toutes les actions : Run, *Run chain from here*,
      *Run up to here*, Duplicate, Rename, *Save as favorite…*, *Run history…*,
-     *Explain plan*,
+     *Explain plan*, *Tags…*,
      *Show result in a separate block*, génération d'INSERT, Delete. Le même
      menu s'ouvre au **clic droit** sur le bloc.
    - **Run history…** liste les exécutions du bloc depuis l'ouverture du projet
      (20 dernières) : heure, résultat (lignes, durée ou erreur) et SQL exécuté.
      *Restore SQL* remet une ancienne version dans le bloc. L'historique n'est
      pas enregistré dans le fichier.
+   - **Tags…** ajoute des étiquettes au bloc (`perf`, `v2.3`, `to-review`…),
+     séparées par des virgules ou des espaces, ou reprises d'un clic parmi
+     celles déjà utilisées dans le projet. Elles s'affichent sous l'en-tête du
+     bloc ; un clic sur l'une d'elles filtre la liste des blocs de la sidebar.
+     Les tags sont enregistrés dans le projet et la palette les cherche
+     (`#perf`).
    - **Explain plan** ouvre à droite un bloc « Plan · … » qui montre comment la
      base exécuterait la requête, sans l'exécuter. Sur PostgreSQL et SQLite le
      plan s'affiche en arbre : chaque étape avec ses lignes estimées (et, sur
@@ -243,6 +249,9 @@ affiche toute la sidebar.
   du bloc actif.
 - **Favorites** : les blocs enregistrés comme favoris (voir plus bas).
 - **Blocks** : la liste des blocs de la page. Un clic centre la vue sur le bloc.
+  Quand des blocs ont des **tags**, ils s'affichent au-dessus de la liste : un
+  clic sur un tag ne garde que les blocs qui le portent, un second clic
+  réaffiche tout.
 
 ### Zones et pages
 - **Zones** : **Zone** dans la barre (ou clic droit sur le fond) crée un cadre
@@ -276,7 +285,7 @@ all, sauvegarde, réglages, afficher les dépendances…), **blocs** de toutes
 les pages (pour s'y rendre) et **favoris** (pour insérer leur référence). La
 recherche porte sur le titre **et tout le SQL** de chaque bloc : tape
 `orders total` pour retrouver le bloc qui utilise ces deux mots, où qu'ils
-soient dans le script. Le résultat montre le passage qui correspond et la page
+soient dans le script, ou `#perf` pour les blocs portant ce tag. Le résultat montre le passage qui correspond et la page
 du bloc ; le choisir ouvre la page et centre le bloc. ↑/↓ pour naviguer, ↵
 pour valider, Échap pour fermer.
 

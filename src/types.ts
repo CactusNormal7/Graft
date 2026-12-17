@@ -77,6 +77,8 @@ export interface SqlBlockData {
   errorRange?: SqlErrorRange | null;
   /** Runs of this session, newest first (not saved in the file). */
   history?: RunRecord[];
+  /** Normalized labels (see domain/blockTags) for the sidebar filter and the palette. */
+  tags?: string[];
   resultView?: ResultView;
   /** Plot configuration for the "chart" result view. */
   chartConfig?: ChartConfig;

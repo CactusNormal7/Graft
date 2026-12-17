@@ -326,6 +326,29 @@ describe("run history", () => {
   });
 });
 
+describe("block tags", () => {
+  it("saves a block's tags in the project file, and no empty list once they are all removed", async () => {
+    const id = store.getState().addBlock("query");
+    store.getState().setBlockTags(id, ["perf", "audit"]);
+    expect(unsaved()).toBe(true);
+    await store.getState().saveProject();
+    const savedBlock = () =>
+      JSON.parse(files.get("/p/a.graft")!).pages[0].nodes.find((node: { id: string }) => node.id === id);
+    expect(savedBlock().data.tags).toEqual(["perf", "audit"]);
+
+    store.getState().setBlockTags(id, []);
+    await store.getState().saveProject();
+    expect("tags" in savedBlock().data).toBe(false);
+  });
+
+  it("shows the sidebar when filtering the block list by a tag", () => {
+    if (store.getState().isSidebarVisible) store.getState().toggleSidebar();
+    store.getState().filterBlocksByTag("perf");
+    expect(store.getState().blockTagFilter).toBe("perf");
+    expect(store.getState().isSidebarVisible).toBe(true);
+  });
+});
+
 describe("query plan", () => {
   it("opens an EXPLAIN of the block beside it and runs only the plan", async () => {
     const id = store.getState().addBlock("query");

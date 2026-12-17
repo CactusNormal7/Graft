@@ -575,3 +575,67 @@ pre {
     transform: translateY(-3px) scale(0.98);
   }
 }
+
+/* ---- Tag chips (block tags: block header, sidebar filter, tags dialog) ---- */
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+button.tag-chip {
+  cursor: pointer;
+}
+
+button.tag-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.tag-chip.is-active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent-text);
+}
+
+.tag-chip.is-suggestion {
+  border-style: dashed;
+  background: transparent;
+}
+
+.tag-chip__remove {
+  display: inline-grid;
+  place-items: center;
+  margin-right: -4px;
+  padding: 1px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.tag-chip__remove:hover {
+  background: var(--panel-3);
+  color: var(--text);
+}
+
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.tag-suggestions {
+  margin-top: 16px;
+}

@@ -206,6 +206,13 @@
   letter-spacing: 0;
 }
 
+.sidebar-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 8px 8px;
+}
+
 .sidebar-item {
   display: flex;
   align-items: center;

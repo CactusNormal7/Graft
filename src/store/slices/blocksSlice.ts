@@ -48,6 +48,7 @@ export interface BlocksSlice {
   updateSql: (id: string, sql: string) => void;
   renameBlock: (id: string, title: string) => void;
   setBlockType: (id: string, blockType: BlockType) => void;
+  setBlockTags: (id: string, tags: string[]) => void;
   setResultView: (id: string, view: ResultView) => void;
   setChartConfig: (id: string, config: ChartConfig) => void;
   /** Route the block's result to a separate, linked result block. */
@@ -133,6 +134,10 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
     },
 
     updateSql: (id, sql) => set({ nodes: patchNodeData(get().nodes, id, { sql }) }),
+
+    setBlockTags: (id, tags) =>
+      // An untagged block keeps no empty list in the project file.
+      set({ nodes: patchNodeData(get().nodes, id, { tags: tags.length > 0 ? tags : undefined }) }),
 
     renameBlock: (id, title) => {
       const trimmed = title.trim();

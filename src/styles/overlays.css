@@ -218,6 +218,13 @@
   white-space: nowrap;
 }
 
+.palette__tags {
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
 .palette__detail {
   flex: 1;
   min-width: 0;

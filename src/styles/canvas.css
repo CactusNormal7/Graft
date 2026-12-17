@@ -93,6 +93,17 @@
   border-bottom: none;
 }
 
+/* Tags under the header: one line, scrolled sideways when there are many. */
+.block-tags {
+  display: flex;
+  gap: 4px;
+  flex: none;
+  padding: 6px 10px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+  scrollbar-width: none;
+}
+
 .block-title {
   flex: 1;
   min-width: 0;

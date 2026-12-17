@@ -17,11 +17,14 @@ import {
   Play,
   Square,
   Star,
+  Tag,
   Trash2,
   Workflow,
 } from "lucide-react";
 import { useGraftStore, type SqlNode } from "../../store/useGraftStore";
-import { sqlDialectOf } from "../../store/projectSnapshot";
+import { pagesWithActiveCommitted, sqlDialectOf } from "../../store/projectSnapshot";
+import { isSqlNode } from "../../store/canvasModel";
+import { collectTags } from "../../domain/blockTags";
 import { SqlEditor } from "../../components/SqlEditor";
 import { revealInEditor } from "../../components/editorRegistry";
 import { lineNumberAt, type SqlErrorRange } from "../../domain/sqlErrorLocation";
@@ -34,6 +37,7 @@ import { useInnerScroll } from "../results/useInnerScroll";
 import { normalizeResultView, type ChartConfig } from "../../types";
 import { BlockConnectors } from "./BlockConnectors";
 import { RunHistoryModal } from "./RunHistoryModal";
+import { BlockTagsModal } from "./BlockTagsModal";
 import {
   BLOCK_TYPES,
   BLOCK_TYPE_LABEL,
@@ -90,7 +94,9 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const [menu, setMenu] = useState<MenuAnchor | null>(null);
   const [isNamingFavorite, setNamingFavorite] = useState(false);
   const [isHistoryOpen, setHistoryOpen] = useState(false);
+  const [isTagsOpen, setTagsOpen] = useState(false);
   const history = data.history ?? [];
+  const tags = data.tags ?? [];
 
   // Stable identity so the memoized <ResultTable> skips editor keystrokes.
   const handleChartConfig = useCallback(
@@ -126,6 +132,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
     },
     { separator: true },
     { label: "Rename", icon: <Pencil size={MENU_ICON_SIZE} />, onClick: title.startEditing },
+    { label: "Tags…", icon: <Tag size={MENU_ICON_SIZE} />, onClick: () => setTagsOpen(true) },
     { label: "Duplicate", icon: <Copy size={MENU_ICON_SIZE} />, onClick: () => actions().duplicateBlock(id) },
     {
       label: isCollapsed ? "Expand" : "Collapse",
@@ -268,6 +275,21 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
         </div>
       </header>
 
+      {!isCollapsed && tags.length > 0 && (
+        <div className="block-tags nodrag">
+          {tags.map((tag) => (
+            <button
+              key={tag}
+              className="tag-chip"
+              title={`Show the blocks tagged #${tag} in the sidebar`}
+              onClick={() => actions().filterBlocksByTag(tag)}
+            >
+              #{tag}
+            </button>
+          ))}
+        </div>
+      )}
+
       {!isCollapsed && (
         <div className="block-editor" ref={editorScrollRef}>
           <SqlEditor
@@ -333,6 +355,17 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
             setHistoryOpen(false);
           }}
           onClose={() => setHistoryOpen(false)}
+        />
+      )}
+      {isTagsOpen && (
+        <BlockTagsModal
+          blockTitle={data.title}
+          tags={tags}
+          projectTags={collectTags(
+            pagesWithActiveCommitted(actions()).flatMap((page) => page.nodes.filter(isSqlNode).map((node) => node.data)),
+          )}
+          onChange={(newTags) => actions().setBlockTags(id, newTags)}
+          onClose={() => setTagsOpen(false)}
         />
       )}
       {isNamingFavorite && (

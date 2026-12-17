@@ -201,6 +201,7 @@ Graft/
 │   │   ├── runHistory.ts     # historique des exécutions d'un bloc (20 dernières, session seulement)
 │   │   ├── textSearch.ts     # recherche par mots (palette) et extrait autour de la correspondance
 │   │   ├── explainPlan.ts    # instruction EXPLAIN par moteur et plan d'exécution remis en arbre
+│   │   ├── blockTags.ts      # tags des blocs : normalisation, saisie, liste du projet, texte de recherche
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
 │   ├── store/
@@ -248,7 +249,7 @@ Graft/
 │   └── canvas/
 │       ├── GraftCanvas.tsx   # <ReactFlow> : nœuds, liens, menus contextuels, suppression clavier, drag→zone
 │       ├── EmptyCanvas.tsx   # aide sur une page vide
-│       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, BlockConnectors, RunHistoryModal, blockChrome, useEditableTitle
+│       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, BlockConnectors, RunHistoryModal, BlockTagsModal, blockChrome, useEditableTitle
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
 │       └── results/          # ResultTable, JsonTreeView, ChartView, PlanView/usePlan, useInnerScroll, clipboard
 └── src-tauri/                # backend Rust (Tauri)
@@ -607,6 +608,7 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
           "xCol": "name",
           "yCols": ["total"]
         },
+        "tags": ["perf", "v2.3"],          // tags normalisés (domain/blockTags) ; absent si aucun
         "emitToBlock": false,              // si true : résultat routé vers un bloc lié
         "linkedResultId": null,            // id du bloc résultat lié (si spawn)
         "width": 360,                      // dimensions persistées (NodeResizer)
@@ -700,6 +702,19 @@ composants restent inchangés). `commitActivePage` resynchronise cette copie dan
 `pages` avant chaque changement de page ou sauvegarde. Actions : `addPage`,
 `renamePage`, `deletePage` (garde au moins une page), `switchPage`. Barre
 d'onglets : `components/PageTabs.tsx`.
+
+### Tags des blocs
+
+`SqlBlockData.tags` (optionnel, enregistré dans le `.graft`) contient des
+étiquettes normalisées par `domain/blockTags.ts` : minuscules, sans `#`,
+espaces remplacés par des tirets, 32 caractères au plus. `setBlockTags` retire
+le champ quand la liste est vide. Le menu ⋯ → *Tags…* ouvre `BlockTagsModal`
+(saisie séparée par virgules ou espaces, suggestions = `collectTags` sur toutes
+les pages). Les tags s'affichent sous l'en-tête du bloc ; un clic appelle
+`uiSlice.filterBlocksByTag`, qui filtre la liste *Blocks* de la sidebar (et
+l'affiche si elle était masquée). Un filtre sur un tag absent de la page est
+ignoré, ce qui évite un état périmé après un changement de page ou de projet.
+La palette cherche les tags sous la forme `#tag` (`tagsSearchText`).
 
 ### Vues de résultat
 

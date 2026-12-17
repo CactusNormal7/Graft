@@ -25,6 +25,7 @@ import {
 } from "../domain/schemaTree";
 import { useGraftStore, type SqlNode } from "../store/useGraftStore";
 import { isSqlNode } from "../store/canvasModel";
+import { collectTags } from "../domain/blockTags";
 import { confirmDialog } from "../native";
 import type { BlockType, RoutineInfo, TableInfo } from "../types";
 import { insertIntoEditor } from "./editorRegistry";
@@ -192,6 +193,11 @@ export function Sidebar() {
   const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({});
   const [openSchemas, setOpenSchemas] = useState<Record<string, boolean>>({});
   const blocks = useMemo(() => nodes.filter(isSqlNode), [nodes]);
+  const blockTagFilter = useGraftStore((s) => s.blockTagFilter);
+  const pageTags = useMemo(() => collectTags(blocks.map((block) => block.data)), [blocks]);
+  // A filter on a tag this page does not use (left from another page or project) shows every block.
+  const activeTag = blockTagFilter !== null && pageTags.includes(blockTagFilter) ? blockTagFilter : null;
+  const visibleBlocks = activeTag ? blocks.filter((block) => block.data.tags?.includes(activeTag)) : blocks;
 
   const normalizedQuery = query.trim().toLowerCase();
   const visibleTables = useMemo(
@@ -327,9 +333,23 @@ export function Sidebar() {
           ))}
         </SidebarSection>
 
-        <SidebarSection title="Blocks" count={blocks.length}>
+        <SidebarSection title="Blocks" count={visibleBlocks.length}>
           {blocks.length === 0 && <p className="sidebar__empty">No blocks on this page.</p>}
-          {blocks.map((block) => (
+          {pageTags.length > 0 && (
+            <div className="sidebar-tags">
+              {pageTags.map((tag) => (
+                <button
+                  key={tag}
+                  className={`tag-chip${tag === activeTag ? " is-active" : ""}`}
+                  title={tag === activeTag ? "Show every block" : `Show only the blocks tagged #${tag}`}
+                  onClick={() => actions().filterBlocksByTag(tag === activeTag ? null : tag)}
+                >
+                  #{tag}
+                </button>
+              ))}
+            </div>
+          )}
+          {visibleBlocks.map((block) => (
             <button
               key={block.id}
               className={`sidebar-item${focusedBlockId === block.id ? " is-active" : ""}`}

@@ -36,6 +36,11 @@ export interface UiSlice {
   /** Show the links derived from the SQL (block B uses a table block A creates). */
   showDependencyLinks: boolean;
   toggleDependencyLinks: () => void;
+
+  /** Tag the sidebar's block list is narrowed to, if any. */
+  blockTagFilter: string | null;
+  /** Narrow the sidebar's block list to `tag` (null shows every block), showing the sidebar. */
+  filterBlocksByTag: (tag: string | null) => void;
 }
 
 const TOAST_DURATION_MS = { info: 3500, success: 3500, error: 8000 } as const;
@@ -104,5 +109,11 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     const showDependencyLinks = !get().showDependencyLinks;
     savePreferences({ showDependencyLinks, isSidebarVisible: get().isSidebarVisible });
     set({ showDependencyLinks });
+  },
+
+  blockTagFilter: null,
+  filterBlocksByTag: (tag) => {
+    if (tag !== null && !get().isSidebarVisible) get().toggleSidebar();
+    set({ blockTagFilter: tag });
   },
 });

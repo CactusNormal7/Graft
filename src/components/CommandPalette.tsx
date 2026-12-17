@@ -5,6 +5,7 @@ import { useGraftStore } from "../store/useGraftStore";
 import { isSqlNode } from "../store/canvasModel";
 import { pagesWithActiveCommitted } from "../store/projectSnapshot";
 import { containsAllWords, excerptAround, searchWords } from "../domain/textSearch";
+import { tagsSearchText } from "../domain/blockTags";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
 import { shortcutLabel } from "./shortcuts";
 
@@ -17,6 +18,8 @@ interface PaletteEntry {
   searchText?: string;
   /** Shown before the detail: the page of a block, when there are several. */
   context?: string;
+  /** A block's tags as `#perf #v2.3`, shown beside the label and searched. */
+  tags?: string;
   icon: ReactNode;
   run: () => void;
 }
@@ -106,6 +109,7 @@ function usePaletteEntries(): PaletteEntry[] {
         detail: sqlPreview(block.data.sql),
         context: hasSeveralPages ? page.name : undefined,
         searchText: block.data.sql,
+        tags: tagsSearchText(block.data.tags),
         icon: <span className={`type-dot type-dot--${block.data.blockType}`} />,
         run: () => {
           const showBlock = () => {
@@ -155,7 +159,7 @@ export function CommandPalette() {
     () =>
       entries.filter((entry) =>
         containsAllWords(
-          `${entry.label} ${entry.context ?? ""} ${entry.detail ?? ""} ${entry.searchText ?? ""} ${entry.section}`,
+          `${entry.label} ${entry.tags ?? ""} ${entry.context ?? ""} ${entry.detail ?? ""} ${entry.searchText ?? ""} ${entry.section}`,
           words,
         ),
       ),
@@ -218,6 +222,7 @@ export function CommandPalette() {
               >
                 <span className="palette__icon">{entry.icon}</span>
                 <span className="palette__label">{entry.label}</span>
+                {entry.tags && <span className="palette__tags">{entry.tags}</span>}
                 {detailOf(entry) && <span className="palette__detail">{detailOf(entry)}</span>}
               </button>
             </div>
