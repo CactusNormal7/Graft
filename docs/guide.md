@@ -122,14 +122,23 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    - **double-clic sur le titre** pour le renommer ;
    - le menu **⋯** regroupe toutes les actions : Run, *Run chain from here*,
      *Run up to here*, Duplicate, Rename, *Save as favorite…*, *Run history…*,
+     *Explain plan*,
      *Show result in a separate block*, génération d'INSERT, Delete. Le même
      menu s'ouvre au **clic droit** sur le bloc.
    - **Run history…** liste les exécutions du bloc depuis l'ouverture du projet
      (20 dernières) : heure, résultat (lignes, durée ou erreur) et SQL exécuté.
      *Restore SQL* remet une ancienne version dans le bloc. L'historique n'est
      pas enregistré dans le fichier.
+   - **Explain plan** ouvre à droite un bloc « Plan · … » qui montre comment la
+     base exécuterait la requête, sans l'exécuter. Sur PostgreSQL et SQLite le
+     plan s'affiche en arbre : chaque étape avec ses lignes estimées (et, sur
+     PostgreSQL, son coût et sa part du coût total) ; les lectures complètes
+     d'une table sont surlignées en orange, c'est souvent là qu'il manque un
+     index. Seule la première instruction du bloc est expliquée. Sur MySQL, le
+     plan reste un tableau.
 5. **Résultats** : sous l'éditeur, avec trois vues au choix (**Table**, **JSON
-   tree** pour les données imbriquées, **Chart**). Les résultats peuvent aussi
+   tree** pour les données imbriquées, **Chart**, et **Plan** quand le résultat
+   est un plan d'exécution). Les résultats peuvent aussi
    vivre dans un **bloc résultat séparé**, relié au bloc source par un lien
    « résultat » et déplaçable librement.
    - La table est triable, paginée, avec des colonnes redimensionnables.

@@ -9,6 +9,7 @@ import {
   Circle,
   Clock3,
   LoaderCircle,
+  Network,
   Table2,
   XCircle,
   type LucideIcon,
@@ -66,10 +67,20 @@ const RESULT_VIEWS: { view: ResultView; label: string; Icon: LucideIcon }[] = [
   { view: "chart", label: "Chart", Icon: BarChart3 },
 ];
 
-export function ResultViewSwitcher({ view, onChange }: { view: ResultView; onChange: (view: ResultView) => void }) {
+const PLAN_VIEW = { view: "plan" as const, label: "Query plan", Icon: Network };
+
+interface ResultViewSwitcherProps {
+  view: ResultView;
+  onChange: (view: ResultView) => void;
+  /** The result is a query plan: offer the plan view. */
+  hasPlan: boolean;
+}
+
+export function ResultViewSwitcher({ view, onChange, hasPlan }: ResultViewSwitcherProps) {
+  const views = hasPlan ? [PLAN_VIEW, ...RESULT_VIEWS] : RESULT_VIEWS;
   return (
     <div className="segmented nodrag" role="tablist" aria-label="Result view">
-      {RESULT_VIEWS.map(({ view: option, label, Icon }) => (
+      {views.map(({ view: option, label, Icon }) => (
         <button
           key={option}
           role="tab"

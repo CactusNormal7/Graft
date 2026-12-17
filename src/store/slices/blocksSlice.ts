@@ -4,12 +4,14 @@
  */
 import { applyNodeChanges, type NodeChange } from "@xyflow/react";
 import { quoteTableName } from "../../domain/sqlFormat";
+import { canDrawPlan, explainStatement } from "../../domain/explainPlan";
 import { sqlDialectOf } from "../projectSnapshot";
 import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
 import type { SliceCreator } from "../graftState";
 import {
   BLOCK_SIZE,
   DEFAULT_SQL,
+  absolutePosition,
   GROUP_COLORS,
   GROUP_SIZE,
   createId,
@@ -51,6 +53,9 @@ export interface BlocksSlice {
   resizeNode: (id: string, width: number, height: number) => void;
   toggleCollapse: (id: string) => void;
   duplicateBlock: (id: string) => void;
+  /** Open the block's query plan in a new block beside it and run it.
+   *  EXPLAIN only plans: the block's statement is not executed. */
+  explainBlock: (id: string) => string | null;
   /** Remove nodes with their cascades: a SQL block takes its result block
    *  along, a group releases its children, links to removed nodes vanish. */
   deleteNodes: (ids: string[]) => void;
@@ -65,6 +70,9 @@ export interface BlocksSlice {
 
 const SELECT_PREVIEW_LIMIT = 100;
 const DUPLICATE_OFFSET = 40;
+const PLAN_BLOCK_GAP = 60;
+/** Taller than a default block: the plan tree needs room under the EXPLAIN text. */
+const PLAN_BLOCK_SIZE = { width: BLOCK_SIZE.width, height: 560 };
 
 function capitalize(word: string): string {
   return word.charAt(0).toUpperCase() + word.slice(1);
@@ -174,6 +182,23 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
           };
         }),
       }),
+
+    explainBlock: (id) => {
+      const nodes = get().nodes;
+      const source = nodes.find((node) => node.id === id);
+      if (!source || !isSqlNode(source)) return null;
+      const dialect = sqlDialectOf(get());
+      const sourcePosition = absolutePosition(source, nodes);
+      const sourceWidth = source.width ?? source.data.width ?? BLOCK_SIZE.width;
+      const planId = get().openSqlBlock(
+        { title: `Plan · ${source.data.title}`, blockType: "query", sql: explainStatement(source.data.sql, dialect) },
+        { x: sourcePosition.x + sourceWidth + PLAN_BLOCK_GAP, y: sourcePosition.y },
+      );
+      get().resizeNode(planId, PLAN_BLOCK_SIZE.width, PLAN_BLOCK_SIZE.height);
+      if (canDrawPlan(dialect)) get().setResultView(planId, "plan");
+      void get().runBlock(planId);
+      return planId;
+    },
 
     duplicateBlock: (id) => {
       const source = get().nodes.find((node) => node.id === id);

@@ -326,6 +326,23 @@ describe("run history", () => {
   });
 });
 
+describe("query plan", () => {
+  it("opens an EXPLAIN of the block beside it and runs only the plan", async () => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "SELECT * FROM users;");
+    store.getState().explainBlock(id);
+    await vi.waitFor(() => expect(executedSql).toContain("EXPLAIN QUERY PLAN SELECT * FROM users"));
+
+    const nodes = store.getState().nodes;
+    const source = nodes.find((node) => node.id === id)!;
+    const plan = nodes[nodes.length - 1];
+    expect(plan.data.title).toMatch(/^Plan · /);
+    expect(plan.position.x).toBeGreaterThan(source.position.x);
+    expect(executedSql).not.toContain("SELECT * FROM users;");
+    expect(store.getState().edges.some((edge) => edge.source === id || edge.target === id)).toBe(false);
+  });
+});
+
 describe("SQL errors", () => {
   const addFailingBlock = (sql: string) => {
     const id = store.getState().addBlock("query");

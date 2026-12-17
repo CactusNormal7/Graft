@@ -6,6 +6,7 @@ import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
 import { rowToObject } from "../../domain/resultShape";
 import { normalizeResultView, type ChartConfig } from "../../types";
 import { ResultTable } from "../results/ResultTable";
+import { usePlan } from "../results/usePlan";
 import { useInnerScroll } from "../results/useInnerScroll";
 import { PassiveAnchors } from "./BlockConnectors";
 import { ResultFooter, ResultViewSwitcher, StatusPill } from "./blockChrome";
@@ -18,6 +19,7 @@ export function ResultBlockNode({ id, data, selected }: NodeProps<ResultNode>) {
   const actions = useGraftStore.getState;
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const resultView = normalizeResultView(data.resultView);
+  const hasPlan = usePlan(data.result) !== null;
   const resultScrollRef = useInnerScroll<HTMLDivElement>(selected === true);
   const hasRows = (data.result?.rows.length ?? 0) > 0;
 
@@ -100,7 +102,11 @@ export function ResultBlockNode({ id, data, selected }: NodeProps<ResultNode>) {
         <StatusPill status={data.status} />
         <div className="block-header__actions nodrag">
           {data.result && data.result.columns.length > 0 && (
-            <ResultViewSwitcher view={resultView} onChange={(view) => actions().setResultView(id, view)} />
+            <ResultViewSwitcher
+              view={resultView}
+              onChange={(view) => actions().setResultView(id, view)}
+              hasPlan={hasPlan}
+            />
           )}
           <button
             className="icon-button icon-button--sm"

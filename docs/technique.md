@@ -200,6 +200,7 @@ Graft/
 │   │   ├── schemaTree.ts     # regroupement des tables par schéma pour la sidebar
 │   │   ├── runHistory.ts     # historique des exécutions d'un bloc (20 dernières, session seulement)
 │   │   ├── textSearch.ts     # recherche par mots (palette) et extrait autour de la correspondance
+│   │   ├── explainPlan.ts    # instruction EXPLAIN par moteur et plan d'exécution remis en arbre
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
 │   ├── store/
@@ -249,7 +250,7 @@ Graft/
 │       ├── EmptyCanvas.tsx   # aide sur une page vide
 │       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, BlockConnectors, RunHistoryModal, blockChrome, useEditableTitle
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
-│       └── results/          # ResultTable, JsonTreeView, ChartView, useInnerScroll, clipboard
+│       └── results/          # ResultTable, JsonTreeView, ChartView, PlanView/usePlan, useInnerScroll, clipboard
 └── src-tauri/                # backend Rust (Tauri)
     ├── Cargo.toml            # deps Rust (tauri, sqlx, tokio, plugins)
     ├── tauri.conf.json       # config app (fenêtre, bundle, identifier)
@@ -702,7 +703,7 @@ d'onglets : `components/PageTabs.tsx`.
 
 ### Vues de résultat
 
-Trois modes disponibles pour un bloc SQL (`normalizeResultView` mappe les
+Quatre modes disponibles pour un bloc SQL (`normalizeResultView` mappe les
 anciennes valeurs `records`/`nested` vers `json`) :
 
 - **`table`** — feuille de calcul classique, avec numéros de ligne.
@@ -720,6 +721,23 @@ anciennes valeurs `records`/`nested` vers `json`) :
   Les couleurs viennent des tokens `--chart-1..8` (palette catégorielle validée
   CVD via le skill dataviz, déclinée clair/sombre), lus au rendu pour suivre le
   thème. La vue chart ignore la pagination (elle trace tout le résultat).
+- **`plan`** — un **plan d'exécution en arbre** (`PlanView.tsx`), proposé
+  seulement quand `usePlan` reconnaît un plan dans le résultat
+  (`domain/explainPlan.ts` → `parsePlan`). PostgreSQL : le document de
+  `EXPLAIN (FORMAT JSON)`, avec lignes et coût estimés, une barre de part du
+  coût total et les conditions utiles (*Index Cond*, *Filter*, *Sort Key*…).
+  SQLite : les lignes `id / parent / detail` de `EXPLAIN QUERY PLAN`, remises en
+  arbre. Les parcours complets de table (`Seq Scan`, `SCAN x`) sont signalés
+  (`isFullScan`). MySQL garde la vue table : son format JSON diffère entre
+  MySQL et MariaDB.
+
+**Plan d'exécution** — `blocksSlice.explainBlock(id)` (menu ⋯ → *Explain plan*)
+ouvre un bloc « Plan · <titre> » à droite de la source, plus haut qu'un bloc par
+défaut, en vue `plan`, et l'exécute. `explainStatement` n'explique que la
+**première instruction** (`firstStatement`, qui ignore commentaires et `;` entre
+guillemets) : envoyer un script entier ferait réellement exécuter les
+instructions suivantes. Sans `ANALYZE`, rien n'est exécuté. Le bloc plan n'a
+aucun lien d'exécution, il ne s'exécute donc jamais dans une chaîne.
 
 **Ré-imbrication (vue `json`)** — `detectNestedShape` reconstruit un document
 relationnel à partir des lignes plates d'un `JOIN` par **détection automatique**,

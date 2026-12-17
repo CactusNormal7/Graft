@@ -7,6 +7,8 @@ import { useGraftStore } from "../../store/useGraftStore";
 import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
 import { ChartView } from "./ChartView";
 import { JsonTreeView } from "./JsonTreeView";
+import { PlanView } from "./PlanView";
+import { usePlan } from "./usePlan";
 import { copyToClipboard as copy } from "./clipboard";
 import {
   buildNestedGroups,
@@ -101,6 +103,8 @@ export const ResultTable = memo(function ResultTable({
     return { shape, groups: buildNestedGroups(result, shape) };
   }, [result, view]);
 
+  const plan = usePlan(result);
+  const isPlan = view === "plan" && plan !== null;
   const isChart = view === "chart";
   const isJson = view === "json";
   const total = isChart
@@ -151,6 +155,7 @@ export const ResultTable = memo(function ResultTable({
   }, [isJson, nested, result, start, end]);
 
   const body = (() => {
+    if (isPlan) return <PlanView plan={plan} />;
     if (isChart) {
       return (
         <ChartView
@@ -177,7 +182,7 @@ export const ResultTable = memo(function ResultTable({
   // whenever the chosen page size splits the result (a smaller size picked on
   // a previous, larger result must not hide rows). Never in chart view, which
   // plots the whole result.
-  const showPager = !isChart && (total > DEFAULT_PAGE_SIZE || pageCount > 1);
+  const showPager = !isChart && !isPlan && (total > DEFAULT_PAGE_SIZE || pageCount > 1);
 
   return (
     <div className="result-view">

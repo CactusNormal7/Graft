@@ -37,14 +37,15 @@ export type ExecStatus = "idle" | "queued" | "running" | "success" | "error";
  *              relational document (parent object + child array); otherwise it's
  *              the flat array of `{ column: value }` row objects.
  *  - "chart" : plot the result — one X column, one or more Y series
+ *  - "plan"  : a query plan (EXPLAIN) drawn as a tree
  *
  * (Legacy "records"/"nested" values in old files are normalized to "json".)
  */
-export type ResultView = "table" | "json" | "chart";
+export type ResultView = "table" | "json" | "chart" | "plan";
 
 /** Map any stored value (incl. legacy "records"/"nested") to a valid view. */
 export function normalizeResultView(v: unknown): ResultView {
-  if (v === "table" || v === "chart") return v;
+  if (v === "table" || v === "chart" || v === "plan") return v;
   if (v == null) return "table";
   return "json";
 }

@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { NodeResizer, type NodeProps } from "@xyflow/react";
+import { NodeResizer, useReactFlow, type NodeProps } from "@xyflow/react";
 import {
   ArrowDownToLine,
   ChevronDown,
@@ -13,6 +13,7 @@ import {
   PanelRight,
   Pencil,
   History,
+  Network,
   Play,
   Square,
   Star,
@@ -28,6 +29,7 @@ import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
 import { TextPrompt } from "../../components/ui/TextPrompt";
 import { shortcutLabel } from "../../components/shortcuts";
 import { ResultTable } from "../results/ResultTable";
+import { usePlan } from "../results/usePlan";
 import { useInnerScroll } from "../results/useInnerScroll";
 import { normalizeResultView, type ChartConfig } from "../../types";
 import { BlockConnectors } from "./BlockConnectors";
@@ -44,6 +46,7 @@ import { useEditableTitle } from "./useEditableTitle";
 
 const MIN_SIZE = { width: 320, height: 160 };
 const MENU_ICON_SIZE = 14;
+const PLAN_REVEAL = { duration: 300, maxZoom: 1, padding: 0.15 };
 
 type MenuAnchor = { x: number; y: number; kind: "block" | "type" };
 
@@ -64,11 +67,20 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
     s.edges.some((edge) => edge.target === id && edge.data?.kind === "flow"),
   );
   const actions = useGraftStore.getState;
+  const { fitView } = useReactFlow();
+
+  const openPlan = () => {
+    const planId = actions().explainBlock(id);
+    if (!planId) return;
+    // The plan block is measured on the next frame; fitting before that would ignore its size.
+    requestAnimationFrame(() => void fitView({ nodes: [{ id }, { id: planId }], ...PLAN_REVEAL }));
+  };
 
   const isCollapsed = data.collapsed === true;
   const isResultSeparate = data.emitToBlock === true;
   const isBusy = data.status === "running" || data.status === "queued";
   const resultView = normalizeResultView(data.resultView);
+  const hasPlan = usePlan(data.result) !== null;
   const hasInlineResult = !isResultSeparate && data.status === "success" && data.result !== null;
   const hasResultRows = (data.result?.rows.length ?? 0) > 0 || data.linkedResultId != null;
 
@@ -105,6 +117,12 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
       hint: "Run every block linked before this one, then this one",
       disabled: !hasLinksBefore,
       onClick: () => void actions().runUpTo(id),
+    },
+    {
+      label: "Explain plan",
+      icon: <Network size={MENU_ICON_SIZE} />,
+      hint: "Show how the database would run it, in a new block (nothing is executed)",
+      onClick: openPlan,
     },
     { separator: true },
     { label: "Rename", icon: <Pencil size={MENU_ICON_SIZE} />, onClick: title.startEditing },
@@ -275,7 +293,11 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
           {data.result.columns.length > 0 && (
             <div className="block-result" ref={resultScrollRef}>
               <div className="block-result__toolbar nodrag">
-                <ResultViewSwitcher view={resultView} onChange={(view) => actions().setResultView(id, view)} />
+                <ResultViewSwitcher
+                  view={resultView}
+                  onChange={(view) => actions().setResultView(id, view)}
+                  hasPlan={hasPlan}
+                />
               </div>
               <ResultTable
                 result={data.result}
