@@ -39,6 +39,7 @@ export function MenuCommandBridge() {
     "file.project_settings": () => store().setProjectSettingsOpen(true),
     "file.close_project": () => void store().closeProject(),
     "edit.command_palette": () => store().setPaletteOpen(!store().isPaletteOpen),
+    "edit.replace_in_blocks": () => store().setReplaceInBlocksOpen(true),
     "view.zoom_in": () => void zoomIn({ duration: ZOOM_DURATION_MS }),
     "view.zoom_out": () => void zoomOut({ duration: ZOOM_DURATION_MS }),
     "view.fit_to_screen": () => void fitView({ duration: FIT_DURATION_MS }),

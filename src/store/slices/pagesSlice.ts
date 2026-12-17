@@ -8,6 +8,7 @@ import { TABLE_NODE_WIDTH, layoutSchemaDiagram } from "../../domain/schemaDiagra
 import type { SliceCreator } from "../graftState";
 import { createId, isResultNode, isSqlNode, type AnyNode, type Page, type TableNode } from "../canvasModel";
 import { pagesWithActiveCommitted } from "../projectSnapshot";
+import { countMatches, replaceMatches, type TextQuery } from "../../domain/textReplace";
 
 export interface PagesSlice {
   pages: Page[];
@@ -19,6 +20,24 @@ export interface PagesSlice {
   switchPage: (id: string) => void;
   /** A new page drawing every table of the database, joined by its foreign keys. */
   openSchemaDiagram: () => void;
+  /** Replace `query` in the SQL of every block of every page. */
+  replaceInAllBlocks: (query: TextQuery, replacement: string) => BlockMatchCount;
+}
+
+export interface BlockMatchCount {
+  matchCount: number;
+  blockCount: number;
+}
+
+/** How often `query` occurs in the SQL of the project's blocks, all pages included. */
+export function countMatchesInBlocks(pages: Page[], query: TextQuery): BlockMatchCount {
+  const counts = pages.flatMap((page) =>
+    page.nodes.filter(isSqlNode).map((block) => countMatches(block.data.sql, query)),
+  );
+  return {
+    matchCount: counts.reduce((total, count) => total + count, 0),
+    blockCount: counts.filter((count) => count > 0).length,
+  };
 }
 
 const SCHEMA_DIAGRAM_PAGE_NAME = "Schema diagram";
@@ -115,6 +134,26 @@ export const createPagesSlice: SliceCreator<PagesSlice> = (set, get) => {
       const pages = pagesWithActiveCommitted(state);
       const target = pages.find((page) => page.id === id);
       if (target) openPage(pages, target);
+    },
+
+    replaceInAllBlocks: (query, replacement) => {
+      const state = get();
+      const pages = pagesWithActiveCommitted(state);
+      const counted = countMatchesInBlocks(pages, query);
+      if (counted.matchCount === 0) return counted;
+
+      const replacePage = (page: Page): Page => ({
+        ...page,
+        nodes: page.nodes.map((node) =>
+          isSqlNode(node) && countMatches(node.data.sql, query) > 0
+            ? { ...node, data: { ...node.data, sql: replaceMatches(node.data.sql, query, replacement) } }
+            : node,
+        ),
+      });
+      const replacedPages = pages.map(replacePage);
+      const activePage = replacedPages.find((page) => page.id === state.activePageId);
+      set({ pages: replacedPages, ...(activePage ? { nodes: activePage.nodes } : {}) });
+      return counted;
     },
   };
 };

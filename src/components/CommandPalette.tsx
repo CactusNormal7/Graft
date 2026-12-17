@@ -12,6 +12,7 @@ import {
   Link2,
   Network,
   PanelLeft,
+  Replace,
   Play,
   RotateCcw,
   Save,
@@ -91,6 +92,14 @@ function usePaletteEntries(): PaletteEntry[] {
         run: openSchemaDiagram,
       },
       { id: "run-all", section: "Commands", label: "Run all blocks", detail: shortcutLabel("Shift+Mod+R"), icon: <Play size={ICON_SIZE} />, run: () => void actions().runAll() },
+      {
+        id: "replace-in-blocks",
+        section: "Commands",
+        label: "Replace in all blocks…",
+        detail: "every page",
+        icon: <Replace size={ICON_SIZE} />,
+        run: () => actions().setReplaceInBlocksOpen(true),
+      },
       {
         id: "toggle-dependencies",
         section: "Commands",

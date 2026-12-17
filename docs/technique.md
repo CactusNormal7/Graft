@@ -225,6 +225,7 @@ Graft/
 │   │   ├── schemaTree.ts     # regroupement des tables par schéma pour la sidebar
 │   │   ├── runHistory.ts     # historique des exécutions d'un bloc (20 dernières, session seulement)
 │   │   ├── textSearch.ts     # recherche par mots (palette) et extrait autour de la correspondance
+│   │   ├── textReplace.ts    # chercher / remplacer du texte littéral (casse, mots entiers)
 │   │   ├── sqlStatements.ts  # découpage d'un script en instructions, détection des écritures (garde production)
 │   │   ├── explainPlan.ts    # instruction EXPLAIN par moteur et plan d'exécution remis en arbre
 │   │   ├── blockTags.ts      # tags des blocs : normalisation, saisie, liste du projet, texte de recherche
@@ -268,6 +269,7 @@ Graft/
 │   │   ├── CommandPalette.tsx       # ⌘K : commandes, recherche plein texte dans le SQL de tous les blocs (toutes pages), favoris
 │   │   ├── NewProjectModal.tsx      # création : nom, dossier, base nouvelle/existante, canvas d'exemple
 │   │   ├── ProjectSettingsModal.tsx # renommer, voir/changer la base, fermer le projet
+│   │   ├── ReplaceInBlocksModal.tsx # chercher / remplacer dans le SQL de tous les blocs (pagesSlice.replaceInAllBlocks)
 │   │   ├── Toasts.tsx        # notifications non bloquantes (remplacent alert())
 │   │   ├── MenuCommandBridge.tsx # exécute les commandes de la barre de menus native
 │   │   ├── SqlEditor.tsx     # CodeMirror 6 : dialecte du moteur, autocomplétion schéma, ⌘↵ / ⇧⌘↵

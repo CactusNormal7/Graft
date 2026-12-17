@@ -22,6 +22,10 @@ export interface UiSlice {
   isProjectSettingsOpen: boolean;
   setProjectSettingsOpen: (isOpen: boolean) => void;
 
+  /** Find and replace across the SQL of every block. */
+  isReplaceInBlocksOpen: boolean;
+  setReplaceInBlocksOpen: (isOpen: boolean) => void;
+
   /** The new-project modal, opened from the home screen or File > New Project. */
   isNewProjectOpen: boolean;
   setNewProjectOpen: (isOpen: boolean) => void;
@@ -96,6 +100,9 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
 
   isProjectSettingsOpen: false,
   setProjectSettingsOpen: (isOpen) => set({ isProjectSettingsOpen: isOpen }),
+
+  isReplaceInBlocksOpen: false,
+  setReplaceInBlocksOpen: (isOpen) => set({ isReplaceInBlocksOpen: isOpen }),
 
   isNewProjectOpen: false,
   setNewProjectOpen: (isOpen) => set({ isNewProjectOpen: isOpen }),

@@ -7,6 +7,7 @@ import { StatusBar } from "./components/StatusBar";
 import { PageTabs } from "./components/PageTabs";
 import { CommandPalette } from "./components/CommandPalette";
 import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
+import { ReplaceInBlocksModal } from "./components/ReplaceInBlocksModal";
 import { Toasts } from "./components/Toasts";
 import { MenuCommandBridge } from "./components/MenuCommandBridge";
 import { GraftCanvas } from "./canvas/GraftCanvas";
@@ -39,6 +40,7 @@ function ProjectWorkspace({ isSidebarVisible }: { isSidebarVisible: boolean }) {
       <StatusBar />
       <CommandPalette />
       <ProjectSettingsModal />
+      <ReplaceInBlocksModal />
       <Toasts />
     </div>
   );

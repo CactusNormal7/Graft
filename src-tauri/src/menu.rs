@@ -54,6 +54,11 @@ const COMMAND_PALETTE: Command = command(
     "Command Palette…",
     Some("CmdOrCtrl+K"),
 );
+const REPLACE_IN_BLOCKS: Command = command(
+    "edit.replace_in_blocks",
+    "Replace in All Blocks…",
+    Some("CmdOrCtrl+Shift+H"),
+);
 const ZOOM_IN: Command = command("view.zoom_in", "Zoom In", Some("CmdOrCtrl+="));
 const ZOOM_OUT: Command = command("view.zoom_out", "Zoom Out", Some("CmdOrCtrl+-"));
 const FIT_TO_SCREEN: Command = command("view.fit_to_screen", "Fit to Screen", Some("CmdOrCtrl+0"));
@@ -125,7 +130,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         } else {
             menu
         };
-        menu.item(&item(app, &COMMAND_PALETTE)?).build()?
+        menu.item(&item(app, &COMMAND_PALETTE)?)
+            .item(&item(app, &REPLACE_IN_BLOCKS)?)
+            .build()?
     };
 
     let view_menu = SubmenuBuilder::new(app, "View")

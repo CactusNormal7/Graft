@@ -178,6 +178,26 @@ describe("auto-save", () => {
   });
 });
 
+describe("replace in all blocks", () => {
+  it("replaces in every page and reports what changed", () => {
+    const first = store.getState().addBlock("query");
+    store.getState().updateSql(first, "SELECT * FROM users JOIN users_archive USING (id)");
+    store.getState().addPage();
+    const second = store.getState().addBlock("query");
+    store.getState().updateSql(second, "DELETE FROM Users");
+
+    const query = { text: "users", isCaseSensitive: false, isWholeWord: true };
+    expect(store.getState().replaceInAllBlocks(query, "accounts")).toEqual({ matchCount: 2, blockCount: 2 });
+
+    const allSql = store
+      .getState()
+      .pages.flatMap((page) => (page.id === store.getState().activePageId ? store.getState().nodes : page.nodes))
+      .map((node) => (node.data as { sql?: string }).sql)
+      .filter(Boolean);
+    expect(allSql).toEqual(["SELECT * FROM accounts JOIN users_archive USING (id)", "DELETE FROM accounts"]);
+  });
+});
+
 describe("placing new nodes", () => {
   it("never drops a new block or note on top of another", () => {
     const spot = { x: 400, y: 300 };

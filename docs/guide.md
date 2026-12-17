@@ -328,7 +328,7 @@ de la fenêtre sur Windows.
 
 - **File** : New Project…, Open…, Save, Import .sql or .json…, Export Page as
   SQL… / as Markdown…, Project Settings…, Close Project (et Quit sous Windows).
-- **Edit** : Annuler, Couper, Copier, Coller (macOS) et la palette de commandes.
+- **Edit** : Annuler, Couper, Copier, Coller (macOS) la palette de commandes et *Replace in All Blocks…*.
 - **View** : zoom, ajuster à l'écran, afficher / masquer la sidebar et les
   dépendances détectées.
 - **Block** : nouveau bloc requête, nouvelle zone, nouvelle note, diagramme du schéma, exécuter tous les blocs,
@@ -346,6 +346,15 @@ recherche porte sur le titre **et tout le SQL** de chaque bloc : tape
 soient dans le script, ou `#perf` pour les blocs portant ce tag. Le résultat montre le passage qui correspond et la page
 du bloc ; le choisir ouvre la page et centre le bloc. ↑/↓ pour naviguer, ↵
 pour valider, Échap pour fermer.
+
+### Remplacer dans tous les blocs (⇧⌘H / Shift+Ctrl+H)
+Pour renommer une table ou une colonne partout : *Replace in all blocks…*
+(palette ou menu *Edit*). Tape le texte à chercher et son remplaçant ; le
+compteur indique combien d'occurrences et de blocs seront touchés, sur **toutes
+les pages**. *Whole words only* évite de toucher `users_archive` en renommant
+`users` ; *Match case* tient compte de la casse. Le texte est pris tel quel (pas
+d'expression régulière). Le remplacement modifie le SQL des blocs, rien n'est
+exécuté.
 
 ### Blocs favoris & sous-requêtes (`{{nom}}`)
 - **Enregistrer un favori** : menu ⋯ (ou clic droit) d'un bloc → **« Save as favorite… »**,
@@ -418,6 +427,7 @@ d'exécuter.
 | Nouveau projet / Ouvrir | ⌘N / ⌘O | Ctrl+N / Ctrl+O |
 | Réglages du projet | ⌘, | Ctrl+, |
 | Palette de commandes | ⌘K | Ctrl+K |
+| Remplacer dans tous les blocs | ⇧⌘H | Shift+Ctrl+H |
 | Nouveau bloc requête (au centre) | ⇧⌘N | Shift+Ctrl+N |
 | Zoom avant / arrière / ajuster | ⌘= / ⌘- / ⌘0 | Ctrl+= / Ctrl+- / Ctrl+0 |
 | Afficher / masquer la sidebar | ⌘B | Ctrl+B |
