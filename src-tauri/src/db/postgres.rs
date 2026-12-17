@@ -278,9 +278,12 @@ async fn read_routines(connection: &mut PgConnection) -> Result<Vec<RoutineInfo>
         .collect())
 }
 
+/// Name, schema, kind, row estimate and (for a view) its definition.
+type RelationRow = (String, String, String, Option<i64>, Option<String>);
+
 async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
     // reltuples is -1 until the table is first analyzed (PostgreSQL 14+).
-    let relations: Vec<(String, String, String, Option<i64>, Option<String>)> = sqlx::query_as(&format!(
+    let relations: Vec<RelationRow> = sqlx::query_as(&format!(
         "SELECT {RELATION_NAME}, n.nspname::text, \
                 CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END, \
                 CASE WHEN c.relkind IN ('r', 'p') AND c.reltuples >= 0 THEN c.reltuples::bigint END, \
