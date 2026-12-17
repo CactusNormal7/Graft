@@ -33,6 +33,7 @@ import {
 } from "../savedConnections";
 import { buildSampleCanvas } from "../sampleCanvas";
 import { describeSchemaChanges, diffSchemas, hasSchemaChanges, summarizeSchemaChanges } from "../../domain/schemaChanges";
+import { compareSchemas } from "../../domain/schemaCompare";
 import {
   confirmDiscardChanges,
   markProjectSaved,
@@ -113,6 +114,14 @@ export interface ProjectSlice {
    *  `reportChangesSince`, a toast tells what changed since that schema. */
   refreshSchema: (options?: { mayCreateDatabase?: boolean; reportChangesSince?: DbSchema }) => Promise<void>;
   saveProject: () => Promise<void>;
+  /** Compare this database's schema with `other`'s (same engine), named
+   *  `otherLabel`: a note with the differences, or a toast when there are
+   *  none. Resolves to the note's id, or null. */
+  compareSchemaWith: (
+    other: DbConnection,
+    otherLabel: string,
+    position?: { x: number; y: number },
+  ) => Promise<string | null>;
 }
 
 function flattenSchema(dbSchema: DbSchema): Record<string, string[]> {
@@ -379,6 +388,33 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
           connection.engine === "sqlite" ? "Could not read the database schema." : "Could not connect to the database.";
         get().notify("error", message, String(error));
       }
+    },
+
+    compareSchemaWith: async (other, otherLabel, position) => {
+      const { connection } = get();
+      if (!connection) {
+        get().notify("info", "Link a database to this project first.");
+        return null;
+      }
+      if (other.engine !== connection.engine) {
+        get().notify("info", "Compare with a database of the same engine.");
+        return null;
+      }
+      let otherTables: DbSchema;
+      try {
+        await get().refreshSchema();
+        otherTables = (await introspectSchema(other)).tables;
+      } catch (error) {
+        get().notify("error", `Could not read the schema of ${otherLabel}.`, String(error));
+        return null;
+      }
+      const { isIdentical, report } = compareSchemas(get().dbSchema, otherTables, otherLabel);
+      if (isIdentical) {
+        get().notify("success", `Same schema as ${otherLabel}.`);
+        return null;
+      }
+      get().notify("info", `The schema differs from ${otherLabel}: the differences are in a note.`);
+      return get().addNote(position, report);
     },
 
     saveProject: async () => {

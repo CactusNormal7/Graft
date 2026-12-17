@@ -14,6 +14,9 @@ let failure: unknown = new Error("boom");
 let sessionResets = 0;
 let isInTransaction: boolean | null = false;
 let introspectedTables: unknown[] = [];
+/** What `/tmp/other.db` answers, for schema comparisons. */
+const OTHER_DATABASE = "/tmp/other.db";
+let otherIntrospectedTables: unknown[] = [];
 const TWO_RESULTS_SCRIPT = "SELECT count(*) AS total FROM t; SELECT 1 AS x";
 
 const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
@@ -27,7 +30,10 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
     case "path_exists":
       return existingDatabases.has(args!.path as string);
     case "introspect_schema":
-      return { tables: introspectedTables, routines: [] };
+      return {
+        tables: (args!.connection as { path?: string }).path === OTHER_DATABASE ? otherIntrospectedTables : introspectedTables,
+        routines: [],
+      };
     case "create_project_paths":
       return { projectPath: `${args!.dir}/${args!.name}.graft`, dbPath: `${args!.dir}/${args!.name}.db` };
     case "cancel_query":
@@ -777,6 +783,27 @@ describe("page export", () => {
     pickExportFile.mockClear();
     await store.getState().exportActivePage("markdown");
     expect(pickExportFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("schema comparison", () => {
+  const table = (name: string) => ({ name, kind: "table", columns: [], foreign_keys: [] });
+
+  it("writes the differences with another database in a note", async () => {
+    introspectedTables = [table("orders"), table("audit")];
+    otherIntrospectedTables = [table("orders")];
+    const noteId = await store.getState().compareSchemaWith({ engine: "sqlite", path: OTHER_DATABASE }, "other.db");
+
+    const note = store.getState().nodes.find((node) => node.id === noteId)!;
+    expect((note.data as { text: string }).text).toContain("Tables only here: audit");
+  });
+
+  it("only tells when both schemas are the same", async () => {
+    introspectedTables = [table("orders")];
+    otherIntrospectedTables = [table("orders")];
+    const nodeCount = store.getState().nodes.length;
+    expect(await store.getState().compareSchemaWith({ engine: "sqlite", path: OTHER_DATABASE }, "other.db")).toBeNull();
+    expect(store.getState().nodes).toHaveLength(nodeCount);
   });
 });
 

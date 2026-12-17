@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BLOCK_SIZE, adjacentSqlBlock, createSqlNode, findClearSpot } from "./canvasModel";
+import { BLOCK_SIZE, NOTE_SIZE, adjacentSqlBlock, createSqlNode, findClearSpot, noteSizeForText } from "./canvasModel";
 
 const blockAt = (x: number, y: number) => createSqlNode({ x, y }, { title: "b", blockType: "query", sql: "" });
 
@@ -30,5 +30,17 @@ describe("adjacentSqlBlock", () => {
     expect(adjacentSqlBlock(nodes, null, "next")).toBe(topLeft);
     expect(adjacentSqlBlock(nodes, null, "previous")).toBe(below);
     expect(adjacentSqlBlock(nodes, below.id, "next")).toBeUndefined();
+  });
+});
+
+describe("noteSizeForText", () => {
+  it("keeps the default height for a short text and grows with long lines", () => {
+    expect(noteSizeForText("one line").height).toBe(NOTE_SIZE.height);
+    const long = noteSizeForText(Array.from({ length: 12 }, () => "x".repeat(150)).join("\n"));
+    expect(long.height).toBeGreaterThan(NOTE_SIZE.height);
+  });
+
+  it("caps the height: a longer report scrolls", () => {
+    expect(noteSizeForText("line\n".repeat(500)).height).toBe(520);
   });
 });

@@ -362,6 +362,16 @@ depuis l'explorateur (*Open definition*).
   **Double-clic sur son en-tête** ouvre un aperçu de ses lignes ; la corbeille
   la retire du canvas (la table reste dans la base).
 
+### Comparer le schéma avec une autre base
+Dans la palette, **Compare schema with …** compare le schéma de la base du
+projet avec celui d'une autre base du **même moteur** : une connexion
+enregistrée (PostgreSQL, MySQL) ou, pour SQLite, *Compare schema with a SQLite
+file…*. Les écarts sont écrits dans une **note** posée au centre de la vue :
+tables présentes d'un seul côté, et par table les colonnes, index et triggers
+d'un seul côté, ou les colonnes dont le type ou le `NOT NULL` diffère (« integer
+there, numeric here »). Si les deux schémas sont identiques, un message le dit.
+C'est un constat de dérive : rien n'est exécuté sur l'une ou l'autre base.
+
 ### Explorateur de schéma (sidebar)
 Les sections de la sidebar se replient individuellement ; ⌘B / Ctrl+B masque ou
 affiche toute la sidebar.

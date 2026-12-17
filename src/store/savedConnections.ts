@@ -5,6 +5,7 @@
  * keychain: an entry only carries the `credentialId` that points at one.
  */
 import {
+  describeConnection,
   isSameServerTarget,
   isServerConnection,
   type DbConnection,
@@ -94,6 +95,23 @@ export function withProductionFlag(
   );
   persistSavedConnections(next);
   return next;
+}
+
+/** The saved connections a project's schema can be compared with: same
+ *  engine, another database. */
+export function comparableSavedConnections(
+  connections: SavedConnection[],
+  current: DbConnection | null,
+): SavedConnection[] {
+  if (!isServerConnection(current)) return [];
+  return connections.filter(
+    (saved) => saved.connection.engine === current.engine && !isSameServerTarget(saved.connection, current),
+  );
+}
+
+/** What a saved connection is called in messages: its name, else its target. */
+export function savedConnectionLabel(saved: SavedConnection): string {
+  return saved.name ?? describeConnection(saved.connection);
 }
 
 /** True when `connection` targets a server the user marked as production. */

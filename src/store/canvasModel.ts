@@ -46,6 +46,26 @@ export const RESULT_BLOCK_SIZE = { width: 640, height: 360 } as const;
 export const GROUP_SIZE = { width: 480, height: 340 } as const;
 export const NOTE_SIZE = { width: 280, height: 180 } as const;
 
+/** A note opened with a written text (a report): wider, and tall enough for
+ *  its lines up to a cap, past which it scrolls. A rough estimate from the
+ *  note's 11 px font: at most 68 characters per line, 16.5 px per line. */
+const TEXT_NOTE_WIDTH = 480;
+const TEXT_NOTE_CHARACTERS_PER_LINE = 68;
+const TEXT_NOTE_LINE_HEIGHT = 16.5;
+const TEXT_NOTE_CHROME_HEIGHT = 48;
+const TEXT_NOTE_MAX_HEIGHT = 520;
+
+export function noteSizeForText(text: string): { width: number; height: number } {
+  const visualLines = text
+    .split("\n")
+    .reduce((count, line) => count + Math.max(1, Math.ceil(line.length / TEXT_NOTE_CHARACTERS_PER_LINE)), 0);
+  const height = TEXT_NOTE_CHROME_HEIGHT + visualLines * TEXT_NOTE_LINE_HEIGHT;
+  return {
+    width: TEXT_NOTE_WIDTH,
+    height: Math.round(Math.min(TEXT_NOTE_MAX_HEIGHT, Math.max(NOTE_SIZE.height, height))),
+  };
+}
+
 /** Horizontal gap between a SQL block and its spawned result block. */
 export const RESULT_BLOCK_OFFSET = 60;
 const GRID_GAP = 40;

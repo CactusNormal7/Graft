@@ -282,6 +282,7 @@ Graft/
 │   │   ├── formatSql.ts      # mise en forme du SQL d'un bloc (sql-formatter, références {{favori}} préservées)
 │   │   ├── schemaDiagram.ts  # diagramme du schéma : liens de clés étrangères et placement en colonnes
 │   │   ├── schemaDump.ts     # tout le schéma en un script SQL, tables triées par clés étrangères
+│   │   ├── schemaCompare.ts  # écarts entre le schéma du projet et celui d'une autre base (rapport texte)
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
 │   ├── store/
@@ -987,6 +988,17 @@ alors. `checks` vient de
 `pg_get_constraintdef` (PostgreSQL) et de `information_schema.CHECK_CONSTRAINTS`
 joint à `TABLE_CONSTRAINTS` (MySQL 8.0.16+, MariaDB ; un serveur plus ancien
 n'a pas cette table et donne une liste vide plutôt qu'une erreur).
+
+**Comparaison de schémas (`schemaCompare.ts`)** — `compareSchemaWith(autre,
+libellé, position)` (projectSlice) rafraîchit le schéma du projet, lit celui de
+l'autre base par `introspect_schema` (même moteur exigé ; le mot de passe d'une
+connexion enregistrée vient du trousseau via son `credentialId`), puis
+`compareSchemas(ici, là-bas, libellé)` réutilise `diffSchemas` (là-bas = avant,
+ici = après) et rédige un rapport texte. Avec des écarts, il est posé dans une
+note (`addNote(position, texte)`, taille estimée par `noteSizeForText`, plafonnée
+à 520 px) ; sinon un toast. Entrées de palette : une par connexion enregistrée
+comparable (`comparableSavedConnections` : même moteur, autre cible), plus
+*Compare schema with a SQLite file…* sur SQLite (`useCompareSchema`).
 
 **Schéma en SQL (`schemaDump.ts`)** — `addSchemaDumpBlock()` ouvre un bloc
 `script` (non exécuté) avec tout le schéma : les types énumérés PostgreSQL

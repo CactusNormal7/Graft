@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ServerConnection } from "../domain/connections";
 import {
+  comparableSavedConnections,
   findSavedConnection,
   isProductionConnection,
   withSavedConnection,
@@ -68,5 +69,13 @@ describe("saved connections", () => {
     expect(isProductionConnection(marked, appDatabase)).toBe(true);
     expect(isProductionConnection(marked, reportingDatabase)).toBe(false);
     expect(isProductionConnection(withProductionFlag(marked, saved[0].id, false), appDatabase)).toBe(false);
+  });
+
+  it("offers the other databases of the same engine for a schema comparison", () => {
+    const mysqlDatabase: ServerConnection = { ...appDatabase, engine: "mysql", port: 3306 };
+    const saved = [appDatabase, reportingDatabase, mysqlDatabase].reduce(withSavedConnection, []);
+    const comparable = comparableSavedConnections(saved, appDatabase);
+    expect(comparable.map((entry) => entry.connection.database)).toEqual(["reporting"]);
+    expect(comparableSavedConnections(saved, { engine: "sqlite", path: "/tmp/app.db" })).toEqual([]);
   });
 });

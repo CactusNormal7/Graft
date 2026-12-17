@@ -31,6 +31,7 @@ import {
   GROUP_COLORS,
   GROUP_SIZE,
   NOTE_SIZE,
+  noteSizeForText,
   createId,
   createLink,
   createSqlNode,
@@ -128,7 +129,8 @@ export interface BlocksSlice {
   /** Draw a table of the database on the page (once: an existing one is returned). */
   addTableNode: (table: string, position?: Position) => string;
   /** A free-text note on the canvas, to explain the blocks around it. */
-  addNote: (position?: Position) => string;
+  /** A note at `position`; with `text`, sized to show it. Returns its id. */
+  addNote: (position?: Position, text?: string) => string;
   updateNoteText: (id: string, text: string) => void;
   renameGroup: (id: string, title: string) => void;
   setGroupColor: (id: string, color: string) => void;
@@ -648,14 +650,15 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       return tableNode.id;
     },
 
-    addNote: (position) => {
+    addNote: (position, text = "") => {
+      const size = text ? noteSizeForText(text) : NOTE_SIZE;
       const note: NoteNode = {
         id: createId("note"),
         type: "note",
-        position: placeNewNode(position, NOTE_SIZE),
-        width: NOTE_SIZE.width,
-        height: NOTE_SIZE.height,
-        data: { text: "", width: NOTE_SIZE.width, height: NOTE_SIZE.height },
+        position: placeNewNode(position, size),
+        width: size.width,
+        height: size.height,
+        data: { text, width: size.width, height: size.height },
       };
       set({ nodes: [...get().nodes, note] });
       return note.id;

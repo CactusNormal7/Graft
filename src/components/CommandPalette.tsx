@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
 import { useOpenSchemaDump } from "./useOpenSchemaDump";
+import { useCompareSchema } from "./useCompareSchema";
+import { comparableSavedConnections, savedConnectionLabel } from "../store/savedConnections";
 import {
   AlignStartVertical,
   Boxes,
@@ -13,6 +15,7 @@ import {
   House,
   Link2,
   FileCode2,
+  GitCompare,
   Keyboard,
   Network,
   PanelLeft,
@@ -79,6 +82,9 @@ function usePaletteEntries(): PaletteEntry[] {
   const { fitView } = useReactFlow();
   const openSchemaDiagram = useOpenSchemaDiagram();
   const openSchemaDump = useOpenSchemaDump();
+  const { compareWith, compareWithSqliteFile } = useCompareSchema();
+  const connection = useGraftStore((s) => s.connection);
+  const savedConnections = useGraftStore((s) => s.savedConnections);
   const actions = useGraftStore.getState;
 
   // Pages are read through actions() below; `nodes`, `pages` and
@@ -121,6 +127,26 @@ function usePaletteEntries(): PaletteEntry[] {
         icon: <FileCode2 size={ICON_SIZE} />,
         run: openSchemaDump,
       },
+      ...comparableSavedConnections(savedConnections, connection).map((saved) => ({
+        id: `compare-schema-${saved.id}`,
+        section: "Commands" as const,
+        label: `Compare schema with ${savedConnectionLabel(saved)}`,
+        detail: "differences listed in a note",
+        icon: <GitCompare size={ICON_SIZE} />,
+        run: () => void compareWith(saved.connection, savedConnectionLabel(saved)),
+      })),
+      ...(connection?.engine === "sqlite"
+        ? [
+            {
+              id: "compare-schema-file",
+              section: "Commands" as const,
+              label: "Compare schema with a SQLite file…",
+              detail: "differences listed in a note",
+              icon: <GitCompare size={ICON_SIZE} />,
+              run: () => void compareWithSqliteFile(),
+            },
+          ]
+        : []),
       { id: "run-all", section: "Commands", label: "Run all blocks", detail: shortcutLabel("Shift+Mod+R"), icon: <Play size={ICON_SIZE} />, run: () => void actions().runAll() },
       {
         id: "run-pending-migrations",
@@ -328,7 +354,7 @@ function usePaletteEntries(): PaletteEntry[] {
     }));
 
     return [...transactionCommands, ...historyCommands, ...arrangementCommands, ...commands, ...blocks, ...notes, ...favorites];
-  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, canUndoCanvas, canRedoCanvas, isAutoSaveEnabled, fitView, openSchemaDiagram, openSchemaDump, actions]);
+  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, canUndoCanvas, canRedoCanvas, isAutoSaveEnabled, fitView, openSchemaDiagram, openSchemaDump, compareWith, compareWithSqliteFile, connection, savedConnections, actions]);
 }
 
 /** ⌘K / Ctrl+K: run a command, jump to a block, or use a favorite. */
