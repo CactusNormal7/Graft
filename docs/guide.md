@@ -379,7 +379,8 @@ affiche toute la sidebar.
   colonnes), `INSERT` (les colonnes à remplir, avec leur type), `UPDATE` et
   `DELETE` (filtrés sur la clé primaire ; tels quels ils ne touchent aucune
   ligne, `= NULL` ne correspondant à rien), et le `CREATE TABLE` reconstruit
-  depuis le schéma (colonnes, valeurs par défaut, clés, index ; sans `CHECK`).
+  depuis le schéma (colonnes, valeurs par défaut, clés, contraintes `CHECK`,
+  index ; sur SQLite, sans les `CHECK`, que SQLite ne liste pas).
   Chacun s'ouvre dans un nouveau bloc, sans être exécuté. *Find blocks using
   it* ouvre la palette déjà filtrée sur le nom de la table, pour retrouver
   tous les blocs, de toutes les pages, qui la mentionnent.

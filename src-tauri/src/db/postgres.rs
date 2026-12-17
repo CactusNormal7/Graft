@@ -340,6 +340,17 @@ async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
     .fetch_all(&mut *connection)
     .await?;
 
+    let checks: Vec<(String, String)> = sqlx::query_as(&format!(
+        "SELECT {RELATION_NAME}, pg_get_constraintdef(ck.oid, true) \
+         FROM pg_constraint ck \
+         JOIN pg_class c ON c.oid = ck.conrelid \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE ck.contype = 'c' AND {USER_SCHEMAS} AND {RELATION_KINDS} \
+         ORDER BY c.oid, ck.conname"
+    ))
+    .fetch_all(&mut *connection)
+    .await?;
+
     // pg_get_indexdef(index, n, true) prints the n-th key column, or its
     // expression for an expression index; INCLUDE columns are left out.
     let indexes: Vec<(String, String, Vec<String>, bool, bool)> = sqlx::query_as(&format!(
@@ -374,6 +385,11 @@ async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
             |(name, schema, kind, estimated_rows, definition)| TableInfo {
                 estimated_rows,
                 definition,
+                checks: checks
+                    .iter()
+                    .filter(|check| check.0 == name)
+                    .map(|(_, check)| check.clone())
+                    .collect(),
                 triggers: triggers
                     .iter()
                     .filter(|trigger| trigger.0 == name)
@@ -480,7 +496,7 @@ mod tests {
             &server,
             password,
             "CREATE TABLE graft_customers (id serial PRIMARY KEY, name text NOT NULL, vip boolean, \
-               country char(2) DEFAULT 'eu');\n\
+               country char(2) DEFAULT 'eu' CHECK (country <> ''));\n\
              CREATE TABLE graft_orders (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, \
                customer_id int REFERENCES graft_customers(id), total numeric(10,2), placed_on date);\n\
              INSERT INTO graft_customers (name, vip) VALUES ('Ada', true), ('Linus', false);\n\
@@ -562,6 +578,14 @@ mod tests {
             .columns
             .iter()
             .find(|column| column.name == "country");
+        assert_eq!(
+            customers_table.checks.len(),
+            1,
+            "{:?}",
+            customers_table.checks
+        );
+        assert!(customers_table.checks[0].starts_with("CHECK ("));
+        assert!(customers_table.checks[0].contains("country"));
         assert_eq!(country.unwrap().default.as_deref(), Some("'eu'::bpchar"));
         assert!(
             customers_table.columns[0].default.is_none(),

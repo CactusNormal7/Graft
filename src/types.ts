@@ -223,6 +223,9 @@ export interface TableInfo {
   /** The server's row-count estimate (PostgreSQL, MySQL); absent for views,
    *  never-analyzed tables and SQLite. */
   estimated_rows?: number;
+  /** CHECK constraints as `CHECK (…)`; absent from older cached schemas,
+   *  empty for SQLite. */
+  checks?: string[];
   /** A view's `CREATE` statement; absent for tables, older cached schemas,
    *  and when the user may not read it. */
   definition?: string;

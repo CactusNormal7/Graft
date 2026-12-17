@@ -194,6 +194,26 @@ fn trigger_definition(name: &str, timing: &str, event: &str, table: &str, body: 
     )
 }
 
+/// CHECK constraints by table. MySQL before 8.0.16 has no such table: no
+/// constraints to show then, rather than no schema at all.
+async fn read_checks(connection: &mut MySqlConnection) -> HashMap<String, Vec<String>> {
+    let rows: Result<Vec<(String, String)>, sqlx::Error> = sqlx::query_as(
+        "SELECT CAST(t.TABLE_NAME AS CHAR), CAST(CONCAT('CHECK (', c.CHECK_CLAUSE, ')') AS CHAR) \
+         FROM information_schema.TABLE_CONSTRAINTS t \
+         JOIN information_schema.CHECK_CONSTRAINTS c \
+           ON c.CONSTRAINT_SCHEMA = t.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME = t.CONSTRAINT_NAME \
+         WHERE t.CONSTRAINT_SCHEMA = DATABASE() AND t.CONSTRAINT_TYPE = 'CHECK' \
+         ORDER BY t.TABLE_NAME, t.CONSTRAINT_NAME",
+    )
+    .fetch_all(&mut *connection)
+    .await;
+    let mut checks_by_table: HashMap<String, Vec<String>> = HashMap::new();
+    for (table, check) in rows.unwrap_or_default() {
+        checks_by_table.entry(table).or_default().push(check);
+    }
+    checks_by_table
+}
+
 async fn read_triggers(
     connection: &mut MySqlConnection,
 ) -> Result<HashMap<String, Vec<TriggerInfo>>, sqlx::Error> {
@@ -339,6 +359,7 @@ fn default_as_sql(
 
 async fn read_tables(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
     let mut triggers_by_table = read_triggers(connection).await?;
+    let mut checks_by_table = read_checks(connection).await;
     // TABLE_ROWS is an estimate for InnoDB and NULL for a view.
     // VIEW_DEFINITION is empty when the user may not read the view's definition.
     let tables: Vec<(String, String, Option<i64>, Option<String>)> = sqlx::query_as(
@@ -408,6 +429,7 @@ async fn read_tables(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>,
         .map(|(name, kind, estimated_rows, definition)| TableInfo {
             estimated_rows,
             definition,
+            checks: checks_by_table.remove(&name).unwrap_or_default(),
             indexes: indexes_by_table.remove(&name).unwrap_or_default(),
             triggers: triggers_by_table.remove(&name).unwrap_or_default(),
             schema: None,
@@ -503,7 +525,7 @@ mod tests {
             &server,
             password,
             "CREATE TABLE graft_customers (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(50) NOT NULL, \
-               vip BOOLEAN, country CHAR(2) DEFAULT 'eu');\n\
+               vip BOOLEAN, country CHAR(2) DEFAULT 'eu' CHECK (country <> ''));\n\
              CREATE TABLE graft_orders (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, customer_id INT, \
                total DECIMAL(10,2), placed_on DATE, \
                FOREIGN KEY (customer_id) REFERENCES graft_customers(id));\n\
@@ -579,6 +601,14 @@ mod tests {
             .columns
             .iter()
             .find(|column| column.name == "country");
+        assert_eq!(
+            customers_table.checks.len(),
+            1,
+            "{:?}",
+            customers_table.checks
+        );
+        assert!(customers_table.checks[0].starts_with("CHECK ("));
+        assert!(customers_table.checks[0].contains("country"));
         assert_eq!(country.unwrap().default.as_deref(), Some("'eu'"));
         assert!(
             customers_table.columns[0].default.is_none(),

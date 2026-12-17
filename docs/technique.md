@@ -964,8 +964,12 @@ CREATE TABLE) sans l'exécuter. `UPDATE`/`DELETE` filtrent sur la clé primaire
 (toutes les colonnes sans clé) avec `= NULL` : exécutés tels quels, ils ne
 touchent aucune ligne. Le `CREATE TABLE` est reconstruit depuis `TableInfo`
 (types, `NOT NULL`, PK, FK, index hors PK) ; un commentaire en tête rappelle que
-les `CHECK` ne sont pas introspectés ; les valeurs par défaut le sont
-(`ColumnInfo.default`).
+les valeurs par défaut (`ColumnInfo.default`) et les contraintes `CHECK`
+(`TableInfo.checks`) sont incluses, sauf les `CHECK` sur SQLite, qui ne les
+liste pas (le commentaire de tête le dit alors). `checks` vient de
+`pg_get_constraintdef` (PostgreSQL) et de `information_schema.CHECK_CONSTRAINTS`
+joint à `TABLE_CONSTRAINTS` (MySQL 8.0.16+, MariaDB ; un serveur plus ancien
+n'a pas cette table et donne une liste vide plutôt qu'une erreur).
 
 **Migrations appliquées (`migrationStatus.ts`, `store/pendingMigrations.ts`)**
 — quand un bloc `migration` s'exécute **en entier** sans erreur (pas une

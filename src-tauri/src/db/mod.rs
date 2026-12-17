@@ -194,6 +194,9 @@ pub struct TableInfo {
     /// MySQL); absent for views, never-analyzed tables and SQLite.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimated_rows: Option<i64>,
+    /// CHECK constraints, each as `CHECK (…)` (PostgreSQL, MySQL 8.0.16+,
+    /// MariaDB); empty for SQLite and for servers that do not list them.
+    pub checks: Vec<String>,
     /// A view's `CREATE` statement; absent for tables, and when the user may
     /// not read it.
     #[serde(skip_serializing_if = "Option::is_none")]

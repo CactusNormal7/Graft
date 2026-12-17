@@ -339,6 +339,8 @@ async fn read_schema(db_path: &str) -> Result<DatabaseSchema, sqlx::Error> {
         schema.push(TableInfo {
             estimated_rows: None,
             definition,
+            // SQLite keeps CHECK constraints only inside the CREATE TABLE text.
+            checks: Vec::new(),
             triggers: triggers_by_table.remove(&name).unwrap_or_default(),
             name,
             schema: None,

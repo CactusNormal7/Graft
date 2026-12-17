@@ -45,6 +45,13 @@ describe("table statement templates", () => {
     );
   });
 
+  it("adds the CHECK constraints a server lists", () => {
+    const checked: TableInfo = { ...orders, checks: ["CHECK (total >= 0)"] };
+    const sql = tableStatementSql(checked, "create", "postgres");
+    expect(sql).toContain('  FOREIGN KEY ("customer_id") REFERENCES "customers" ("id"),\n  CHECK (total >= 0)\n);');
+    expect(sql.split("\n")[0]).toBe("-- Rebuilt from the schema.");
+  });
+
   it("rebuilds the CREATE TABLE with keys and indexes", () => {
     expect(tableStatementSql(orders, "create", "sqlite")).toBe(
       [

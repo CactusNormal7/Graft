@@ -89,8 +89,8 @@ function whereKeySql(keys: ColumnInfo[], dialect: DbEngine): string {
 }
 
 /** The table as the schema explorer knows it: columns, types, NOT NULL,
- *  defaults, primary and foreign keys, indexes. CHECK constraints are not
- *  introspected, and the header says so. */
+ *  defaults, primary and foreign keys, CHECK constraints, indexes. SQLite
+ *  does not list its CHECK constraints, and the header says so. */
 function createTableSql(table: TableInfo, dialect: DbEngine): string {
   const quotedTable = quoteTableName(table.name, dialect);
   const definitions = [
@@ -101,8 +101,12 @@ function createTableSql(table: TableInfo, dialect: DbEngine): string {
         `FOREIGN KEY (${quoteIdent(foreignKey.column, dialect)}) ` +
         `REFERENCES ${quoteTableName(foreignKey.to_table, dialect)} (${quoteIdent(foreignKey.to_column, dialect)})`,
     ),
+    ...(table.checks ?? []),
   ];
-  const header = "-- Rebuilt from the schema: CHECK constraints are not included.";
+  const header =
+    dialect === "sqlite"
+      ? "-- Rebuilt from the schema: CHECK constraints are not included."
+      : "-- Rebuilt from the schema.";
   const createTable = `CREATE TABLE ${quotedTable} (\n${definitions.map((line) => INDENT + line).join(",\n")}\n);`;
   return [header, createTable, ...indexStatements(table, dialect)].join("\n");
 }
