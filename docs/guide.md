@@ -351,7 +351,9 @@ affiche toute la sidebar.
 - **Routines** (PostgreSQL, MySQL) : les fonctions et procédures de la base,
   avec leurs arguments. **Double-clic sur une routine ou un trigger** ouvre sa
   définition (`CREATE …`) dans un nouveau bloc, prête à être modifiée puis
-  ré-exécutée. Sur MySQL, il faut le droit de lire le corps de la routine. Le champ de recherche filtre les
+  ré-exécutée. Sur MySQL, il faut le droit de lire le corps de la routine.
+  De même, **clic droit sur une vue → Open definition** ouvre son `CREATE OR
+  REPLACE VIEW … AS …` (sur SQLite, le `CREATE VIEW` d'origine). Le champ de recherche filtre les
   tables et les colonnes (les tables dont une colonne correspond se déplient).
   Le bouton de rafraîchissement relance l'introspection.
   **Double-clic sur une table** crée un bloc `SELECT * FROM <table> LIMIT 100;`

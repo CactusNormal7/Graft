@@ -287,11 +287,18 @@ const MYSQL_PRIMARY_INDEX: &str = "PRIMARY";
 async fn read_tables(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
     let mut triggers_by_table = read_triggers(connection).await?;
     // TABLE_ROWS is an estimate for InnoDB and NULL for a view.
-    let tables: Vec<(String, String, Option<i64>)> = sqlx::query_as(
-        "SELECT CAST(TABLE_NAME AS CHAR), IF(TABLE_TYPE = 'VIEW', 'view', 'table'), \
-                CAST(TABLE_ROWS AS SIGNED) \
-         FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() \
-         ORDER BY TABLE_NAME",
+    // VIEW_DEFINITION is empty when the user may not read the view's definition.
+    let tables: Vec<(String, String, Option<i64>, Option<String>)> = sqlx::query_as(
+        "SELECT CAST(t.TABLE_NAME AS CHAR), IF(t.TABLE_TYPE = 'VIEW', 'view', 'table'), \
+                CAST(t.TABLE_ROWS AS SIGNED), \
+                CAST(IF(v.VIEW_DEFINITION <> '', \
+                  CONCAT('CREATE OR REPLACE VIEW `', REPLACE(t.TABLE_NAME, '`', '``'), '` AS\\n', v.VIEW_DEFINITION), \
+                  NULL) AS CHAR) \
+         FROM information_schema.TABLES t \
+         LEFT JOIN information_schema.VIEWS v \
+           ON v.TABLE_SCHEMA = t.TABLE_SCHEMA AND v.TABLE_NAME = t.TABLE_NAME \
+         WHERE t.TABLE_SCHEMA = DATABASE() \
+         ORDER BY t.TABLE_NAME",
     )
     .fetch_all(&mut *connection)
     .await?;
@@ -341,8 +348,9 @@ async fn read_tables(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>,
 
     Ok(tables
         .into_iter()
-        .map(|(name, kind, estimated_rows)| TableInfo {
+        .map(|(name, kind, estimated_rows, definition)| TableInfo {
             estimated_rows,
+            definition,
             indexes: indexes_by_table.remove(&name).unwrap_or_default(),
             triggers: triggers_by_table.remove(&name).unwrap_or_default(),
             schema: None,
@@ -390,7 +398,8 @@ mod tests {
         run(
             &server,
             password,
-            "DROP PROCEDURE IF EXISTS graft_purge; DROP TABLE IF EXISTS graft_orders, graft_customers",
+            "DROP PROCEDURE IF EXISTS graft_purge; DROP VIEW IF EXISTS graft_vips; \
+             DROP TABLE IF EXISTS graft_orders, graft_customers",
             10,
         )
         .await
@@ -456,8 +465,26 @@ mod tests {
         let error = run(&server, password, "SELECT * FROM graft_missing_table", 10).await;
         assert!(error.unwrap_err().contains("graft_missing_table"));
 
+        run(
+            &server,
+            password,
+            "CREATE VIEW graft_vips AS SELECT id, name FROM graft_customers WHERE vip",
+            1,
+        )
+        .await
+        .unwrap();
         let introspected = introspect(&server, password).await.unwrap();
         let schema = &introspected.tables;
+        let vips = schema
+            .iter()
+            .find(|table| table.name == "graft_vips")
+            .unwrap();
+        assert_eq!(vips.kind, "view");
+        let definition = vips.definition.as_deref().unwrap();
+        assert!(
+            definition.starts_with("CREATE OR REPLACE VIEW `graft_vips` AS\n"),
+            "{definition}"
+        );
         let orders = schema
             .iter()
             .find(|table| table.name == "graft_orders")
@@ -502,7 +529,7 @@ mod tests {
         run(
             &server,
             password,
-            "DROP PROCEDURE graft_purge; DROP TABLE graft_orders, graft_customers",
+            "DROP PROCEDURE graft_purge; DROP VIEW graft_vips; DROP TABLE graft_orders, graft_customers",
             10,
         )
         .await

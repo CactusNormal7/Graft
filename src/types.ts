@@ -219,6 +219,9 @@ export interface TableInfo {
   /** The server's row-count estimate (PostgreSQL, MySQL); absent for views,
    *  never-analyzed tables and SQLite. */
   estimated_rows?: number;
+  /** A view's `CREATE` statement; absent for tables, older cached schemas,
+   *  and when the user may not read it. */
+  definition?: string;
 }
 
 export interface TriggerInfo {

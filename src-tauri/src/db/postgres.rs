@@ -280,10 +280,14 @@ async fn read_routines(connection: &mut PgConnection) -> Result<Vec<RoutineInfo>
 
 async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
     // reltuples is -1 until the table is first analyzed (PostgreSQL 14+).
-    let relations: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(&format!(
+    let relations: Vec<(String, String, String, Option<i64>, Option<String>)> = sqlx::query_as(&format!(
         "SELECT {RELATION_NAME}, n.nspname::text, \
                 CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END, \
-                CASE WHEN c.relkind IN ('r', 'p') AND c.reltuples >= 0 THEN c.reltuples::bigint END \
+                CASE WHEN c.relkind IN ('r', 'p') AND c.reltuples >= 0 THEN c.reltuples::bigint END, \
+                CASE c.relkind \
+                  WHEN 'v' THEN 'CREATE OR REPLACE VIEW ' || c.oid::regclass::text || E' AS\\n' || pg_get_viewdef(c.oid, true) \
+                  WHEN 'm' THEN 'CREATE MATERIALIZED VIEW ' || c.oid::regclass::text || E' AS\\n' || pg_get_viewdef(c.oid, true) \
+                END \
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
          WHERE {USER_SCHEMAS} AND {RELATION_KINDS} \
          ORDER BY n.nspname, c.relname"
@@ -358,54 +362,57 @@ async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
 
     Ok(relations
         .into_iter()
-        .map(|(name, schema, kind, estimated_rows)| TableInfo {
-            estimated_rows,
-            triggers: triggers
-                .iter()
-                .filter(|trigger| trigger.0 == name)
-                .map(|(_, trigger, trigger_type, definition)| TriggerInfo {
-                    name: trigger.clone(),
-                    timing: trigger_timing(*trigger_type),
-                    events: trigger_events(*trigger_type),
-                    definition: definition.clone(),
-                })
-                .collect(),
-            columns: columns
-                .iter()
-                .filter(|column| column.0 == name)
-                .map(
-                    |(_, column, data_type, notnull, pk, generated)| ColumnInfo {
-                        name: column.clone(),
-                        data_type: data_type.clone(),
-                        notnull: *notnull,
-                        pk: *pk,
-                        generated: *generated,
-                    },
-                )
-                .collect(),
-            foreign_keys: foreign_keys
-                .iter()
-                .filter(|foreign_key| foreign_key.0 == name)
-                .map(|(_, column, to_table, to_column)| ForeignKey {
-                    column: column.clone(),
-                    to_table: to_table.clone(),
-                    to_column: to_column.clone(),
-                })
-                .collect(),
-            indexes: indexes
-                .iter()
-                .filter(|index| index.0 == name)
-                .map(|(_, index, columns, unique, primary)| IndexInfo {
-                    name: index.clone(),
-                    columns: columns.clone(),
-                    unique: *unique,
-                    primary: *primary,
-                })
-                .collect(),
-            schema: Some(schema),
-            name,
-            kind,
-        })
+        .map(
+            |(name, schema, kind, estimated_rows, definition)| TableInfo {
+                estimated_rows,
+                definition,
+                triggers: triggers
+                    .iter()
+                    .filter(|trigger| trigger.0 == name)
+                    .map(|(_, trigger, trigger_type, definition)| TriggerInfo {
+                        name: trigger.clone(),
+                        timing: trigger_timing(*trigger_type),
+                        events: trigger_events(*trigger_type),
+                        definition: definition.clone(),
+                    })
+                    .collect(),
+                columns: columns
+                    .iter()
+                    .filter(|column| column.0 == name)
+                    .map(
+                        |(_, column, data_type, notnull, pk, generated)| ColumnInfo {
+                            name: column.clone(),
+                            data_type: data_type.clone(),
+                            notnull: *notnull,
+                            pk: *pk,
+                            generated: *generated,
+                        },
+                    )
+                    .collect(),
+                foreign_keys: foreign_keys
+                    .iter()
+                    .filter(|foreign_key| foreign_key.0 == name)
+                    .map(|(_, column, to_table, to_column)| ForeignKey {
+                        column: column.clone(),
+                        to_table: to_table.clone(),
+                        to_column: to_column.clone(),
+                    })
+                    .collect(),
+                indexes: indexes
+                    .iter()
+                    .filter(|index| index.0 == name)
+                    .map(|(_, index, columns, unique, primary)| IndexInfo {
+                        name: index.clone(),
+                        columns: columns.clone(),
+                        unique: *unique,
+                        primary: *primary,
+                    })
+                    .collect(),
+                schema: Some(schema),
+                name,
+                kind,
+            },
+        )
         .collect())
 }
 
@@ -453,7 +460,8 @@ mod tests {
         run(
             &server,
             password,
-            "DROP TABLE IF EXISTS graft_orders, graft_customers; DROP SCHEMA IF EXISTS graft_archive CASCADE",
+            "DROP VIEW IF EXISTS graft_vips; DROP TABLE IF EXISTS graft_orders, graft_customers; \
+             DROP SCHEMA IF EXISTS graft_archive CASCADE",
             10,
         )
         .await
@@ -524,11 +532,28 @@ mod tests {
         let error = run(&server, password, "SELECT * FROM graft_missing_table", 10).await;
         assert!(error.unwrap_err().contains("graft_missing_table"));
 
-        run(&server, password, "ANALYZE graft_customers", 1)
-            .await
-            .unwrap();
+        run(
+            &server,
+            password,
+            "ANALYZE graft_customers; \
+             CREATE VIEW graft_vips AS SELECT id, name FROM graft_customers WHERE vip",
+            1,
+        )
+        .await
+        .unwrap();
         let introspected = introspect(&server, password).await.unwrap();
         let schema = &introspected.tables;
+        let vips = schema
+            .iter()
+            .find(|table| table.name == "graft_vips")
+            .unwrap();
+        assert_eq!(vips.kind, "view");
+        let definition = vips.definition.as_deref().unwrap();
+        assert!(
+            definition.starts_with("CREATE OR REPLACE VIEW graft_vips AS\n"),
+            "{definition}"
+        );
+        assert!(definition.contains("WHERE vip"), "{definition}");
         let orders = schema
             .iter()
             .find(|table| table.name == "graft_orders")
@@ -581,7 +606,8 @@ mod tests {
         run(
             &server,
             password,
-            "DROP SCHEMA graft_archive CASCADE; DROP TABLE graft_orders, graft_customers",
+            "DROP SCHEMA graft_archive CASCADE; DROP VIEW graft_vips; \
+             DROP TABLE graft_orders, graft_customers",
             10,
         )
         .await

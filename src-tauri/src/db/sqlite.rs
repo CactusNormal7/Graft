@@ -318,8 +318,8 @@ async fn read_schema(db_path: &str) -> Result<DatabaseSchema, sqlx::Error> {
     let mut conn = connect(db_path).await?;
     let mut triggers_by_table = read_triggers(&mut conn).await?;
 
-    let entries: Vec<(String, String)> = sqlx::query_as(
-        "SELECT name, type FROM sqlite_master \
+    let entries: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT name, type, CASE type WHEN 'view' THEN sql END FROM sqlite_master \
          WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
          ORDER BY name",
     )
@@ -327,12 +327,13 @@ async fn read_schema(db_path: &str) -> Result<DatabaseSchema, sqlx::Error> {
     .await?;
 
     let mut schema = Vec::with_capacity(entries.len());
-    for (name, kind) in entries {
+    for (name, kind, definition) in entries {
         let columns = table_columns(&mut conn, &name).await?;
         let foreign_keys = table_foreign_keys(&mut conn, &name).await?;
         let indexes = table_indexes(&mut conn, &name).await?;
         schema.push(TableInfo {
             estimated_rows: None,
+            definition,
             triggers: triggers_by_table.remove(&name).unwrap_or_default(),
             name,
             schema: None,
@@ -444,8 +445,18 @@ mod tests {
         assert_eq!(empty.columns, vec!["id", "name"]);
         assert!(empty.rows.is_empty());
 
-        let schema = introspect(&db).await.unwrap().tables;
+        run(&db, "CREATE VIEW named AS SELECT name FROM t", 1)
+            .await
+            .unwrap();
+        let mut schema = introspect(&db).await.unwrap().tables;
+        let view = schema.remove(0);
+        assert_eq!(view.kind, "view");
+        assert_eq!(
+            view.definition.as_deref(),
+            Some("CREATE VIEW named AS SELECT name FROM t")
+        );
         assert_eq!(schema.len(), 1);
+        assert!(schema[0].definition.is_none());
         assert_eq!(schema[0].columns.len(), 2);
         assert!(schema[0].columns[0].pk);
         assert!(

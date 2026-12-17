@@ -18,6 +18,7 @@ import {
   Table2,
   Trash2,
   Zap,
+  ScrollText,
 } from "lucide-react";
 import {
   describeIndexKind,
@@ -94,6 +95,16 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
   const templates: TableStatement[] = isView ? ["select"] : ["select", "insert", "update", "delete", "create"];
   const menuActions: MenuAction[] = [
     { label: "Preview rows", icon: <Eye size={ICON_SIZE} />, onClick: () => addSelectBlock(table.name) },
+    ...(isView
+      ? [
+          {
+            label: "Open definition",
+            icon: <ScrollText size={ICON_SIZE} />,
+            hint: "Its CREATE statement, in a new block, to read or change it",
+            onClick: () => openDefinition(nameWithinSchema(table), "view", table.definition ?? ""),
+          },
+        ]
+      : []),
     { separator: true },
     ...templates.map((statement) => ({
       label: `New ${TABLE_STATEMENT_LABEL[statement]} block`,
@@ -203,7 +214,7 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
   );
 }
 
-/** Open a trigger's or routine's `CREATE` statement as a new block, ready
+/** Open a view's, trigger's or routine's `CREATE` statement as a new block, ready
  *  to be edited and run again. */
 function openDefinition(title: string, blockType: BlockType, definition: string) {
   const store = useGraftStore.getState();

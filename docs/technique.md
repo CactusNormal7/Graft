@@ -72,6 +72,13 @@ en InnoDB). Absent pour les vues et pour SQLite, où il faudrait un
 `COUNT(*)` par table. Affiché par `rowEstimateLabel` (`≈ 1.2K rows`) dans la
 carte de survol et l'infobulle de l'explorateur.
 
+**Définition des vues** : `TableInfo.definition` (vues seulement) donne un
+`CREATE` prêt à modifier : PostgreSQL `CREATE OR REPLACE VIEW` (ou `CREATE
+MATERIALIZED VIEW`) + `c.oid::regclass` + `pg_get_viewdef(c.oid, true)`,
+MySQL `CREATE OR REPLACE VIEW` + `information_schema.VIEWS.VIEW_DEFINITION`
+(vide, donc absent, sans le droit de la lire), SQLite `sqlite_master.sql`.
+L'explorateur l'ouvre dans un bloc *view* (*Open definition*).
+
 **Schémas PostgreSQL** : l'introspection couvre **tous les schémas
 utilisateur** (hors `pg_catalog`, `information_schema`, `pg_toast*`,
 `pg_temp_*`). `TableInfo.name` est le nom à écrire en SQL : nu si le
