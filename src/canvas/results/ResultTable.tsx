@@ -10,6 +10,13 @@ import { JsonTreeView } from "./JsonTreeView";
 import { PlanView } from "./PlanView";
 import { usePlan } from "./usePlan";
 import { copyToClipboard as copy } from "./clipboard";
+import { ArrowDown, ArrowUp, Search } from "lucide-react";
+import {
+  filterRows,
+  nextSort,
+  sortRows,
+  type RowSort,
+} from "../../domain/resultRows";
 import {
   buildNestedGroups,
   detectNestedShape,
@@ -66,6 +73,8 @@ interface ActionEnv {
 const DEFAULT_PAGE_SIZE = 100;
 type PageSize = number | "all";
 const PAGE_SIZES: PageSize[] = [50, 100, 500, "all"];
+/** Below this many rows a filter field is clutter: everything is visible. */
+const FILTER_MIN_ROWS = 10;
 
 export const ResultTable = memo(function ResultTable({
   result,
@@ -93,6 +102,15 @@ export const ResultTable = memo(function ResultTable({
 
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
+  const [sort, setSort] = useState<RowSort | null>(null);
+  const [filterText, setFilterText] = useState("");
+
+  // Another query's columns make the sort and filter meaningless.
+  const columnsKey = result.columns.join("\u0000");
+  useEffect(() => {
+    setSort(null);
+    setFilterText("");
+  }, [columnsKey]);
 
   // Detect + group once per result. This keeps row *references* only — no
   // per-cell objects — so a 50k-row join stays cheap.
@@ -107,17 +125,22 @@ export const ResultTable = memo(function ResultTable({
   const isPlan = view === "plan" && plan !== null;
   const isChart = view === "chart";
   const isJson = view === "json";
+  const isTable = !isPlan && !isChart && !isJson;
+  const tableRows = useMemo(
+    () => (isTable ? sortRows(filterRows(result.rows, filterText), sort) : result.rows),
+    [isTable, result.rows, filterText, sort],
+  );
   const total = isChart
     ? 0
     : isJson && nested
     ? nested.groups.length
-    : result.rows.length;
+    : tableRows.length;
 
   // Reset to the first page whenever the data, the view, or the page size
   // changes (each can change what "page 0" means).
   useEffect(() => {
     setPage(0);
-  }, [result, view, pageSize]);
+  }, [result, view, pageSize, filterText, sort]);
 
   const size = pageSize === "all" ? Math.max(total, 1) : pageSize;
   const pageCount = Math.max(1, Math.ceil(total / size));
@@ -138,8 +161,8 @@ export const ResultTable = memo(function ResultTable({
   };
 
   const pagedFlat: QueryResult = useMemo(
-    () => ({ ...result, rows: result.rows.slice(start, end) }),
-    [result, start, end],
+    () => ({ ...result, rows: tableRows.slice(start, end) }),
+    [result, tableRows, start, end],
   );
 
   // Materialize objects ONLY for the visible page — never the whole result.
@@ -172,6 +195,8 @@ export const ResultTable = memo(function ResultTable({
       <TableView
         result={pagedFlat}
         rowOffset={start}
+        sort={sort}
+        onSortColumn={(columnIndex) => setSort((current) => nextSort(current, columnIndex))}
         onCellContextMenu={openCellMenu}
         onRowContextMenu={openRowMenu}
       />
@@ -186,6 +211,23 @@ export const ResultTable = memo(function ResultTable({
 
   return (
     <div className="result-view">
+      {isTable && result.rows.length >= FILTER_MIN_ROWS && (
+        <label className="result-filter nodrag">
+          <Search size={12} />
+          <input
+            className="result-filter__input"
+            placeholder="Filter rows…"
+            value={filterText}
+            onChange={(event) => setFilterText(event.target.value)}
+            onKeyDown={(event) => event.key === "Escape" && setFilterText("")}
+          />
+          {filterText && (
+            <span className="text-muted">
+              {tableRows.length} / {result.rows.length}
+            </span>
+          )}
+        </label>
+      )}
       {/* The scrolling area is INSIDE this column, so the pager below is a
           plain flex sibling that can never drift over the content. */}
       <div className="result-view__body">{body}</div>
@@ -249,11 +291,15 @@ export const ResultTable = memo(function ResultTable({
 function TableView({
   result,
   rowOffset,
+  sort,
+  onSortColumn,
   onCellContextMenu,
   onRowContextMenu,
 }: {
   result: QueryResult;
   rowOffset: number;
+  sort: RowSort | null;
+  onSortColumn: (columnIndex: number) => void;
   onCellContextMenu: (e: React.MouseEvent, ctx: CellCtx) => void;
   onRowContextMenu: (e: React.MouseEvent, ctx: RowCtx) => void;
 }) {
@@ -264,7 +310,21 @@ function TableView({
           <th className="result-table__rownum">#</th>
           {result.columns.map((col, j) => (
             // Index key: column names may repeat (`SELECT a.id, b.id`).
-            <th key={j}>{col}</th>
+            <th
+              key={j}
+              className="result-table__sortable nodrag"
+              title="Sort by this column (click again to reverse, then to clear)"
+              aria-sort={sort?.columnIndex === j ? sort.direction : undefined}
+              onClick={() => onSortColumn(j)}
+            >
+              {col}
+              {sort?.columnIndex === j &&
+                (sort.direction === "ascending" ? (
+                  <ArrowUp size={11} className="result-table__sort" />
+                ) : (
+                  <ArrowDown size={11} className="result-table__sort" />
+                ))}
+            </th>
           ))}
         </tr>
       </thead>

@@ -159,7 +159,11 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    est un plan d'exécution). Les résultats peuvent aussi
    vivre dans un **bloc résultat séparé**, relié au bloc source par un lien
    « résultat » et déplaçable librement.
-   - La table est triable, paginée, avec des colonnes redimensionnables.
+   - La table est paginée. **Clic sur un en-tête** : tri croissant, puis
+     décroissant, puis ordre d'origine (nombres par valeur, texte dans l'ordre
+     naturel, NULL toujours en dernier). Dès 10 lignes, un champ **Filter
+     rows…** ne garde que les lignes contenant tous les mots tapés (Échap
+     l'efface). Tri et filtre ne changent que l'affichage, pas la requête.
    - **Copier ou exporter tout le résultat** (menu ⋯ du bloc ou du bloc
      résultat) : *Copy result as CSV / JSON*, *Export result (.csv / .json)…*.
      Le CSV s'ouvre dans un tableur ; NULL y devient une cellule vide. Seules les

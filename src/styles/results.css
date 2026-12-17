@@ -47,6 +47,42 @@
   font-size: var(--text-xs);
 }
 
+.result-table__sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.result-table__sortable:hover {
+  color: var(--text);
+}
+
+.result-table__sort {
+  margin-left: 4px;
+  vertical-align: -1px;
+  color: var(--accent);
+}
+
+/* Quick filter above a result's rows. */
+.result-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.result-filter__input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+
 .result-table tbody tr:nth-child(even) {
   background: var(--data-stripe-bg);
 }

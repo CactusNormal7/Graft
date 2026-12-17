@@ -230,6 +230,7 @@ Graft/
 │   │   ├── blockTags.ts      # tags des blocs : normalisation, saisie, liste du projet, texte de recherche
 │   │   ├── pageExport.ts     # export d'une page en script SQL ou en Markdown
 │   │   ├── resultExport.ts   # résultat en CSV ou en JSON
+│   │   ├── resultRows.ts     # tri (nextSort / sortRows) et filtre (filterRows) des lignes affichées
 │   │   ├── formatSql.ts      # mise en forme du SQL d'un bloc (sql-formatter, références {{favori}} préservées)
 │   │   ├── schemaDiagram.ts  # diagramme du schéma : liens de clés étrangères et placement en colonnes
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
