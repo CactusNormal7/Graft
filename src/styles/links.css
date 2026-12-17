@@ -4,6 +4,7 @@
    - result     : short dashed grey line — block → its result block
    - dependency : dotted violet line — detected from the SQL ("uses")
    - reference  : solid teal line — foreign key between two tables (schema diagram)
+   A conditional flow link ("if rows" / "if no rows") is dotted, with a chip.
    ============================================================================= */
 
 .link-markers {
@@ -28,6 +29,13 @@
   fill: var(--link-reference);
 }
 
+/* A selected link is raised above the labels (elevateEdgesOnSelect): its wide
+   hit area would then swallow clicks on its own toolbar, drawn over it. */
+.react-flow__edge.selected .react-flow__edge-interaction,
+.react-flow__edge.selected .react-flow__edge-path {
+  pointer-events: none;
+}
+
 .react-flow__edge-path.link-path {
   fill: none;
   stroke-linecap: round;
@@ -37,6 +45,11 @@
 .link-path--flow {
   stroke: var(--link-flow);
   stroke-width: 2;
+}
+
+.link-path--flow.is-conditional:not(.is-running) {
+  stroke-dasharray: 2 5;
+  stroke-linecap: round;
 }
 
 .link-path--result {
@@ -127,6 +140,21 @@
 .link-label__actions {
   display: inline-flex;
   gap: 2px;
+}
+
+/* "if rows" / "if no rows": the link only lets the chain through on that outcome. */
+.link-label__condition {
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--warning-dim);
+  color: var(--warning-text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.link-label__condition + .link-label__text,
+.link-label__condition + .link-label__actions {
+  margin-left: 4px;
 }
 
 .link-label__text + .link-label__actions {

@@ -16,6 +16,7 @@ import {
   isSqlNode,
   patchNodeData,
   sqlBlocksInReadingOrder,
+  displayedResult,
   BLOCK_SIZE,
   type ResultNode,
   type SqlNode,
@@ -27,6 +28,7 @@ import { mayModifyDatabase } from "../../domain/sqlStatements";
 import { describeConnection, isServerConnection } from "../../domain/connections";
 import { findSavedConnection, isProductionConnection } from "../savedConnections";
 import { recordApplication } from "../../domain/migrationStatus";
+import { shouldRunBlock, type IncomingFlowLink, type RunOutcome } from "../../domain/runConditions";
 import { isOutstandingMigration, migrationTarget } from "../pendingMigrations";
 
 export interface ExecutionSlice {
@@ -71,6 +73,13 @@ const MAX_FETCH_ROWS = 5000;
 const SCHEMA_CHANGING_STATEMENT = /\b(create|alter|drop|rename)\b/i;
 
 type Setter = (partial: Partial<GraftState>) => void;
+
+/** The flow links into a block, with their run conditions. */
+function incomingFlowLinks(state: GraftState, blockId: string): IncomingFlowLink[] {
+  return state.edges
+    .filter((edge) => edge.target === blockId && edge.data?.kind === "flow")
+    .map((edge) => ({ source: edge.source, condition: edge.data?.condition }));
+}
 
 function flowLinks(state: GraftState) {
   return state.edges.map((edge) => ({
@@ -276,18 +285,32 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
     set({ isRunningBatch: true });
     const schemaBeforeBatch = get().dbSchema;
     const ranIds: string[] = [];
+    const outcomes = new Map<string, RunOutcome>();
+    const skippedTitles: string[] = [];
     setStatuses(get, set, ids, "queued");
     try {
       for (const [index, id] of ids.entries()) {
+        if (!shouldRunBlock(incomingFlowLinks(get(), id), outcomes)) {
+          outcomes.set(id, { isSkipped: true });
+          setStatuses(get, set, [id], "idle");
+          skippedTitles.push(findSqlBlock(get(), id)?.data.title ?? id);
+          continue;
+        }
         ranIds.push(id);
         const succeeded = await executeBlock(id);
-        if (succeeded) continue;
+        if (succeeded) {
+          outcomes.set(id, { isSkipped: false, result: displayedResult(get().nodes, id)?.result ?? null });
+          continue;
+        }
         const skipped = ids.slice(index + 1);
         setStatuses(get, set, skipped, "idle");
         if (skipped.length > 0) {
           get().notify("error", `Run stopped: ${skipped.length} block(s) after the failing one were skipped.`);
         }
         return;
+      }
+      if (skippedTitles.length > 0) {
+        get().notify("info", `Skipped ${quotedList(skippedTitles)}: a link condition was not met.`);
       }
     } finally {
       set({ isRunningBatch: false });

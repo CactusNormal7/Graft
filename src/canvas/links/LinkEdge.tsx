@@ -6,7 +6,8 @@ import {
   useInternalNode,
   type EdgeProps,
 } from "@xyflow/react";
-import { ArrowLeftRight, Pencil, Trash2 } from "lucide-react";
+import { ArrowLeftRight, GitBranch, Pencil, Trash2 } from "lucide-react";
+import { RUN_CONDITION_DESCRIPTION, RUN_CONDITION_LABEL, nextRunCondition } from "../../domain/runConditions";
 import { useGraftStore, type LinkEdge as LinkEdgeType } from "../../store/useGraftStore";
 import { floatingEnds, nodeRect } from "./floatingGeometry";
 import { LINK_KIND_DESCRIPTION, arrowMarkerId } from "./linkStyle";
@@ -33,6 +34,7 @@ export function LinkEdge({ id, source, target, data, selected }: EdgeProps<LinkE
   const editingLinkId = useGraftStore((state) => state.editingLinkId);
   const setEditingLinkId = useGraftStore((state) => state.setEditingLinkId);
   const setLinkLabel = useGraftStore((state) => state.setLinkLabel);
+  const setLinkCondition = useGraftStore((state) => state.setLinkCondition);
   const reverseLink = useGraftStore((state) => state.reverseLink);
   const deleteLink = useGraftStore((state) => state.deleteLink);
   const [labelDraft, setLabelDraft] = useState("");
@@ -45,8 +47,10 @@ export function LinkEdge({ id, source, target, data, selected }: EdgeProps<LinkE
   const isHighlighted = selected === true || sourceNode.selected === true || targetNode.selected === true;
   const isEditing = editingLinkId === id;
   const hasLabel = Boolean(data.label);
+  const condition = kind === "flow" ? data.condition : undefined;
   const showsToolbar = kind === "flow" && selected === true && !isEditing;
-  const showsLabel = isEditing || showsToolbar || (hasLabel && kind !== "result");
+  const showsLabel = isEditing || showsToolbar || condition !== undefined || (hasLabel && kind !== "result");
+  const nextCondition = nextRunCondition(condition);
 
   const startEditing = () => {
     setLabelDraft(data.label ?? "");
@@ -62,6 +66,7 @@ export function LinkEdge({ id, source, target, data, selected }: EdgeProps<LinkE
     `link-path--${kind}`,
     isHighlighted ? "is-highlighted" : "",
     isRunningAlong ? "is-running" : "",
+    condition ? "is-conditional" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -80,9 +85,10 @@ export function LinkEdge({ id, source, target, data, selected }: EdgeProps<LinkE
           <div
             className={`link-label link-label--${kind}${isHighlighted ? " is-highlighted" : ""} nodrag nopan`}
             style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
-            title={LINK_KIND_DESCRIPTION[kind]}
+            title={condition ? RUN_CONDITION_DESCRIPTION[condition] : LINK_KIND_DESCRIPTION[kind]}
             onDoubleClick={kind === "flow" ? startEditing : undefined}
           >
+            {condition && !isEditing && <span className="link-label__condition">{RUN_CONDITION_LABEL[condition]}</span>}
             {isEditing ? (
               <input
                 autoFocus
@@ -103,6 +109,13 @@ export function LinkEdge({ id, source, target, data, selected }: EdgeProps<LinkE
               <span className="link-label__actions">
                 <button className="icon-button icon-button--xs" title="Edit caption" onClick={startEditing}>
                   <Pencil size={12} />
+                </button>
+                <button
+                  className={`icon-button icon-button--xs${condition ? " is-active" : ""}`}
+                  title={nextCondition ? `Run ${RUN_CONDITION_LABEL[nextCondition]} only` : "Always run"}
+                  onClick={() => setLinkCondition(id, nextCondition)}
+                >
+                  <GitBranch size={12} />
                 </button>
                 <button className="icon-button icon-button--xs" title="Reverse direction" onClick={() => reverseLink(id)}>
                   <ArrowLeftRight size={12} />

@@ -17,6 +17,8 @@
  * Pure module: no React, no store, no Tauri.
  */
 
+import type { RunCondition } from "./runConditions";
+
 export type LinkKind = "flow" | "result" | "dependency" | "reference";
 
 /** Data carried by every link (React Flow edge `data`). */
@@ -25,6 +27,9 @@ export interface LinkData {
   /** Optional caption shown on the link (flow), or the shared object names
    *  (dependency). */
   label?: string;
+  /** Flow links: run the target only if the source returned rows, or none
+   *  (see `runConditions.ts`). Absent: always. */
+  condition?: RunCondition;
   [key: string]: unknown;
 }
 
@@ -166,6 +171,7 @@ export interface FlowLinkEnds {
   source: string;
   target: string;
   label?: string;
+  condition?: RunCondition;
 }
 
 /**

@@ -16,12 +16,13 @@ import {
   type AnyNode,
   type LinkEdge,
 } from "./canvasModel";
+import type { RunCondition } from "../domain/runConditions";
 
 export interface CanvasClipboard {
   /** Zones first, children with positions relative to a copied zone. */
   nodes: AnyNode[];
   /** Execution links between copied blocks. */
-  links: { source: string; target: string; label?: string }[];
+  links: { source: string; target: string; label?: string; condition?: RunCondition }[];
 }
 
 /** The selected nodes (a zone brings its children), without their results.
@@ -48,7 +49,12 @@ export function copyNodes(
   });
   const links = edges
     .filter((edge) => edge.data?.kind === "flow" && copiedIds.has(edge.source) && copiedIds.has(edge.target))
-    .map((edge) => ({ source: edge.source, target: edge.target, label: edge.data?.label }));
+    .map((edge) => ({
+      source: edge.source,
+      target: edge.target,
+      label: edge.data?.label,
+      condition: edge.data?.condition,
+    }));
   return { nodes: clipboardNodes, links };
 }
 
@@ -70,7 +76,7 @@ export function pasteNodes(
     return { ...node, id: newIdOf.get(node.id)!, parentId, position, selected: true } as AnyNode;
   });
   const edges = clipboard.links.map((link) =>
-    createLink("flow", newIdOf.get(link.source)!, newIdOf.get(link.target)!, link.label),
+    createLink("flow", newIdOf.get(link.source)!, newIdOf.get(link.target)!, link.label, link.condition),
   );
   return { nodes, edges };
 }

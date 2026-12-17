@@ -249,6 +249,7 @@ Graft/
 │   │   ├── tableSql.ts       # modèles SELECT / INSERT / UPDATE / DELETE / CREATE TABLE d'une table de l'explorateur
 │   │   ├── resultDiff.ts     # écart entre un résultat de référence et le dernier (par clé primaire ou ligne entière)
 │   │   ├── migrationStatus.ts # état d'une migration (pending / applied / edited / applied elsewhere), empreinte du SQL
+│   │   ├── runConditions.ts  # liens conditionnels (if rows / if no rows) : condition remplie, bloc à sauter
 │   │   ├── resultSets.ts     # un jeu de résultats par instruction d'un script : liste, affichage de l'un d'eux
 │   │   ├── cellValueView.ts  # valeur entière d'une cellule pour la visionneuse (JSON objet/tableau mis en forme)
 │   │   ├── schemaChanges.ts  # écart entre deux lectures du schéma (tables, colonnes, index, triggers) et son résumé
@@ -771,7 +772,7 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
         "height": 320
       }
     }
-  ], "edges": [ { "id": "flow:block-a->block-b", "source": "block-a", "target": "block-b", "kind": "flow", "label": "seed" } ] }]
+  ], "edges": [ { "id": "flow:block-a->block-b", "source": "block-a", "target": "block-b", "kind": "flow", "label": "seed", "condition": "ifNoRows" } ] }]
 }
 ```
 
@@ -983,6 +984,23 @@ confirmation production. `setMigrationApplied` marque à la main (migration
 passée par un autre outil) ou oublie la marque. Dupliquer, copier ou coller
 un bloc ne reprend pas la marque ; elle fait partie des données vivantes de
 `canvasHistory` (une exécution ne crée pas d'étape d'annulation).
+
+**Liens conditionnels (`runConditions.ts`)** — `LinkData.condition`
+(`"ifRows"` / `"ifNoRows"`, absent = toujours) n'existe que sur les liens
+`flow` ; il est enregistré dans le `.graft` (`NotebookEdge.condition`), suit
+le copier-coller, le découpage et la fusion de blocs, et disparaît quand on
+inverse le lien (il portait sur les lignes de l'ancienne source).
+`runSequence` garde l'issue de chaque bloc (`RunOutcome` : sauté, ou son
+résultat affiché via `displayedResult`) ; avant chaque bloc,
+`shouldRunBlock(liens entrants, issues)` le saute si une source a été sautée
+ou si la condition d'un lien entrant n'est pas remplie (`isRunConditionMet` :
+lignes renvoyées par un `SELECT`, sinon `rows_affected`). Les liens venant de
+blocs hors de l'exécution (chaîne lancée au milieu) ne comptent pas. Un bloc
+sauté revient à `idle` ; un toast liste les blocs sautés en fin d'exécution.
+Une erreur arrête toujours tout. Le lien conditionnel est pointillé
+(`.is-conditional`) avec une pastille. Un lien sélectionné est surélevé
+(`elevateEdgesOnSelect`) : ses chemins ne captent plus le pointeur, sinon ils
+avaleraient les clics sur sa propre barre d'outils.
 
 **Changements de schéma (`schemaChanges.ts`)** — un bloc dont le SQL
 correspond à `SCHEMA_CHANGING_STATEMENT` relance `refreshSchema({

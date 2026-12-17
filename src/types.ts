@@ -3,6 +3,7 @@ import type { DbConnection, DbEngine } from "./domain/connections";
 import type { SqlErrorRange } from "./domain/sqlErrorLocation";
 import type { RunRecord } from "./domain/runHistory";
 import type { MigrationApplication } from "./domain/migrationStatus";
+import type { RunCondition } from "./domain/runConditions";
 
 /** The differentiated SQL block kinds Graft targets (see roadmap v1.0). */
 export type BlockType =
@@ -293,6 +294,8 @@ export interface NotebookEdge {
   kind?: "flow" | "result";
   /** v6+: optional caption drawn on a flow link. */
   label?: string;
+  /** Flow links: run the target only "ifRows" / "ifNoRows"; absent: always. */
+  condition?: RunCondition;
 }
 
 /** A serialized page (v4+). */

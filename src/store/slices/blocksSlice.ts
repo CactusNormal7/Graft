@@ -407,7 +407,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       // The statements after the first now run last: what ran after the block follows them.
       const edges = get().edges.map((edge) =>
         edge.source === id && edge.data?.kind === "flow"
-          ? createLink("flow", lastBlockId, edge.target, edge.data.label)
+          ? createLink("flow", lastBlockId, edge.target, edge.data.label, edge.data.condition)
           : edge,
       );
       const chainLinks = chain.slice(1).map((blockId, index) => createLink("flow", chain[index], blockId));
@@ -425,7 +425,9 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         .map((block) => block.id)
         .filter((blockId) => selectedIds.has(blockId));
       const flowLinks = edges.flatMap((edge) =>
-        edge.data?.kind === "flow" ? [{ source: edge.source, target: edge.target, label: edge.data.label }] : [],
+        edge.data?.kind === "flow"
+          ? [{ source: edge.source, target: edge.target, label: edge.data.label, condition: edge.data.condition }]
+          : [],
       );
       const [keptId, ...absorbed] = orderForExecution(
         readingOrder,
@@ -435,7 +437,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const script = [keptId, ...absorbed].map((blockId) => withFinalSemicolon(sqlById.get(blockId)!)).join("\n\n");
       const absorbedIds = new Set(absorbed);
       const rewiredFlowLinks = rewireFlowLinksForMerge(flowLinks, keptId, absorbedIds).map((link) =>
-        createLink("flow", link.source, link.target, link.label),
+        createLink("flow", link.source, link.target, link.label, link.condition),
       );
 
       get().deleteNodes(absorbed);

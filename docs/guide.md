@@ -304,8 +304,8 @@ Les liens donnent un **sens** au canvas : ils décrivent l'ordre d'exécution.
   - **Clé étrangère** (trait plein turquoise, entre deux tables dessinées) :
     voir *Diagramme du schéma* ci-dessous.
 - **Sélectionner un lien d'exécution** (clic) affiche une petite barre :
-  **légende** (crayon, ou double-clic sur le lien), **inverser le sens**,
-  **supprimer**. Le clic droit propose les mêmes actions. **Suppr** supprime le
+  **légende** (crayon, ou double-clic sur le lien), **condition** (branche),
+  **inverser le sens**, **supprimer**. Le clic droit propose les mêmes actions. **Suppr** supprime le
   lien sélectionné.
 - **Exécuter une chaîne** :
   - **Run chain from here** (bouton dans l'en-tête quand le bloc a des
@@ -319,6 +319,16 @@ Les liens donnent un **sens** au canvas : ils décrivent l'ordre d'exécution.
   indépendants. Les blocs en attente passent en *Queued*, le lien s'anime
   pendant que sa source s'exécute, et la chaîne **s'arrête à la première
   erreur**.
+- **Liens conditionnels** : le bouton branche d'un lien sélectionné passe de
+  *toujours* à **if rows** (B ne s'exécute que si A a renvoyé ou modifié des
+  lignes), puis à **if no rows** (seulement s'il n'en a renvoyé ni modifié
+  aucune), puis revient à *toujours*. Le lien devient pointillé, avec une
+  pastille orange. Exemple : un bloc de vérification
+  `SELECT … WHERE <problème>` relié *if no rows* à la migration ne la laisse
+  passer que si la vérification ne trouve rien. Un bloc dont la condition
+  n'est pas remplie est **sauté**, comme tout ce qui le suit ; les branches
+  indépendantes continuent, et une notification liste les blocs sautés.
+  Inverser un lien retire sa condition.
 - **Erreurs** : le message du moteur s'affiche sous l'éditeur. Quand Graft sait
   où se trouve le problème (toujours sur PostgreSQL, souvent sur MySQL et
   SQLite), le mot fautif est **souligné en rouge** dans l'éditeur et le message

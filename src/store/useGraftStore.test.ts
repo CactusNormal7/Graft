@@ -400,6 +400,35 @@ describe("scripts returning several results", () => {
   });
 });
 
+describe("conditional links", () => {
+  it("skips what follows an unmet condition, runs the rest, and saves the condition", async () => {
+    const check = store.getState().addBlock("query", { x: 0, y: 0 });
+    const fix = store.getState().addBlock("script", { x: 600, y: 0 });
+    const after = store.getState().addBlock("query", { x: 1200, y: 0 });
+    const independent = store.getState().addBlock("query", { x: 0, y: 600 });
+    store.getState().updateSql(check, "SELECT 'problem'");
+    store.getState().updateSql(fix, "UPDATE t SET fixed = 1");
+    store.getState().updateSql(after, "SELECT 'after'");
+    store.getState().updateSql(independent, "SELECT 'independent'");
+    store.getState().renameBlock(fix, "Fix");
+    store.getState().renameBlock(after, "After the fix");
+    store.getState().connectBlocks({ source: check, target: fix, sourceHandle: null, targetHandle: null });
+    store.getState().connectBlocks({ source: fix, target: after, sourceHandle: null, targetHandle: null });
+    const checkLink = store.getState().edges.find((edge) => edge.source === check)!;
+    store.getState().setLinkCondition(checkLink.id, "ifNoRows");
+    executedSql.length = 0;
+
+    await store.getState().runAll();
+    expect(executedSql).toEqual(["SELECT 'problem'", "SELECT 'independent'"]);
+    const toasts = store.getState().toasts;
+    expect(toasts[toasts.length - 1]?.message).toMatch(/Skipped "Fix", "After the fix": a link condition/);
+
+    await store.getState().saveProject();
+    const savedEdges = JSON.parse(files.get("/p/a.graft")!).pages[0].edges as { condition?: string }[];
+    expect(savedEdges.filter((edge) => edge.condition === "ifNoRows")).toHaveLength(1);
+  });
+});
+
 describe("schema changes", () => {
   it("tells once, at the end of a chain, what it changed in the schema", async () => {
     const first = store.getState().addBlock("migration", { x: 0, y: 0 });

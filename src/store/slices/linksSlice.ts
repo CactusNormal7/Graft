@@ -5,6 +5,7 @@
  */
 import { applyEdgeChanges, type Connection, type EdgeChange } from "@xyflow/react";
 import { checkFlowLink, type LinkCheck } from "../../domain/links";
+import type { RunCondition } from "../../domain/runConditions";
 import type { SliceCreator } from "../graftState";
 import { createLink, isSqlNode, type LinkEdge } from "../canvasModel";
 
@@ -17,8 +18,11 @@ export interface LinksSlice {
   /** Draw a flow link (React Flow `onConnect`); refused connections are reported. */
   connectBlocks: (connection: Connection) => void;
   setLinkLabel: (id: string, label: string) => void;
+  /** Make a flow link conditional ("ifRows" / "ifNoRows"), or unconditional. */
+  setLinkCondition: (id: string, condition: RunCondition | undefined) => void;
   deleteLink: (id: string) => void;
-  /** Reverse a flow link: the target now runs first. */
+  /** Reverse a flow link: the target now runs first. Its condition, which
+   *  was about the old source's rows, is dropped. */
   reverseLink: (id: string) => void;
 }
 
@@ -53,6 +57,13 @@ export const createLinksSlice: SliceCreator<LinksSlice> = (set, get) => ({
         edge.id === id && edge.data
           ? { ...edge, data: { ...edge.data, label: label.trim() || undefined } }
           : edge,
+      ),
+    }),
+
+  setLinkCondition: (id, condition) =>
+    set({
+      edges: get().edges.map((edge) =>
+        edge.id === id && edge.data?.kind === "flow" ? { ...edge, data: { ...edge.data, condition } } : edge,
       ),
     }),
 

@@ -4,6 +4,7 @@
  */
 import type { Edge, Node } from "@xyflow/react";
 import type { LinkData, LinkKind } from "../domain/links";
+import type { RunCondition } from "../domain/runConditions";
 import { makeLinkId } from "../domain/links";
 import type {
   BlockType,
@@ -103,6 +104,7 @@ export function createLink(
   source: string,
   target: string,
   label?: string,
+  condition?: RunCondition,
 ): LinkEdge {
   return {
     id: makeLinkId(kind, source, target),
@@ -111,7 +113,7 @@ export function createLink(
     target,
     // Result links follow their block; only the block's own menu removes them.
     deletable: kind === "flow",
-    data: { kind, ...(label ? { label } : {}) },
+    data: { kind, ...(label ? { label } : {}), ...(condition ? { condition } : {}) },
   };
 }
 

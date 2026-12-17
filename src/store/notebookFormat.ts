@@ -67,6 +67,7 @@ function serializeEdges(edges: LinkEdge[]): NotebookEdge[] {
       target: edge.target,
       kind: edge.data!.kind as "flow" | "result",
       ...(edge.data?.label ? { label: edge.data.label } : {}),
+      ...(edge.data?.condition ? { condition: edge.data.condition } : {}),
     }));
 }
 
@@ -126,7 +127,7 @@ function deserializeEdges(rawEdges: NotebookEdge[] | undefined, nodes: AnyNode[]
     .filter((raw) => existingIds.has(raw.source) && existingIds.has(raw.target))
     .map((raw) => {
       const kind = raw.kind ?? (resultBlockIds.has(raw.target) ? "result" : "flow");
-      return createLink(kind, raw.source, raw.target, raw.label);
+      return createLink(kind, raw.source, raw.target, raw.label, kind === "flow" ? raw.condition : undefined);
     });
 }
 
