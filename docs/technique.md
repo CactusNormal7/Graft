@@ -222,6 +222,7 @@ Graft/
 │   │   ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject
 │   │   ├── orm.ts            # résultat / JSON imbriqué → INSERT multi-tables
 │   │   ├── tableSql.ts       # modèles SELECT / INSERT / UPDATE / DELETE / CREATE TABLE d'une table de l'explorateur
+│   │   ├── nodeArrangement.ts # aligner / répartir une sélection (rectangles absolus → coins)
 │   │   ├── diagnostics.ts    # requêtes de santé DBA par moteur (sessions, verrous, tailles, index inutilisés…)
 │   │   ├── rowSql.ts         # SQL des actions par ligne (UPDATE / DELETE / dupliquer / ouvrir)
 │   │   ├── sqlFormat.ts      # quoteIdent / quoteTableName / sqlLiteral (échappement SQL centralisé)
@@ -909,6 +910,16 @@ CREATE TABLE) sans l'exécuter. `UPDATE`/`DELETE` filtrent sur la clé primaire
 touchent aucune ligne. Le `CREATE TABLE` est reconstruit depuis `TableInfo`
 (types, `NOT NULL`, PK, FK, index hors PK) ; un commentaire en tête rappelle que
 les valeurs par défaut et les `CHECK` ne sont pas introspectés.
+
+**Aligner / répartir (`nodeArrangement.ts`)** — `arrangeSelectedNodes`
+travaille sur les rectangles absolus (`absolutePosition` + `nodeSize`) des
+nœuds sélectionnés, en écartant ceux dont la zone est aussi sélectionnée (ils
+suivent déjà leur zone), puis reconvertit chaque coin en coordonnées relatives
+au parent. Répartir garde le premier nœud et l'étendue actuelle, avec un écart
+égal d'au moins `MIN_DISTRIBUTION_GAP`. Le clic droit sur un nœud d'une
+sélection multiple (`isInMultiSelection`) laisse passer l'événement au canvas
+(`onNodeContextMenu` / `onSelectionContextMenu`) au lieu d'ouvrir le menu du
+bloc.
 
 **Zone de diagnostic (`diagnostics.ts`)** — `addDiagnosticsZone(position?)`
 pose une zone `Diagnostics · <moteur>` et, dedans (`parentId`), un bloc

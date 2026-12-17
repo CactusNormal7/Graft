@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
 import {
+  AlignStartVertical,
   Boxes,
   Check,
   Command,
@@ -28,6 +29,7 @@ import { isNoteNode, isSqlNode } from "../store/canvasModel";
 import { pagesWithActiveCommitted } from "../store/projectSnapshot";
 import { containsAllWords, excerptAround, searchWords } from "../domain/textSearch";
 import { tagsSearchText } from "../domain/blockTags";
+import { ARRANGEMENT_LABEL, type Arrangement } from "../domain/nodeArrangement";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
 import { shortcutLabel } from "./shortcuts";
 
@@ -199,6 +201,20 @@ function usePaletteEntries(): PaletteEntry[] {
         ]
       : [];
 
+    // Lining nodes up only makes sense for a multi-selection.
+    const selectedNodeCount = nodes.filter((node) => node.selected).length;
+    const arrangementCommands: PaletteEntry[] =
+      selectedNodeCount >= 2
+        ? (Object.keys(ARRANGEMENT_LABEL) as Arrangement[]).map((arrangement) => ({
+            id: `arrange-${arrangement}`,
+            section: "Commands",
+            label: ARRANGEMENT_LABEL[arrangement],
+            detail: `${selectedNodeCount} selected nodes`,
+            icon: <AlignStartVertical size={ICON_SIZE} />,
+            run: () => actions().arrangeSelectedNodes(arrangement),
+          }))
+        : [];
+
     // Picking a block or a note on another page opens that page first.
     const showOnPage = (pageId: string, nodeId: string, onShown?: () => void) => {
       const show = () => {
@@ -252,7 +268,7 @@ function usePaletteEntries(): PaletteEntry[] {
         focusedBlockId ? actions().insertSnippetReference(snippet.id) : actions().addBlockFromSnippet(snippet.id),
     }));
 
-    return [...transactionCommands, ...commands, ...blocks, ...notes, ...favorites];
+    return [...transactionCommands, ...arrangementCommands, ...commands, ...blocks, ...notes, ...favorites];
   }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, isAutoSaveEnabled, fitView, openSchemaDiagram, actions]);
 }
 

@@ -251,6 +251,24 @@ describe("selecting a block", () => {
   });
 });
 
+describe("arranging nodes", () => {
+  it("aligns the selected nodes and leaves the others alone", () => {
+    const first = store.getState().addBlock("query", { x: 100, y: 0 });
+    const second = store.getState().addBlock("query", { x: 300, y: 900 });
+    const untouched = store.getState().addBlock("query", { x: 2000, y: 0 });
+    store.setState({
+      nodes: store.getState().nodes.map((node) => ({ ...node, selected: node.id === first || node.id === second })),
+    });
+
+    store.getState().arrangeSelectedNodes("align-left");
+
+    const positionOf = (id: string) => store.getState().nodes.find((node) => node.id === id)!.position;
+    expect(positionOf(second)).toEqual({ x: 100, y: 900 });
+    expect(positionOf(first)).toEqual({ x: 100, y: 0 });
+    expect(positionOf(untouched)).toEqual({ x: 2000, y: 0 });
+  });
+});
+
 describe("diagnostics zone", () => {
   it("opens the engine's health checks as blocks inside one zone, without running them", () => {
     const zoneId = store.getState().addDiagnosticsZone()!;

@@ -321,6 +321,12 @@ affiche toute la sidebar.
   aussi sur le canvas), un second clic réaffiche tout.
 
 ### Zones et pages
+- **Aligner / répartir** : sélectionner plusieurs blocs, notes ou zones
+  (⌘-clic / Ctrl-clic, ou ⇧ + glisser sur le fond pour un rectangle de
+  sélection), puis clic droit sur l'un d'eux : *Align left edges*, *Align top
+  edges*, *Distribute horizontally / vertically* (écarts égaux, jamais moins de
+  40 px, l'ordre est conservé). Aussi dans la palette tant que la sélection
+  compte au moins deux éléments.
 - **Zones** : **Zone** dans la barre (ou clic droit sur le fond) crée un cadre
   coloré. Glisse des blocs dedans pour les y attacher : déplacer la zone déplace
   ses blocs. Sors un bloc du cadre pour le détacher. Double-clic sur le titre

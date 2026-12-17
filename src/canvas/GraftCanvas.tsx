@@ -9,9 +9,23 @@ import {
   type FinalConnectionState,
   type OnBeforeDelete,
 } from "@xyflow/react";
-import { ArrowLeftRight, Boxes, Link2, Maximize, Pencil, StickyNote, Trash2, Workflow, X } from "lucide-react";
+import {
+  AlignHorizontalSpaceAround,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceAround,
+  ArrowLeftRight,
+  Boxes,
+  Link2,
+  Maximize,
+  Pencil,
+  StickyNote,
+  Trash2,
+  Workflow,
+  X,
+} from "lucide-react";
 import { useGraftStore, type AnyNode, type LinkEdge as LinkEdgeType } from "../store/useGraftStore";
-import { isTableNode } from "../store/canvasModel";
+import { isInMultiSelection, isTableNode } from "../store/canvasModel";
 import { ContextMenu, type MenuAction } from "../components/ui/ContextMenu";
 import { SqlBlockNode } from "./nodes/SqlBlockNode";
 import { ResultBlockNode } from "./nodes/ResultBlockNode";
@@ -24,6 +38,7 @@ import { LinkMarkers } from "./links/LinkMarkers";
 import { ConnectionPreview } from "./links/ConnectionPreview";
 import { useDependencyLinks, useForeignKeyLinks } from "./links/useCanvasLinks";
 import { EmptyCanvas } from "./EmptyCanvas";
+import { ARRANGEMENT_LABEL, type Arrangement } from "../domain/nodeArrangement";
 import { useBlockKeyboardNavigation } from "./useBlockKeyboardNavigation";
 
 const NODE_TYPES = {
@@ -41,6 +56,13 @@ const MINIMAP_SIZE = { width: 160, height: 110 };
 const CONNECTION_SNAP_RADIUS = 40;
 /** New block created by dropping a link on empty canvas: centred under the pointer. */
 const DROPPED_BLOCK_OFFSET = { x: 40, y: 24 };
+
+const ARRANGEMENT_ICON: Record<Arrangement, React.ReactNode> = {
+  "align-left": <AlignStartVertical size={MENU_ICON_SIZE} />,
+  "align-top": <AlignStartHorizontal size={MENU_ICON_SIZE} />,
+  "distribute-horizontally": <AlignHorizontalSpaceAround size={MENU_ICON_SIZE} />,
+  "distribute-vertically": <AlignVerticalSpaceAround size={MENU_ICON_SIZE} />,
+};
 
 type CanvasMenu = { x: number; y: number; actions: MenuAction[] };
 
@@ -136,6 +158,20 @@ export function GraftCanvas() {
     },
     [actions, getIntersectingNodes, getInternalNode],
   );
+
+  const openSelectionMenu = (event: React.MouseEvent) => {
+    event.preventDefault();
+    const arrangements = Object.keys(ARRANGEMENT_LABEL) as Arrangement[];
+    setMenu({
+      x: event.clientX,
+      y: event.clientY,
+      actions: arrangements.map((arrangement) => ({
+        label: ARRANGEMENT_LABEL[arrangement],
+        icon: ARRANGEMENT_ICON[arrangement],
+        onClick: () => actions().arrangeSelectedNodes(arrangement),
+      })),
+    });
+  };
 
   const openPaneMenu = (event: React.MouseEvent | MouseEvent) => {
     event.preventDefault();
@@ -254,6 +290,10 @@ export function GraftCanvas() {
         deleteKeyCode={DELETE_KEYS}
         onNodeDragStop={handleNodeDragStop}
         onPaneContextMenu={openPaneMenu}
+        onSelectionContextMenu={openSelectionMenu}
+        onNodeContextMenu={(event, node) => {
+          if (isInMultiSelection(actions().nodes, node.id)) openSelectionMenu(event);
+        }}
         onEdgeContextMenu={openLinkMenu}
         onDoubleClick={(event) => {
           // Only a double-click on the empty background, not inside a block.

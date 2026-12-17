@@ -149,6 +149,13 @@ export function sqlBlocksInReadingOrder(nodes: AnyNode[]): SqlNode[] {
     .map(({ node }) => node);
 }
 
+/** True when `node` is one of several selected nodes: its right-click then
+ *  offers to arrange the selection rather than its own menu. */
+export function isInMultiSelection(nodes: AnyNode[], nodeId: string): boolean {
+  const selected = nodes.filter((node) => node.selected);
+  return selected.length > 1 && selected.some((node) => node.id === nodeId);
+}
+
 export type ReadingDirection = "next" | "previous";
 
 /** The SQL block before or after `currentId` in reading order. Without a

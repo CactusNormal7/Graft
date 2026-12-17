@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { NodeResizer, type NodeProps } from "@xyflow/react";
 import { FileCode2, FileDown, ListEnd, MoreHorizontal, RotateCw, X } from "lucide-react";
 import { useGraftStore, type ResultNode } from "../../store/useGraftStore";
+import { isInMultiSelection } from "../../store/canvasModel";
 import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
 import { normalizeResultView, type ChartConfig } from "../../types";
 import { ResultTable } from "../results/ResultTable";
@@ -68,6 +69,8 @@ export function ResultBlockNode({ id, data, selected }: NodeProps<ResultNode>) {
     <div
       className={`block block--result${selected ? " is-selected" : ""} is-${data.status}`}
       onContextMenu={(event) => {
+        // Left to the canvas, which offers to arrange the whole selection.
+        if (isInMultiSelection(actions().nodes, id)) return;
         event.preventDefault();
         event.stopPropagation();
         setMenu({ x: event.clientX, y: event.clientY });

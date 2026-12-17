@@ -10,6 +10,7 @@ import { TABLE_STATEMENT_LABEL, tableStatementSql, type TableStatement } from ".
 import { replaceInEditor } from "../../components/editorRegistry";
 import { TABLE_NODE_WIDTH, estimatedTableHeight } from "../../domain/schemaDiagram";
 import { diagnosticQueries } from "../../domain/diagnostics";
+import { arrangeBoxes, type Arrangement } from "../../domain/nodeArrangement";
 import { ENGINE_LABEL } from "../../domain/connections";
 import { sqlDialectOf } from "../projectSnapshot";
 import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
@@ -78,6 +79,8 @@ export interface BlocksSlice {
    *  along, a group releases its children, links to removed nodes vanish. */
   deleteNodes: (ids: string[]) => void;
   setFocusedBlock: (id: string | null) => void;
+  /** Line up or spread the selected nodes (two or more). */
+  arrangeSelectedNodes: (arrangement: Arrangement) => void;
   /** Select this node alone, as a click on it would, and make it the focused block. */
   selectOnlyBlock: (id: string) => void;
 
@@ -341,6 +344,25 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
     },
 
     setFocusedBlock: (id) => set({ focusedBlockId: id }),
+
+    arrangeSelectedNodes: (arrangement) => {
+      const nodes = get().nodes;
+      const selectedIds = new Set(nodes.filter((node) => node.selected).map((node) => node.id));
+      // A node whose zone is selected too already moves with the zone.
+      const movable = nodes.filter((node) => selectedIds.has(node.id) && !selectedIds.has(node.parentId ?? ""));
+      if (movable.length < 2) return;
+      const boxes = movable.map((node) => ({ id: node.id, ...absolutePosition(node, nodes), ...nodeSize(node) }));
+      const arranged = arrangeBoxes(boxes, arrangement);
+      set({
+        nodes: nodes.map((node) => {
+          const target = arranged.get(node.id);
+          if (!target) return node;
+          const parent = nodes.find((candidate) => candidate.id === node.parentId);
+          const parentOrigin = parent ? absolutePosition(parent, nodes) : { x: 0, y: 0 };
+          return { ...node, position: { x: target.x - parentOrigin.x, y: target.y - parentOrigin.y } };
+        }),
+      });
+    },
 
     selectOnlyBlock: (id) =>
       set({

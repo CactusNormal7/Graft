@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { useGraftStore, type SqlNode } from "../../store/useGraftStore";
 import { pagesWithActiveCommitted, sqlDialectOf } from "../../store/projectSnapshot";
-import { isSqlNode } from "../../store/canvasModel";
+import { isInMultiSelection, isSqlNode } from "../../store/canvasModel";
 import { collectTags } from "../../domain/blockTags";
 import { activeBlockTag } from "../../store/activeBlockTag";
 import { findBlockCreatingTable, knownTablesKey } from "../../store/knownTables";
@@ -236,6 +236,8 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   }));
 
   const openContextMenu = (event: React.MouseEvent) => {
+    // Left to the canvas, which offers to arrange the whole selection.
+    if (isInMultiSelection(actions().nodes, id)) return;
     event.preventDefault();
     event.stopPropagation();
     setMenu({ x: event.clientX, y: event.clientY, kind: "block" });
