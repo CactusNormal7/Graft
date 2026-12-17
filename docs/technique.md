@@ -648,7 +648,7 @@ la base.
 | Commande | Signature | Rôle |
 |----------|-----------|------|
 | `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
-| `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`). PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
+| `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines, enums }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`) ; **enums** PostgreSQL (`pg_enum`, valeurs dans l'ordre `enumsortorder`, absent si aucun ; ceux d'extensions exclus). PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
 | `reset_session` | `() -> Result<(), String>` | ferme la session partagée par les blocs (transaction en cours annulée) |
 | `transaction_state` | `() -> Result<Option<bool>, String>` | la session est-elle dans une transaction ? (`None` : le moteur ne sait pas le dire, MySQL) |
 | `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours de la session (tous moteurs) ; `false` sans session |
@@ -989,7 +989,9 @@ joint à `TABLE_CONSTRAINTS` (MySQL 8.0.16+, MariaDB ; un serveur plus ancien
 n'a pas cette table et donne une liste vide plutôt qu'une erreur).
 
 **Schéma en SQL (`schemaDump.ts`)** — `addSchemaDumpBlock()` ouvre un bloc
-`script` (non exécuté) avec tout le schéma : les tables dans un ordre où une
+`script` (non exécuté) avec tout le schéma : les types énumérés PostgreSQL
+(`createEnumSql`, aussi utilisé par la section *Types* de la sidebar, store
+`dbEnums`, non mis en cache dans le `.graft`), puis les tables dans un ordre où une
 table référencée précède celles qui la référencent (`orderByForeignKeys`, tri
 topologique ; une auto-référence ou une table hors schéma ne compte pas), puis
 les tables prises dans un cycle de clés étrangères, précédées d'une note, puis

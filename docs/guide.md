@@ -354,7 +354,7 @@ qui les utilisent :
 ### Schéma en SQL
 Le bouton **code** de la section *Schema* (à côté du diagramme), la palette
 (*Open schema as SQL*) ou *Block → Open Schema as SQL* ouvre un **bloc script**
-avec tout le schéma reconstruit : chaque `CREATE TABLE` (clés, `CHECK`, index)
+avec tout le schéma reconstruit : les types énumérés (PostgreSQL), chaque `CREATE TABLE` (clés, `CHECK`, index)
 dans un ordre où une table passe avant celles qui la référencent, puis les vues.
 Rien n'est exécuté : c'est un point de départ pour recréer la base ailleurs, la
 versionner ou la relire. Les routines et triggers n'y sont pas : ouvre chacun
@@ -374,6 +374,9 @@ affiche toute la sidebar.
   table hors `search_path` s'écrit `schema.table`, et c'est ce que Graft génère.
   Les **triggers** de chaque table apparaissent sous ses index (moment et
   événements, par exemple *before insert or update*).
+- **Types** (PostgreSQL) : les types énumérés (`CREATE TYPE … AS ENUM`) et
+  leurs valeurs, dans l'ordre déclaré. Double-clic : leur `CREATE TYPE` dans un
+  nouveau bloc. Le *Schéma en SQL* les crée avant les tables.
 - **Routines** (PostgreSQL, MySQL) : les fonctions et procédures de la base,
   avec leurs arguments. **Double-clic sur une routine ou un trigger** ouvre sa
   définition (`CREATE …`) dans un nouveau bloc, prête à être modifiée puis

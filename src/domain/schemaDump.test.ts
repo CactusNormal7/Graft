@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TableInfo } from "../types";
-import { orderByForeignKeys, schemaDumpSql } from "./schemaDump";
+import { createEnumSql, orderByForeignKeys, schemaDumpSql } from "./schemaDump";
 
 function table(name: string, references: string[] = [], extra: Partial<TableInfo> = {}): TableInfo {
   return {
@@ -46,6 +46,13 @@ describe("schemaDumpSql", () => {
     expect(sql.indexOf('CREATE TABLE "customers"')).toBeLessThan(sql.indexOf('CREATE TABLE "orders"'));
     expect(sql).toContain("CREATE VIEW v_orders AS SELECT 1;\n");
     expect(sql.startsWith("-- Rebuilt from the schema.\n")).toBe(true);
+  });
+
+  it("creates the enum types before the tables using them", () => {
+    const status = { name: "status", schema: "public", values: ["open", "it's done"] };
+    const sql = schemaDumpSql([table("orders")], "postgres", [status]);
+    expect(sql.indexOf("CREATE TYPE")).toBeLessThan(sql.indexOf("CREATE TABLE"));
+    expect(createEnumSql(status)).toBe(`CREATE TYPE "status" AS ENUM ('open', 'it''s done');`);
   });
 
   it("notes a view whose definition the server did not share", () => {

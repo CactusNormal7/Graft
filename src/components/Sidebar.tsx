@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Search,
   SquareFunction,
+  Tags,
   SquarePlus,
   Star,
   Table2,
@@ -32,13 +33,14 @@ import { isSqlNode } from "../store/canvasModel";
 import { collectTags } from "../domain/blockTags";
 import { activeBlockTag } from "../store/activeBlockTag";
 import { confirmDialog } from "../native";
-import type { BlockType, RoutineInfo, TableInfo } from "../types";
+import type { BlockType, EnumInfo, RoutineInfo, TableInfo } from "../types";
 import { insertIntoEditor } from "./editorRegistry";
 import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 import { TABLE_STATEMENT_LABEL, type TableStatement } from "../domain/tableSql";
 import { rowEstimateLabel } from "../domain/tableHover";
 import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
 import { useOpenSchemaDump } from "./useOpenSchemaDump";
+import { createEnumSql } from "../domain/schemaDump";
 
 const ICON_SIZE = 13;
 
@@ -243,6 +245,24 @@ function RoutineRow({ routine }: { routine: RoutineInfo }) {
   );
 }
 
+function EnumRow({ enumType }: { enumType: EnumInfo }) {
+  const labels = enumType.values.join(", ");
+  return (
+    <div
+      className="sidebar-item schema-routine"
+      title={`${enumType.name}: ${labels}. Double-click to open its CREATE TYPE in a new block`}
+      onDoubleClick={() => openDefinition(enumType.name, "migration", createEnumSql(enumType))}
+    >
+      <Tags size={12} className="sidebar-item__icon schema-routine__icon" />
+      <span className="sidebar-item__name">
+        {enumType.name}
+        <span className="schema-routine__arguments"> {labels}</span>
+      </span>
+      <span className="schema-table__count">{enumType.values.length}</span>
+    </div>
+  );
+}
+
 function SchemaHeader({ group, isOpen, onToggle }: { group: SchemaGroup; isOpen: boolean; onToggle: () => void }) {
   return (
     <div
@@ -262,6 +282,7 @@ function SchemaHeader({ group, isOpen, onToggle }: { group: SchemaGroup; isOpen:
 export function Sidebar() {
   const dbSchema = useGraftStore((s) => s.dbSchema);
   const dbRoutines = useGraftStore((s) => s.dbRoutines);
+  const dbEnums = useGraftStore((s) => s.dbEnums);
   const dbStatus = useGraftStore((s) => s.dbStatus);
   const snippets = useGraftStore((s) => s.snippets);
   const focusedBlockId = useGraftStore((s) => s.focusedBlockId);
@@ -294,6 +315,10 @@ export function Sidebar() {
   const visibleRoutines = useMemo(
     () => dbRoutines.filter((routine) => !normalizedQuery || routine.name.toLowerCase().includes(normalizedQuery)),
     [dbRoutines, normalizedQuery],
+  );
+  const visibleEnums = useMemo(
+    () => dbEnums.filter((enumType) => !normalizedQuery || enumType.name.toLowerCase().includes(normalizedQuery)),
+    [dbEnums, normalizedQuery],
   );
   // A single schema (or none, on SQLite and MySQL) needs no header.
   const hasSchemaHeaders = schemaGroups.length > 1;
@@ -399,6 +424,15 @@ export function Sidebar() {
             {visibleRoutines.length === 0 && <p className="sidebar__empty">No match for “{query}”.</p>}
             {visibleRoutines.map((routine) => (
               <RoutineRow key={`${routine.name}(${routine.arguments})`} routine={routine} />
+            ))}
+          </SidebarSection>
+        )}
+
+        {dbEnums.length > 0 && (
+          <SidebarSection title="Types" count={dbEnums.length}>
+            {visibleEnums.length === 0 && <p className="sidebar__empty">No match for “{query}”.</p>}
+            {visibleEnums.map((enumType) => (
+              <EnumRow key={enumType.name} enumType={enumType} />
             ))}
           </SidebarSection>
         )}

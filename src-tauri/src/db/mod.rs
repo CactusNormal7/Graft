@@ -231,11 +231,25 @@ pub struct RoutineInfo {
     pub definition: String,
 }
 
+/// A PostgreSQL enum type. MySQL writes its enums in the column type, and
+/// SQLite has none.
+#[derive(Serialize, Debug)]
+pub struct EnumInfo {
+    /// The name to write in SQL: bare, or `schema.name` for a type outside
+    /// the `search_path`.
+    pub name: String,
+    pub schema: String,
+    /// Labels in their declared order.
+    pub values: Vec<String>,
+}
+
 /// Everything the explorer shows about a database.
 #[derive(Serialize, Debug)]
 pub struct DatabaseSchema {
     pub tables: Vec<TableInfo>,
     pub routines: Vec<RoutineInfo>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub enums: Vec<EnumInfo>,
 }
 
 /// Stands for an index part that is an expression when the engine does not

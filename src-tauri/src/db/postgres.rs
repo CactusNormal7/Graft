@@ -18,7 +18,7 @@ use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, 
 
 use super::results::{text_cell_to_json, ResultCollector};
 use super::{
-    connect_with_timeout, ColumnInfo, DatabaseSchema, ForeignKey, IndexInfo, QueryResult,
+    connect_with_timeout, ColumnInfo, DatabaseSchema, EnumInfo, ForeignKey, IndexInfo, QueryResult,
     RoutineInfo, ServerConnection, SslMode, TableInfo, TriggerInfo,
 };
 
@@ -239,11 +239,48 @@ pub async fn introspect(
     let routines = read_routines(&mut connection)
         .await
         .map_err(|error| error.to_string())?;
+    let enums = read_enums(&mut connection)
+        .await
+        .map_err(|error| error.to_string())?;
     connection
         .close()
         .await
         .map_err(|error| error.to_string())?;
-    Ok(DatabaseSchema { tables, routines })
+    Ok(DatabaseSchema {
+        tables,
+        routines,
+        enums,
+    })
+}
+
+/// User enum types with their labels in order; those an extension installed
+/// are left out.
+async fn read_enums(connection: &mut PgConnection) -> Result<Vec<EnumInfo>, sqlx::Error> {
+    let rows: Vec<(String, String, Vec<String>)> = sqlx::query_as(&format!(
+        "SELECT CASE WHEN pg_type_is_visible(t.oid) THEN t.typname::text \
+                     ELSE n.nspname || '.' || t.typname END, \
+                n.nspname::text, \
+                array_agg(e.enumlabel::text ORDER BY e.enumsortorder) \
+         FROM pg_type t \
+         JOIN pg_enum e ON e.enumtypid = t.oid \
+         JOIN pg_namespace n ON n.oid = t.typnamespace \
+         WHERE {USER_SCHEMAS} \
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d \
+                           WHERE d.classid = 'pg_type'::regclass AND d.objid = t.oid AND d.deptype = 'e') \
+         GROUP BY t.oid, t.typname, n.nspname \
+         ORDER BY n.nspname, t.typname"
+    ))
+    .fetch_all(&mut *connection)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(name, schema, values)| EnumInfo {
+            name,
+            schema,
+            values,
+        })
+        .collect())
 }
 
 /// User functions and procedures; aggregates, window functions and those an
@@ -487,7 +524,7 @@ mod tests {
             &server,
             password,
             "DROP VIEW IF EXISTS graft_vips; DROP TABLE IF EXISTS graft_orders, graft_customers; \
-             DROP SCHEMA IF EXISTS graft_archive CASCADE",
+             DROP TYPE IF EXISTS graft_status; DROP SCHEMA IF EXISTS graft_archive CASCADE",
             10,
         )
         .await
@@ -495,13 +532,15 @@ mod tests {
         let created = run(
             &server,
             password,
-            "CREATE TABLE graft_customers (id serial PRIMARY KEY, name text NOT NULL, vip boolean, \
+            "CREATE TYPE graft_status AS ENUM ('open', 'paid', 'void');\n\
+             CREATE TABLE graft_customers (id serial PRIMARY KEY, name text NOT NULL, vip boolean, \
                country char(2) DEFAULT 'eu' CHECK (country <> ''));\n\
              CREATE TABLE graft_orders (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, \
                customer_id int REFERENCES graft_customers(id), total numeric(10,2), placed_on date);\n\
              INSERT INTO graft_customers (name, vip) VALUES ('Ada', true), ('Linus', false);\n\
              CREATE INDEX graft_orders_double_total ON graft_orders ((total * 2));\n\
              CREATE SCHEMA graft_archive;\n\
+             CREATE TYPE graft_archive.graft_level AS ENUM ('low', 'high');\n\
              CREATE TABLE graft_archive.graft_orders (id int PRIMARY KEY, \
                customer_id int REFERENCES graft_customers(id));\n\
              CREATE FUNCTION graft_archive.graft_touch() RETURNS trigger LANGUAGE plpgsql \
@@ -647,6 +686,18 @@ mod tests {
         assert!(purge.definition.contains("CREATE OR REPLACE PROCEDURE"));
         assert!(customers.columns[1].notnull);
 
+        let status = introspected
+            .enums
+            .iter()
+            .find(|enum_type| enum_type.name == "graft_status")
+            .unwrap();
+        assert_eq!(status.values, vec!["open", "paid", "void"]);
+        assert!(introspected
+            .enums
+            .iter()
+            .any(|enum_type| enum_type.name == "graft_archive.graft_level"
+                && enum_type.schema == "graft_archive"));
+
         assert!(server_version(&server, password)
             .await
             .unwrap()
@@ -655,7 +706,7 @@ mod tests {
             &server,
             password,
             "DROP SCHEMA graft_archive CASCADE; DROP VIEW graft_vips; \
-             DROP TABLE graft_orders, graft_customers",
+             DROP TABLE graft_orders, graft_customers; DROP TYPE graft_status",
             10,
         )
         .await

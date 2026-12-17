@@ -145,7 +145,11 @@ pub async fn introspect(
         .close()
         .await
         .map_err(|error| error.to_string())?;
-    Ok(DatabaseSchema { tables, routines })
+    Ok(DatabaseSchema {
+        tables,
+        routines,
+        enums: Vec::new(),
+    })
 }
 
 /// The id of `connection` on the server, to interrupt its statements.

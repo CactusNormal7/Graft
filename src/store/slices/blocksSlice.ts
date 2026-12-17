@@ -276,7 +276,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       return get().openSqlBlock({
         title: SCHEMA_DUMP_TITLE,
         blockType: "script",
-        sql: schemaDumpSql(dbSchema, sqlDialectOf(get())),
+        sql: schemaDumpSql(dbSchema, sqlDialectOf(get()), get().dbEnums),
       });
     },
 

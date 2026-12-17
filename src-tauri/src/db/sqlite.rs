@@ -355,6 +355,7 @@ async fn read_schema(db_path: &str) -> Result<DatabaseSchema, sqlx::Error> {
     Ok(DatabaseSchema {
         tables: schema,
         routines: Vec::new(),
+        enums: Vec::new(),
     })
 }
 

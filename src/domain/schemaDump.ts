@@ -1,8 +1,8 @@
 /**
- * The whole introspected schema as one SQL script: every table (with its
- * keys, CHECK constraints and indexes) in an order where a referenced table
- * comes before the tables pointing at it, then every view whose definition
- * the server shared. It opens in a script block to review; nothing runs.
+ * The whole introspected schema as one SQL script: the enum types the
+ * columns may use, every table (with its keys, CHECK constraints and indexes)
+ * in an order where a referenced table comes before the tables pointing at
+ * it, then every view whose definition the server shared. It opens in a script block to review; nothing runs.
  *
  * Routines and triggers are left out: their bodies hold semicolons that a
  * plain script cannot split safely on every engine. The explorer opens each
@@ -10,21 +10,29 @@
  *
  * Pure module: no React, no store, no Tauri.
  */
-import type { TableInfo } from "../types";
+import type { EnumInfo, TableInfo } from "../types";
 import type { DbEngine } from "./connections";
+import { quoteTableName, sqlLiteral } from "./sqlFormat";
 import { createTableSql, rebuiltSchemaHeader } from "./tableSql";
 
 const VIEW_KIND = "view";
 const ROUTINES_NOTE = "-- Routines and triggers are not included: open each one from the schema explorer.";
 const CYCLE_NOTE = "-- These tables reference each other: add their foreign keys after creating them.";
 
-export function schemaDumpSql(schema: TableInfo[], dialect: DbEngine): string {
+/** `CREATE TYPE … AS ENUM (…)`, labels in their declared order. */
+export function createEnumSql(enumType: EnumInfo): string {
+  const labels = enumType.values.map((value) => sqlLiteral(value, "postgres")).join(", ");
+  return `CREATE TYPE ${quoteTableName(enumType.name, "postgres")} AS ENUM (${labels});`;
+}
+
+export function schemaDumpSql(schema: TableInfo[], dialect: DbEngine, enums: EnumInfo[] = []): string {
   const tables = schema.filter((relation) => relation.kind !== VIEW_KIND);
   const views = schema.filter((relation) => relation.kind === VIEW_KIND);
   const { ordered, cyclic } = orderByForeignKeys(tables);
 
   const sections = [
     `${rebuiltSchemaHeader(dialect)}\n${ROUTINES_NOTE}`,
+    ...enums.map(createEnumSql),
     ...ordered.map((table) => createTableSql(table, dialect)),
     ...(cyclic.length > 0 ? [CYCLE_NOTE, ...cyclic.map((table) => createTableSql(table, dialect))] : []),
     ...views.map(viewSql),

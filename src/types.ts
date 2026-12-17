@@ -253,10 +253,21 @@ export interface RoutineInfo {
   definition: string;
 }
 
+/** A PostgreSQL enum type (MySQL writes its enums in the column type). */
+export interface EnumInfo {
+  /** The name to write in SQL; `schema.name` outside the search_path. */
+  name: string;
+  schema: string;
+  /** Labels in their declared order. */
+  values: string[];
+}
+
 /** What `introspect_schema` answers. */
 export interface DatabaseIntrospection {
   tables: TableInfo[];
   routines: RoutineInfo[];
+  /** Absent when the database has none. */
+  enums?: EnumInfo[];
 }
 
 /**
