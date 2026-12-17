@@ -619,10 +619,10 @@ describe("SQL errors", () => {
 });
 
 describe("database session", () => {
-  it("says so when the database cannot interrupt a query", async () => {
+  it("says so when there is no query to interrupt", async () => {
     await store.getState().cancelRunningQuery();
     const lastToast = store.getState().toasts[store.getState().toasts.length - 1];
-    expect(lastToast).toMatchObject({ tone: "info", message: "This database can't interrupt a running query." });
+    expect(lastToast).toMatchObject({ tone: "info", message: "No query is running." });
   });
 
   it("closes the session when leaving the project, so no transaction stays open", async () => {

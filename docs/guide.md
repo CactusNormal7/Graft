@@ -197,13 +197,12 @@ session neuve : tables temporaires et réglages disparaissent, une transaction
 en cours est annulée. C'est aussi fait automatiquement quand tu fermes ou
 changes de projet.
 
-**Annuler une requête longue** (PostgreSQL, MySQL) : pendant qu'un bloc
+**Annuler une requête longue** (SQLite, PostgreSQL, MySQL) : pendant qu'un bloc
 s'exécute, son bouton ▶ devient ■ ; clique dessus pour interrompre
 l'instruction. Pendant *Run all*, le bouton devient **Stop**. Aussi dans la
 palette ⌘K et le menu *Block* (*Cancel Running Query*). Le bloc passe en
 erreur et la chaîne s'arrête ; la session reste ouverte (sur PostgreSQL, une
-transaction en cours est avortée : termine-la par `ROLLBACK`). SQLite ne peut
-pas être interrompu.
+transaction en cours est avortée : termine-la par `ROLLBACK`).
 
 ### Relier les blocs
 Les liens donnent un **sens** au canvas : ils décrivent l'ordre d'exécution.
@@ -425,8 +424,6 @@ Génère l'exécutable/installeur dans `src-tauri/target/release/` (et le bundle
 
 ## 6. Limites actuelles (v0.1)
 
-- Une requête longue sur SQLite ne peut pas être annulée (PostgreSQL et
-  MySQL oui).
 - Pas encore de LSP (`sql-language-server`) : l'autocomplétion vient du schéma
   en cache, et les erreurs ne sont signalées qu'après exécution.
 - La détection des dépendances lit le SQL avec des règles simples (pas un vrai

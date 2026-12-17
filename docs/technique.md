@@ -107,9 +107,16 @@ verrou de la session (un `std::sync::Mutex` à part), car ce verrou est tenu
 pendant toute l'exécution. `cancel_query` ouvre une seconde connexion courte et
 envoie `pg_cancel_backend(pid)` (PostgreSQL : l'instruction échoue avec
 *canceling statement due to user request*, une transaction ouverte est
-avortée) ou `KILL QUERY id` (MySQL : la connexion reste ouverte). SQLite ne
-peut pas être interrompu par ce chemin : `cancel_query` répond `false` et
-l'interface le dit. Bouton ■ sur un bloc en cours, **Stop** à la place de
+avortée) ou `KILL QUERY id` (MySQL : la connexion reste ouverte). **SQLite**
+n'a pas de serveur : la session garde le handle brut de sa connexion
+(`sqlite::InterruptHandle`, via `lock_handle().as_raw_handle()`) et
+`cancel_query` appelle `sqlite3_interrupt`, prévu pour être appelé depuis un
+autre thread (l'instruction échoue avec *interrupted*). Ce handle n'est valide
+que tant que la connexion est ouverte : la session vide le `CancelTarget` sous
+son verrou **avant** de fermer la connexion, et l'interruption se fait verrou
+tenu (seul code `unsafe` du projet). Dépendance directe `libsqlite3-sys`
+(même version que celle de sqlx) pour cet appel. `cancel_query` répond `false`
+sans session, et l'interface dit qu'aucune requête ne tourne. Bouton ■ sur un bloc en cours, **Stop** à la place de
 *Run all* pendant une chaîne, palette et menu *Block*.
 
 ### Plateformes cibles
@@ -275,7 +282,7 @@ Graft/
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
 │       └── results/          # ResultTable, JsonTreeView, ChartView, PlanView/usePlan, useInnerScroll, clipboard
 └── src-tauri/                # backend Rust (Tauri)
-    ├── Cargo.toml            # deps Rust (tauri, sqlx, tokio, plugins)
+    ├── Cargo.toml            # deps Rust (tauri, sqlx, libsqlite3-sys, tokio, keyring, plugins)
     ├── tauri.conf.json       # config app (fenêtre, bundle, identifier)
     ├── capabilities/default.json  # permissions du webview : `core:default` uniquement
     └── src/
@@ -540,7 +547,7 @@ la base.
 | `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`). PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
 | `reset_session` | `() -> Result<(), String>` | ferme la session partagée par les blocs (transaction en cours annulée) |
 | `transaction_state` | `() -> Result<Option<bool>, String>` | la session est-elle dans une transaction ? (`None` : le moteur ne sait pas le dire, MySQL) |
-| `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours de la session (PostgreSQL, MySQL) ; `false` pour SQLite ou sans session |
+| `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours de la session (tous moteurs) ; `false` sans session |
 | `test_connection` | `(connection: ConnectionConfig, password: Option<String>) -> Result<String, String>` | vérifie une connexion avant de l'enregistrer ; renvoie la version du serveur |
 | `save_password` / `delete_password` / `has_password` | `(credential_id, …)` | mot de passe d'une connexion dans le trousseau du système (jamais relu par le webview) |
 | `save_notebook` | `(path: String, contents: String) -> Result<(), String>` | écrit un `.graft` (atomique) |
@@ -1083,8 +1090,7 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   utilisateur sont introspectés (tables et routines hors `search_path`
   qualifiées). Séquences, types et vues matérialisées en tant que tels ne sont
   pas encore distingués dans l'explorateur.
-- Une seule session à la fois, exécutions sérialisées. Une requête longue
-  s'annule sur PostgreSQL et MySQL, pas sur SQLite.
+- Une seule session à la fois, exécutions sérialisées.
 - Chaque projet porte sa connexion ; les connexions qui ont fonctionné sont
   reproposées et peuvent être nommées (`savedConnections.ts`), mais leurs
   paramètres ne s'éditent pas encore dans un gestionnaire dédié.

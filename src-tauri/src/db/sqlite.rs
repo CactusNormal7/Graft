@@ -5,6 +5,7 @@
 //! database when a new project asks for one.
 
 use std::collections::HashMap;
+use std::ptr::NonNull;
 use std::time::Instant;
 
 use futures_util::TryStreamExt;
@@ -26,6 +27,35 @@ pub(super) async fn connect(db_path: &str) -> Result<SqliteConnection, sqlx::Err
         .create_if_missing(true)
         .connect()
         .await
+}
+
+/// Interrupts the statement running on one SQLite connection. SQLite has no
+/// server to ask, but `sqlite3_interrupt` may be called from another thread.
+#[derive(Clone, Copy)]
+pub(super) struct InterruptHandle(NonNull<libsqlite3_sys::sqlite3>);
+
+// SAFETY: `sqlite3_interrupt` is documented as safe to call from a thread
+// other than the one running the statement; the handle is used for nothing else.
+unsafe impl Send for InterruptHandle {}
+unsafe impl Sync for InterruptHandle {}
+
+impl InterruptHandle {
+    pub(super) async fn of(connection: &mut SqliteConnection) -> Result<Self, String> {
+        let mut handle = connection
+            .lock_handle()
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(Self(handle.as_raw_handle()))
+    }
+
+    /// Make the running statement fail with "interrupted"; does nothing when
+    /// no statement runs.
+    ///
+    /// # Safety
+    /// The connection must still be open, and stay open until this returns.
+    pub(super) unsafe fn interrupt(&self) {
+        libsqlite3_sys::sqlite3_interrupt(self.0.as_ptr());
+    }
 }
 
 /// SQLite is loosely typed, so we probe a handful of concrete Rust types in

@@ -8,8 +8,9 @@
 //! loss) is dropped so the next run reconnects.
 //!
 //! A running statement can be interrupted from a second connection
-//! (PostgreSQL `pg_cancel_backend`, MySQL `KILL QUERY`): the store keeps the
-//! session's id on the server outside the session lock for that purpose.
+//! (PostgreSQL `pg_cancel_backend`, MySQL `KILL QUERY`) or, for SQLite, with
+//! `sqlite3_interrupt` on the connection itself: the store keeps what that
+//! needs outside the session lock, which the statement holds.
 
 use sqlx::mysql::MySqlConnection;
 use sqlx::postgres::PgConnection;
@@ -59,6 +60,9 @@ impl EngineConnection {
                     connection_id: mysql::connection_id(connection).await?,
                 })
             }
+            (Self::Sqlite(connection), ConnectionConfig::Sqlite { .. }) => Some(
+                CancelTarget::Sqlite(sqlite::InterruptHandle::of(connection).await?),
+            ),
             _ => None,
         })
     }
@@ -90,10 +94,13 @@ impl EngineConnection {
     }
 }
 
-/// The server and the session's id on it: enough to interrupt its running
-/// statement from a second connection. SQLite offers no such way here.
+/// What interrupting the session's running statement takes: for a server,
+/// the session's id on it, used from a second connection.
 #[derive(Clone)]
 enum CancelTarget {
+    /// Only valid while the session's connection is open: the store clears
+    /// it, under its lock, before closing that connection.
+    Sqlite(sqlite::InterruptHandle),
     Postgres {
         server: ServerConnection,
         backend_pid: i32,
@@ -147,8 +154,8 @@ impl SessionStore {
             Ok(result) => Ok(result),
             Err(error) => {
                 if is_connection_lost(&error) {
-                    *current = None;
                     *self.lock_cancel_target() = None;
+                    *current = None;
                     return Err(SqlError::from(format!(
                         "{error} (the connection was lost; the next run reconnects)"
                     )));
@@ -161,17 +168,19 @@ impl SessionStore {
         }
     }
 
-    /// Close the session: temporary tables, settings and any open transaction
-    /// are discarded (an uncommitted transaction is rolled back by the server).
     /// Interrupt the statement running on the session. Answers false when
-    /// there is nothing to interrupt this way: no session, or SQLite.
+    /// there is no session.
     pub async fn cancel(
         &self,
         resolve_password: impl FnOnce(&ServerConnection) -> Result<Option<String>, String>,
     ) -> Result<bool, String> {
+        if self.interrupt_sqlite_statement() {
+            return Ok(true);
+        }
         let target = self.lock_cancel_target().clone();
         match target {
-            None => return Ok(false),
+            // A SQLite target here appeared after the check above: nothing ran yet.
+            None | Some(CancelTarget::Sqlite(_)) => return Ok(false),
             Some(CancelTarget::Postgres {
                 server,
                 backend_pid,
@@ -199,6 +208,18 @@ impl SessionStore {
         }
     }
 
+    /// Interrupt a SQLite session's statement; false when the session is not SQLite.
+    fn interrupt_sqlite_statement(&self) -> bool {
+        let target = self.lock_cancel_target();
+        let Some(CancelTarget::Sqlite(handle)) = target.as_ref() else {
+            return false;
+        };
+        // SAFETY: the connection is open while the target is set, and it
+        // cannot close while this lock is held (see `CancelTarget::Sqlite`).
+        unsafe { handle.interrupt() };
+        true
+    }
+
     fn lock_cancel_target(&self) -> MutexGuard<'_, Option<CancelTarget>> {
         // The value is a plain id: a panic elsewhere cannot leave it half-written.
         self.cancel_target
@@ -206,6 +227,8 @@ impl SessionStore {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Close the session: temporary tables, settings and any open transaction
+    /// are discarded (an uncommitted transaction is rolled back by the server).
     pub async fn reset(&self) {
         *self.lock_cancel_target() = None;
         if let Some(session) = self.current.lock().await.take() {
@@ -443,7 +466,8 @@ mod tests {
             .await
             .unwrap();
         assert!(was_cancelled);
-        let _ = running.await.unwrap();
+        let outcome = running.await.unwrap();
+        assert!(outcome.is_err(), "the cancelled statement fails");
         assert!(
             started.elapsed() < std::time::Duration::from_secs(4),
             "the statement stopped early"
@@ -454,6 +478,19 @@ mod tests {
             .await;
         assert!(after.is_ok(), "the session survives a cancel: {after:?}");
         sessions.reset().await;
+    }
+
+    #[tokio::test]
+    async fn cancels_a_long_sqlite_statement() {
+        let (dir, config) = temporary_database("cancel");
+        cancels_a_long_statement(
+            config,
+            String::new(),
+            "WITH RECURSIVE counter(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM counter \
+             WHERE n < 1000000000) SELECT count(*) FROM counter",
+        )
+        .await;
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
@@ -484,18 +521,6 @@ mod tests {
             "SELECT SLEEP(10)",
         )
         .await;
-    }
-
-    #[tokio::test]
-    async fn sqlite_sessions_cannot_be_cancelled() {
-        let (dir, config) = temporary_database("cancel");
-        let sessions = SessionStore::default();
-        sessions
-            .run(&config, no_password, "SELECT 1", 10)
-            .await
-            .unwrap();
-        assert!(!sessions.cancel(|_| Ok(None)).await.unwrap());
-        std::fs::remove_dir_all(dir).ok();
     }
 
     /// Needs `GRAFT_TEST_POSTGRES` (see `test_support.rs`).

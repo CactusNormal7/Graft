@@ -31,5 +31,7 @@ sqlx = { version = "0.8", default-features = false, features = [
   "postgres",
   "mysql",
 ] }
+# Same version sqlx links; only used to call sqlite3_interrupt (query cancel).
+libsqlite3-sys = { version = "0.30", default-features = false }
 tokio = { version = "1", features = ["full"] }
 keyring = "4"

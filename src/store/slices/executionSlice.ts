@@ -319,11 +319,7 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
       try {
         const wasCancelled = await cancelQuery();
         if (!wasCancelled) {
-          get().notify(
-            "info",
-            "This database can't interrupt a running query.",
-            "SQLite finishes the statement it started.",
-          );
+          get().notify("info", "No query is running.");
         }
       } catch (error) {
         get().notify("error", "Could not cancel the query.", String(error));

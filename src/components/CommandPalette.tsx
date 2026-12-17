@@ -101,7 +101,6 @@ function usePaletteEntries(): PaletteEntry[] {
         id: "cancel-query",
         section: "Commands",
         label: "Cancel running query",
-        detail: "PostgreSQL and MySQL",
         icon: <Square size={ICON_SIZE} />,
         run: () => void actions().cancelRunningQuery(),
       },
