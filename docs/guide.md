@@ -263,9 +263,13 @@ Quitter avec des modifications non sauvegardées demande toujours confirmation.
 
 ### Palette de commandes (⌘K / Ctrl+K)
 Une seule barre pour tout faire au clavier : **commandes** (nouveau bloc, Run
-all, sauvegarde, réglages, afficher les dépendances…), **blocs** de la page
-(pour s'y rendre) et **favoris** (pour insérer leur référence). ↑/↓ pour
-naviguer, ↵ pour valider, Échap pour fermer.
+all, sauvegarde, réglages, afficher les dépendances…), **blocs** de toutes
+les pages (pour s'y rendre) et **favoris** (pour insérer leur référence). La
+recherche porte sur le titre **et tout le SQL** de chaque bloc : tape
+`orders total` pour retrouver le bloc qui utilise ces deux mots, où qu'ils
+soient dans le script. Le résultat montre le passage qui correspond et la page
+du bloc ; le choisir ouvre la page et centre le bloc. ↑/↓ pour naviguer, ↵
+pour valider, Échap pour fermer.
 
 ### Blocs favoris & sous-requêtes (`{{nom}}`)
 - **Enregistrer un favori** : menu ⋯ (ou clic droit) d'un bloc → **« Save as favorite… »**,

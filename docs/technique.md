@@ -199,6 +199,7 @@ Graft/
 │   │   ├── sqlErrorLocation.ts # où une erreur SQL se situe dans le bloc (position PG, messages SQLite/MySQL)
 │   │   ├── schemaTree.ts     # regroupement des tables par schéma pour la sidebar
 │   │   ├── runHistory.ts     # historique des exécutions d'un bloc (20 dernières, session seulement)
+│   │   ├── textSearch.ts     # recherche par mots (palette) et extrait autour de la correspondance
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
 │   ├── store/
@@ -231,7 +232,7 @@ Graft/
 │   │   ├── Sidebar.tsx       # schéma (types, PK, FK), favoris, blocs de la page
 │   │   ├── PageTabs.tsx      # onglets de pages
 │   │   ├── StatusBar.tsx     # état de la base, compteurs
-│   │   ├── CommandPalette.tsx       # ⌘K : commandes, aller à un bloc, favoris
+│   │   ├── CommandPalette.tsx       # ⌘K : commandes, recherche plein texte dans le SQL de tous les blocs (toutes pages), favoris
 │   │   ├── NewProjectModal.tsx      # création : nom, dossier, base nouvelle/existante, canvas d'exemple
 │   │   ├── ProjectSettingsModal.tsx # renommer, voir/changer la base, fermer le projet
 │   │   ├── Toasts.tsx        # notifications non bloquantes (remplacent alert())

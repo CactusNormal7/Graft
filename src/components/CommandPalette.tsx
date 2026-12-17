@@ -3,6 +3,8 @@ import { useReactFlow } from "@xyflow/react";
 import { Boxes, Command, FileInput, House, Link2, PanelLeft, Play, RotateCcw, Save, Settings, Square, Star } from "lucide-react";
 import { useGraftStore } from "../store/useGraftStore";
 import { isSqlNode } from "../store/canvasModel";
+import { pagesWithActiveCommitted } from "../store/projectSnapshot";
+import { containsAllWords, excerptAround, searchWords } from "../domain/textSearch";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
 import { shortcutLabel } from "./shortcuts";
 
@@ -11,11 +13,16 @@ interface PaletteEntry {
   section: "Commands" | "Blocks" | "Favorites";
   label: string;
   detail?: string;
+  /** Searched but not shown in full: a block's whole SQL. */
+  searchText?: string;
+  /** Shown before the detail: the page of a block, when there are several. */
+  context?: string;
   icon: ReactNode;
   run: () => void;
 }
 
 const MAX_SQL_PREVIEW = 70;
+const PAGE_SWITCH_SETTLE_MS = 60;
 const ICON_SIZE = 14;
 
 function sqlPreview(sql: string): string {
@@ -25,11 +32,15 @@ function sqlPreview(sql: string): string {
 /** Everything the palette can do, in display order. */
 function usePaletteEntries(): PaletteEntry[] {
   const nodes = useGraftStore((s) => s.nodes);
+  const pages = useGraftStore((s) => s.pages);
+  const activePageId = useGraftStore((s) => s.activePageId);
   const snippets = useGraftStore((s) => s.snippets);
   const focusedBlockId = useGraftStore((s) => s.focusedBlockId);
   const { fitView } = useReactFlow();
   const actions = useGraftStore.getState;
 
+  // Pages are read through actions() below; `nodes`, `pages` and
+  // `activePageId` are dependencies so the entries follow edits and switches.
   return useMemo(() => {
     const commands: PaletteEntry[] = [
       ...BLOCK_TYPES.map((blockType) => ({
@@ -85,17 +96,29 @@ function usePaletteEntries(): PaletteEntry[] {
       { id: "home", section: "Commands", label: "Go to projects", icon: <House size={ICON_SIZE} />, run: () => actions().goHome() },
     ];
 
-    const blocks: PaletteEntry[] = nodes.filter(isSqlNode).map((block) => ({
-      id: `block-${block.id}`,
-      section: "Blocks",
-      label: block.data.title,
-      detail: sqlPreview(block.data.sql),
-      icon: <span className={`type-dot type-dot--${block.data.blockType}`} />,
-      run: () => {
-        actions().setFocusedBlock(block.id);
-        void fitView({ nodes: [{ id: block.id }], duration: 300, maxZoom: 1.1, padding: 0.4 });
-      },
-    }));
+    // Blocks of every page; picking one on another page opens that page first.
+    const hasSeveralPages = pages.length > 1;
+    const blocks: PaletteEntry[] = pagesWithActiveCommitted(actions()).flatMap((page) =>
+      page.nodes.filter(isSqlNode).map((block) => ({
+        id: `block-${block.id}`,
+        section: "Blocks" as const,
+        label: block.data.title,
+        detail: sqlPreview(block.data.sql),
+        context: hasSeveralPages ? page.name : undefined,
+        searchText: block.data.sql,
+        icon: <span className={`type-dot type-dot--${block.data.blockType}`} />,
+        run: () => {
+          const showBlock = () => {
+            actions().setFocusedBlock(block.id);
+            void fitView({ nodes: [{ id: block.id }], duration: 300, maxZoom: 1.1, padding: 0.4 });
+          };
+          if (page.id === actions().activePageId) return showBlock();
+          actions().switchPage(page.id);
+          // React Flow measures the page's nodes on the next frames.
+          window.setTimeout(showBlock, PAGE_SWITCH_SETTLE_MS);
+        },
+      })),
+    );
 
     const favorites: PaletteEntry[] = snippets.map((snippet) => ({
       id: `snippet-${snippet.id}`,
@@ -108,7 +131,7 @@ function usePaletteEntries(): PaletteEntry[] {
     }));
 
     return [...commands, ...blocks, ...favorites];
-  }, [nodes, snippets, focusedBlockId, fitView, actions]);
+  }, [nodes, pages, activePageId, snippets, focusedBlockId, fitView, actions]);
 }
 
 /** ⌘K / Ctrl+K: run a command, jump to a block, or use a favorite. */
@@ -127,13 +150,23 @@ export function CommandPalette() {
     inputRef.current?.focus();
   }, [isOpen]);
 
-  const matches = useMemo(() => {
-    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return entries.filter((entry) => {
-      const haystack = `${entry.label} ${entry.detail ?? ""} ${entry.section}`.toLowerCase();
-      return words.every((word) => haystack.includes(word));
-    });
-  }, [entries, query]);
+  const words = useMemo(() => searchWords(query), [query]);
+  const matches = useMemo(
+    () =>
+      entries.filter((entry) =>
+        containsAllWords(
+          `${entry.label} ${entry.context ?? ""} ${entry.detail ?? ""} ${entry.searchText ?? ""} ${entry.section}`,
+          words,
+        ),
+      ),
+    [entries, words],
+  );
+  // A block found by its SQL shows where the words are, not just its first line.
+  const detailOf = (entry: PaletteEntry) => {
+    const excerpt = entry.searchText && words.length > 0 ? excerptAround(entry.searchText, words, MAX_SQL_PREVIEW) : null;
+    const detail = excerpt ?? entry.detail;
+    return entry.context ? `${entry.context} · ${detail ?? ""}` : detail;
+  };
 
   if (!isOpen) return null;
 
@@ -149,7 +182,7 @@ export function CommandPalette() {
           <Command size={15} />
           <input
             ref={inputRef}
-            placeholder="Type a command, a block or a favorite…"
+            placeholder="Type a command, or search the SQL of every block…"
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -185,7 +218,7 @@ export function CommandPalette() {
               >
                 <span className="palette__icon">{entry.icon}</span>
                 <span className="palette__label">{entry.label}</span>
-                {entry.detail && <span className="palette__detail">{entry.detail}</span>}
+                {detailOf(entry) && <span className="palette__detail">{detailOf(entry)}</span>}
               </button>
             </div>
           ))}
