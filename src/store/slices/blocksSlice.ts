@@ -5,6 +5,8 @@
 import { applyNodeChanges, type NodeChange } from "@xyflow/react";
 import { quoteTableName } from "../../domain/sqlFormat";
 import { canDrawPlan, explainStatement } from "../../domain/explainPlan";
+import { formatSqlText } from "../../domain/formatSql";
+import { replaceInEditor } from "../../components/editorRegistry";
 import { TABLE_NODE_WIDTH } from "../../domain/schemaDiagram";
 import { sqlDialectOf } from "../projectSnapshot";
 import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
@@ -54,6 +56,8 @@ export interface BlocksSlice {
   renameBlock: (id: string, title: string) => void;
   setBlockType: (id: string, blockType: BlockType) => void;
   setBlockTags: (id: string, tags: string[]) => void;
+  /** Pretty-print the block's SQL in its database's dialect (undoable in the editor). */
+  formatBlockSql: (id: string) => void;
   setResultView: (id: string, view: ResultView) => void;
   setChartConfig: (id: string, config: ChartConfig) => void;
   /** Route the block's result to a separate, linked result block. */
@@ -144,6 +148,20 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
     },
 
     updateSql: (id, sql) => set({ nodes: patchNodeData(get().nodes, id, { sql }) }),
+
+    formatBlockSql: (id) => {
+      const block = get().nodes.find((node) => node.id === id);
+      if (!block || !isSqlNode(block)) return;
+      try {
+        const formatted = formatSqlText(block.data.sql, sqlDialectOf(get()));
+        if (formatted === block.data.sql) return;
+        // Through the editor, so Undo brings the original back; the editor reports the change.
+        const isInEditor = replaceInEditor(id, formatted);
+        if (!isInEditor) get().updateSql(id, formatted);
+      } catch (error) {
+        get().notify("error", "Could not format this SQL.", error instanceof Error ? error.message : String(error));
+      }
+    },
 
     setBlockTags: (id, tags) =>
       // An untagged block keeps no empty list in the project file.

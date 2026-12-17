@@ -122,13 +122,17 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    - **double-clic sur le titre** pour le renommer ;
    - le menu **⋯** regroupe toutes les actions : Run, *Run chain from here*,
      *Run up to here*, Duplicate, Rename, *Save as favorite…*, *Run history…*,
-     *Explain plan*, *Tags…*,
+     *Explain plan*, *Format SQL*, *Tags…*,
      *Show result in a separate block*, génération d'INSERT, Delete. Le même
      menu s'ouvre au **clic droit** sur le bloc.
    - **Run history…** liste les exécutions du bloc depuis l'ouverture du projet
      (20 dernières) : heure, résultat (lignes, durée ou erreur) et SQL exécuté.
      *Restore SQL* remet une ancienne version dans le bloc. L'historique n'est
      pas enregistré dans le fichier.
+   - **Format SQL** (⇧⌥F / Shift+Alt+F dans l'éditeur) remet le SQL en forme
+     dans le dialecte de la base : une clause par ligne, mots-clés en
+     majuscules, références `{{favori}}` intactes. ⌘Z / Ctrl+Z annule. Un SQL
+     illisible pour le formateur est laissé tel quel, avec un message.
    - **Tags…** ajoute des étiquettes au bloc (`perf`, `v2.3`, `to-review`…),
      séparées par des virgules ou des espaces, ou reprises d'un clic parmi
      celles déjà utilisées dans le projet. Elles s'affichent sous l'en-tête du
@@ -390,6 +394,7 @@ d'exécuter.
 | Exécuter le bloc | ⌘↵ | Ctrl+Enter |
 | Exécuter la chaîne à partir du bloc | ⇧⌘↵ | Shift+Ctrl+Enter |
 | Exécuter tous les blocs de la page | ⇧⌘R | Shift+Ctrl+R |
+| Mettre en forme le SQL du bloc | ⇧⌥F | Shift+Alt+F |
 | Sauvegarder | ⌘S | Ctrl+S |
 | Nouveau projet / Ouvrir | ⌘N / ⌘O | Ctrl+N / Ctrl+O |
 | Réglages du projet | ⌘, | Ctrl+, |

@@ -474,6 +474,20 @@ describe("result export", () => {
   });
 });
 
+describe("SQL formatting", () => {
+  it("reformats a block's SQL, and leaves it alone when the formatter cannot read it", () => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "select a from t");
+    store.getState().formatBlockSql(id);
+    const sqlOf = () => (store.getState().nodes.find((node) => node.id === id)!.data as { sql: string }).sql;
+    expect(sqlOf()).toBe("SELECT\n  a\nFROM\n  t\n");
+
+    store.getState().updateSql(id, "select 'unterminated");
+    store.getState().formatBlockSql(id);
+    expect(sqlOf()).toBe("select 'unterminated");
+  });
+});
+
 describe("query plan", () => {
   it("opens an EXPLAIN of the block beside it and runs only the plan", async () => {
     const id = store.getState().addBlock("query");

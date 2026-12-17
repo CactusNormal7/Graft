@@ -41,14 +41,16 @@ interface SqlEditorProps {
   onRun: () => void;
   /** Shift+Mod+Enter: run this block and every block linked after it. */
   onRunChain: () => void;
+  /** Shift+Alt+F: reformat the SQL. */
+  onFormat: () => void;
   onFocus?: () => void;
 }
 
 /**
  * SQL editor for a block: CodeMirror 6 with the project engine's dialect,
  * schema-aware autocompletion (tables/columns + keywords), line numbers,
- * bracket matching, Cmd/Ctrl+Enter to run the block and Shift+Cmd/Ctrl+Enter
- * to run its chain.
+ * bracket matching, Cmd/Ctrl+Enter to run the block, Shift+Cmd/Ctrl+Enter
+ * to run its chain and Shift+Alt+F to format it.
  */
 export function SqlEditor({
   blockId,
@@ -59,6 +61,7 @@ export function SqlEditor({
   onChange,
   onRun,
   onRunChain,
+  onFormat,
   onFocus,
 }: SqlEditorProps) {
   // Keep callbacks current without rebuilding the editor extensions.
@@ -66,6 +69,8 @@ export function SqlEditor({
   runRef.current = onRun;
   const runChainRef = useRef(onRunChain);
   runChainRef.current = onRunChain;
+  const formatRef = useRef(onFormat);
+  formatRef.current = onFormat;
   const focusRef = useRef(onFocus);
   focusRef.current = onFocus;
 
@@ -128,6 +133,13 @@ export function SqlEditor({
             key: "Shift-Mod-Enter",
             run: () => {
               runChainRef.current();
+              return true;
+            },
+          },
+          {
+            key: "Shift-Alt-f",
+            run: () => {
+              formatRef.current();
               return true;
             },
           },

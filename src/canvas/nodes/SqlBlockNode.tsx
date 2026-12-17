@@ -19,6 +19,7 @@ import {
   Star,
   Tag,
   Trash2,
+  WandSparkles,
   Workflow,
 } from "lucide-react";
 import { useGraftStore, type SqlNode } from "../../store/useGraftStore";
@@ -135,6 +136,12 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
       onClick: openPlan,
     },
     { separator: true },
+    {
+      label: "Format SQL",
+      icon: <WandSparkles size={MENU_ICON_SIZE} />,
+      shortcut: shortcutLabel("Shift+Alt+F"),
+      onClick: () => actions().formatBlockSql(id),
+    },
     { label: "Rename", icon: <Pencil size={MENU_ICON_SIZE} />, onClick: title.startEditing },
     { label: "Tags…", icon: <Tag size={MENU_ICON_SIZE} />, onClick: () => setTagsOpen(true) },
     { label: "Duplicate", icon: <Copy size={MENU_ICON_SIZE} />, onClick: () => actions().duplicateBlock(id) },
@@ -307,6 +314,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
             onChange={(sql) => actions().updateSql(id, sql)}
             onRun={run}
             onRunChain={runChain}
+            onFormat={() => actions().formatBlockSql(id)}
             onFocus={() => actions().setFocusedBlock(id)}
           />
         </div>

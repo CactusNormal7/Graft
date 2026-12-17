@@ -13,6 +13,7 @@
 | Canvas | **React Flow** (`@xyflow/react`) | vrai modèle nœuds/arêtes pour les connexions blocs ↔ schéma |
 | Éditeur SQL | **CodeMirror 6** (`@uiw/react-codemirror` + `@codemirror/lang-sql`) | léger pour N éditeurs sur le canvas ; coloration + autocomplétion schéma natives (préféré à Monaco) |
 | État | **Zustand** | évite les re-renders en cascade du Context API |
+| Mise en forme SQL | **sql-formatter** (`sql-formatter`) | *Format SQL* d'un bloc, dialectes PostgreSQL / MySQL / SQLite ; choisi plutôt qu'un formateur maison, qui devrait analyser chaque dialecte (dollar quotes, backticks, procédures) pour ne rien casser |
 | Graphiques | **Recharts** (`recharts`) | vue `chart` des résultats (bar/line/area/pie), déclaratif React ; compromis : plus lourd que uPlot/visx, à réévaluer si perf |
 | Drivers DB | **sqlx** — **Postgres + MySQL + SQLite** | API async unifiée multi-moteur |
 | Tests | **Vitest** (frontend) + `cargo test` (backend) | Vitest réutilise la config Vite, aucun outillage à part |
@@ -216,6 +217,7 @@ Graft/
 │   │   ├── blockTags.ts      # tags des blocs : normalisation, saisie, liste du projet, texte de recherche
 │   │   ├── pageExport.ts     # export d'une page en script SQL ou en Markdown
 │   │   ├── resultExport.ts   # résultat en CSV ou en JSON
+│   │   ├── formatSql.ts      # mise en forme du SQL d'un bloc (sql-formatter, références {{favori}} préservées)
 │   │   ├── schemaDiagram.ts  # diagramme du schéma : liens de clés étrangères et placement en colonnes
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)

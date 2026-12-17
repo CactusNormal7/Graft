@@ -39,3 +39,12 @@ export function insertIntoEditor(id: string, text: string) {
   });
   view.focus();
 }
+
+/** Replace the whole text of the block's editor as one undoable edit.
+ *  Answers false when the editor isn't mounted (collapsed block). */
+export function replaceInEditor(id: string, text: string): boolean {
+  const view = views.get(id);
+  if (!view) return false;
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+  return true;
+}
