@@ -47,9 +47,22 @@ webview peut enregistrer ou effacer un mot de passe, mais ne le relit jamais :
 c'est le backend qui le récupère au moment de se connecter.
 
 Reste à faire pour l'ambition « complète » : un **gestionnaire de connexions**
-nommées réutilisables entre projets, les schémas PostgreSQL hors `search_path`,
-et un pool de connexions si l'ouverture d'une connexion par exécution devient un
-coût visible.
+nommées réutilisables entre projets et les schémas PostgreSQL hors `search_path`.
+
+**Session partagée** (`db/session.rs`) : les blocs d'un projet s'exécutent sur
+**une seule connexion gardée ouverte**, comme une console SQL. Un `SET`, une
+table temporaire ou une transaction ouverte (`BEGIN` dans un bloc, `COMMIT` /
+`ROLLBACK` dans un autre) passent d'un bloc au suivant. Le `SessionStore` (état
+Tauri) ne garde qu'une session, identifiée par la base visée (moteur, hôte,
+port, base, utilisateur, TLS, ou chemin SQLite ; pas le mot de passe) : exécuter
+sur une autre base ferme la précédente. Une erreur SQL garde la session ; une
+connexion perdue (E/S, TLS, protocole) est abandonnée et la prochaine exécution
+se reconnecte. Le mot de passe n'est lu dans le trousseau qu'à l'ouverture.
+`reset_session` ferme la session (le serveur annule une transaction en cours) :
+c'est fait en quittant ou en changeant de projet ou de connexion, et à la
+demande (*Reset session* dans les réglages, la palette et le menu Block).
+L'introspection et le test de connexion utilisent leurs propres connexions
+courtes ; ils ne voient donc pas les changements non validés de la session.
 
 ### Plateformes cibles
 
@@ -207,6 +220,8 @@ Graft/
         ├── lib.rs            # Builder Tauri, commandes, garde fermeture/quit si non sauvegardé
         ├── db/
         │   ├── mod.rs        # ConnectionConfig, commandes execute_sql / introspect_schema / test_connection
+        │   ├── session.rs    # session partagée par les blocs (SET, transactions, tables temporaires) + tests
+        │   ├── test_support.rs # lecture des serveurs de test (GRAFT_TEST_POSTGRES / GRAFT_TEST_MYSQL)
         │   ├── results.rs    # agrégation des résultats d'un script, conversion texte → JSON + tests
         │   ├── sqlite.rs     # moteur SQLite (fichier) + tests
         │   ├── postgres.rs   # moteur PostgreSQL (protocole simple) + tests d'intégration
@@ -228,19 +243,20 @@ Graft/
 2. Le store passe le bloc en `running` et appelle la commande Tauri
    `execute_sql` avec `{ connection, sql, maxRows: MAX_FETCH_ROWS }`
    (`src/database.ts`).
-3. Côté Rust, `db/mod.rs` choisit le moteur. **PostgreSQL / MySQL** : une
-   connexion est ouverte (délai max 10 s, message lisible si le serveur ne répond
-   pas), le mot de passe est lu dans le trousseau, puis le SQL est envoyé **sans
+3. Côté Rust, `execute_sql` passe par la **session** du projet (connexion
+   ouverte au premier besoin puis réutilisée, voir plus haut). **PostgreSQL /
+   MySQL** : à l'ouverture, délai max 10 s avec un message lisible si le serveur
+   ne répond pas, et mot de passe lu dans le trousseau ; le SQL est envoyé **sans
    paramètres** (protocole simple PostgreSQL, requête texte MySQL). Ce mode
    accepte un **script de plusieurs instructions** (migrations) et renvoie chaque
    valeur en texte : nombres et booléens sont restaurés d'après le type de
    colonne, le reste (dates, décimaux très longs, JSON, types d'extension) reste
    du texte, sans perte. Les lignes affichées sont celles de la **dernière**
    instruction qui en renvoie ; les `rows_affected` s'additionnent
-   (`db/results.rs`). **SQLite** (`db/sqlite.rs`) : ouverture d'**une** connexion `SqliteConnection` sur
-   `dbPath` (`SqliteConnectOptions::filename` + `create_if_missing` — pas de
-   parsing d'URL, donc les chemins Windows ou contenant `?`/`#` passent tels
-   quels ; pas de pool pour une unité de travail unique), puis :
+   (`db/results.rs`). **SQLite** (`db/sqlite.rs`) : connexion `SqliteConnection`
+   sur le fichier (`SqliteConnectOptions::filename` + `create_if_missing` — pas
+   de parsing d'URL, donc les chemins Windows ou contenant `?`/`#` passent tels
+   quels), puis :
    - statement qui renvoie des lignes — détecté après avoir sauté les
      **commentaires de tête** (`-- …`, `/* … */`) : `select`/`with`/`pragma`/
      `explain`/`values`, ou tout statement contenant le mot-clé `RETURNING` →
@@ -422,6 +438,7 @@ la base.
 |----------|-----------|------|
 | `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, String>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) |
 | `introspect_schema` | `(connection: ConnectionConfig) -> Result<Vec<TableInfo>, String>` | tables/vues, colonnes (type, notnull, pk, `generated`) et **clés étrangères** ; PostgreSQL : schémas du `search_path` ; MySQL : `DATABASE()` |
+| `reset_session` | `() -> Result<(), String>` | ferme la session partagée par les blocs (transaction en cours annulée) |
 | `test_connection` | `(connection: ConnectionConfig, password: Option<String>) -> Result<String, String>` | vérifie une connexion avant de l'enregistrer ; renvoie la version du serveur |
 | `save_password` / `delete_password` / `has_password` | `(credential_id, …)` | mot de passe d'une connexion dans le trousseau du système (jamais relu par le webview) |
 | `save_notebook` | `(path: String, contents: String) -> Result<(), String>` | écrit un `.graft` (atomique) |
@@ -874,9 +891,9 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   (renommer, dupliquer, supprimer), table de résultats numérotée avec copie
   cellule au double-clic.
 - **SQLite, PostgreSQL et MySQL** sont branchés. PostgreSQL : seuls les schémas
-  du `search_path` sont introspectés (noms de tables non qualifiés). Une
-  connexion est ouverte par exécution (pas de pool) : l'état de session
-  (`SET`, tables temporaires) ne survit pas d'un bloc à l'autre.
+  du `search_path` sont introspectés (noms de tables non qualifiés).
+- Une seule session à la fois, exécutions sérialisées : pas encore d'annulation
+  d'une requête longue en cours.
 - Pas encore de **gestionnaire de connexions** nommées partagées entre projets :
   chaque projet porte sa connexion.
 - Les liens ont désormais une sémantique d'exécution (`flow`, chaînes) ; la

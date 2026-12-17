@@ -137,6 +137,18 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
 7. **Supprimer** : **Suppr / Backspace** sur un bloc sélectionné, ou *Delete*
    dans son menu. Son bloc résultat et ses liens partent avec lui.
 
+### Session partagée
+Tous les blocs d'un projet travaillent dans **la même session**, comme une
+console SQL : un `SET search_path`, une table temporaire ou une transaction
+ouverte dans un bloc (`BEGIN`) est toujours là dans le suivant (`COMMIT` ou
+`ROLLBACK`). Pratique pour préparer une migration, la vérifier, puis la valider
+ou l'annuler.
+
+**Reset session** (réglages du projet, palette ⌘K ou menu *Block*) repart d'une
+session neuve : tables temporaires et réglages disparaissent, une transaction
+en cours est annulée. C'est aussi fait automatiquement quand tu fermes ou
+changes de projet.
+
 ### Relier les blocs
 Les liens donnent un **sens** au canvas : ils décrivent l'ordre d'exécution.
 
@@ -300,9 +312,7 @@ Génère l'exécutable/installeur dans `src-tauri/target/release/` (et le bundle
 
 - PostgreSQL : seules les tables des schémas du `search_path` (souvent `public`)
   apparaissent dans l'explorateur.
-- Chaque exécution ouvre sa propre connexion : un `SET` ou une table temporaire
-  ne survit pas d'un bloc à l'autre. Mets les instructions liées dans le même
-  bloc (un bloc accepte un script de plusieurs instructions).
+- Une requête longue ne peut pas encore être annulée.
 - Pas encore de connexions nommées réutilisables entre projets.
 - Pas encore de LSP (`sql-language-server`) ni de diagnostics en ligne :
   l'autocomplétion vient du schéma en cache.

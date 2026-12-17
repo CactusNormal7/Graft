@@ -7,6 +7,7 @@ import {
   deletePassword,
   introspectSchema,
   newCredentialId,
+  resetSession,
   savePassword,
 } from "../../database";
 import {
@@ -85,6 +86,8 @@ export interface ProjectSlice {
   /** Point the project at another database. For a server, `password`
    *  replaces the saved one (empty string forgets it); null keeps it. */
   changeConnection: (connection: DbConnection, password: string | null) => Promise<void>;
+  /** Start a fresh database session for the blocks (see `src-tauri/src/db/session.rs`). */
+  resetDatabaseSession: () => Promise<void>;
   /** Re-read the database structure. Only project creation may create the
    *  SQLite file; otherwise a missing file is reported as `missing`. */
   refreshSchema: (options?: { mayCreateDatabase?: boolean }) => Promise<void>;
@@ -124,6 +127,16 @@ async function rememberPassword(server: ServerConnection, password: string): Pro
   return { ...server, credentialId };
 }
 
+/** Leaving a database must not keep its session (and a transaction left
+ *  open in it) alive behind the user's back. */
+async function closeDatabaseSession(state: GraftState) {
+  try {
+    await resetSession();
+  } catch (error) {
+    state.notify("error", "Could not close the database session.", String(error));
+  }
+}
+
 async function writeProjectFile(state: GraftState, projectPath: string) {
   await invoke("save_notebook", {
     path: projectPath,
@@ -159,6 +172,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
 
     createProject: async (options) => {
       if (!(await confirmDiscardChanges(get()))) return false;
+      await closeDatabaseSession(get());
       const paths = await invoke<{ projectPath: string; dbPath: string }>("create_project_paths", {
         dir: options.directory,
         name: options.name,
@@ -202,6 +216,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
 
     openProjectByPath: async (projectPath) => {
       if (!(await confirmDiscardChanges(get()))) return;
+      await closeDatabaseSession(get());
       let project;
       try {
         const contents = await invoke<string>("load_notebook", { path: projectPath });
@@ -243,6 +258,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
 
     closeProject: async () => {
       if (!(await confirmDiscardChanges(get()))) return;
+      await closeDatabaseSession(get());
       stopTrackingProject();
       const emptyPage = singlePage({ nodes: [], edges: [] });
       set({
@@ -278,9 +294,19 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
           return;
         }
       }
+      await closeDatabaseSession(get());
       set({ connection: next });
       await get().refreshSchema();
       if (get().dbStatus === "ok") get().notify("success", "Database connected.", describeConnection(next));
+    },
+
+    resetDatabaseSession: async () => {
+      await closeDatabaseSession(get());
+      get().notify(
+        "info",
+        "Started a fresh database session.",
+        "Temporary tables and settings were discarded; an open transaction was rolled back.",
+      );
     },
 
     refreshSchema: async (options) => {

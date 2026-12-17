@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Database, FolderOpen, RefreshCw, Server, TriangleAlert } from "lucide-react";
+import { Database, FolderOpen, RefreshCw, RotateCcw, Server, TriangleAlert } from "lucide-react";
 import { hasPassword } from "../database";
 import {
   ENGINE_LABEL,
@@ -70,6 +70,14 @@ function ProjectSettingsDialog() {
       <div className="field">
         <span className="field__label">Database</span>
         <ConnectionCard />
+        <span className="field__hint">
+          Blocks share one session: a SET, a temporary table or an open transaction carries over to the next block.
+        </span>
+        <div className="field__actions">
+          <button className="button" onClick={() => void actions().resetDatabaseSession()}>
+            <RotateCcw size={14} /> Reset session
+          </button>
+        </div>
       </div>
 
       <div className="field">

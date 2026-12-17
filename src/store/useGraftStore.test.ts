@@ -8,6 +8,7 @@ const executedSql: string[] = [];
 const executedOn: unknown[] = [];
 const keychain = new Map<string, string>();
 let failingSql: string | null = null;
+let sessionResets = 0;
 
 const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
   switch (command) {
@@ -22,6 +23,9 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
       return [];
     case "create_project_paths":
       return { projectPath: `${args!.dir}/${args!.name}.graft`, dbPath: `${args!.dir}/${args!.name}.db` };
+    case "reset_session":
+      sessionResets += 1;
+      return null;
     case "save_password":
       keychain.set(args!.credentialId as string, args!.password as string);
       return null;
@@ -273,6 +277,14 @@ describe("database connections", () => {
     store.getState().addSelectBlock("orders");
     const nodes = store.getState().nodes;
     expect(nodes[nodes.length - 1].data.sql).toBe("SELECT * FROM `orders` LIMIT 100;");
+  });
+});
+
+describe("database session", () => {
+  it("closes the session when leaving the project, so no transaction stays open", async () => {
+    const before = sessionResets;
+    await store.getState().closeProject();
+    expect(sessionResets).toBe(before + 1);
   });
 });
 

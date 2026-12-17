@@ -10,6 +10,10 @@ import type { DbSchema, QueryResult } from "./types";
 export const executeSql = (connection: DbConnection, sql: string, maxRows: number) =>
   invoke<QueryResult>("execute_sql", { connection, sql, maxRows });
 
+/** Close the session shared by the blocks: temporary tables, settings and
+ *  an open transaction (rolled back) are discarded. */
+export const resetSession = () => invoke<void>("reset_session");
+
 export const introspectSchema = (connection: DbConnection) =>
   invoke<DbSchema>("introspect_schema", { connection });
 
