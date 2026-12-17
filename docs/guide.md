@@ -196,6 +196,14 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      ticket, une pull request ou un wiki.
      Le CSV s'ouvre dans un tableur ; NULL y devient une cellule vide. Seules les
      lignes récupérées (5 000 au plus) sont incluses, Graft le signale.
+   - **Comparer à une référence** : menu du bloc → *Keep this result as
+     baseline* garde le résultat affiché ; aux exécutions suivantes, une ligne
+     « Since baseline » résume l'écart (`+2 rows, −1 row, 3 changed`), les
+     lignes ajoutées sont en vert, les cellules modifiées en orange (l'ancienne
+     valeur au survol) et les lignes disparues barrées en fin de tableau. Les
+     lignes sont appariées par clé primaire quand le résultat vient d'une seule
+     table qui en a une, sinon ligne entière contre ligne entière. La référence
+     ne dure que la session ; *Clear the baseline* l'oublie.
    - **Clic droit sur une cellule** : copier la valeur, la ligne (JSON, TSV,
      INSERT), une clause `WHERE`, un modèle `UPDATE`… et des actions qui
      **créent un bloc** pré-rempli : *Edit value → new block* (la cellule

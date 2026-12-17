@@ -9,6 +9,7 @@ import {
   Copy,
   FileDown,
   FileCode2,
+  GitCompare,
   ListEnd,
   MoreHorizontal,
   PanelRight,
@@ -127,6 +128,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
     [id, actions],
   );
 
+  const hasDisplayedColumns = (data.result?.columns.length ?? 0) > 0 || data.linkedResultId != null;
   const run = () => void actions().runBlock(id);
   const runFromEditor = (selection?: TextRange) => void actions().runBlock(id, selection);
   const runChain = () => void actions().runChain(id);
@@ -206,7 +208,20 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
       onClick: () => actions().setResultInSeparateBlock(id, !isResultSeparate),
     },
     // A separate result block holds the result: the store reads it from there.
-    ...resultExportActions(id, (data.result?.columns.length ?? 0) > 0 || data.linkedResultId != null),
+    ...resultExportActions(id, hasDisplayedColumns),
+    data.baseline
+      ? {
+          label: "Clear the baseline",
+          icon: <GitCompare size={MENU_ICON_SIZE} />,
+          onClick: () => actions().setResultBaseline(id, false),
+        }
+      : {
+          label: "Keep this result as baseline",
+          icon: <GitCompare size={MENU_ICON_SIZE} />,
+          hint: "The next runs mark the rows added, removed or changed since",
+          disabled: !hasDisplayedColumns,
+          onClick: () => actions().setResultBaseline(id, true),
+        },
     {
       label: "Generate INSERTs as a new block",
       icon: <FileCode2 size={MENU_ICON_SIZE} />,
@@ -381,6 +396,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
                 view={resultView}
                 chartConfig={data.chartConfig}
                 onChartConfigChange={handleChartConfig}
+                baseline={data.baseline}
               />
             </div>
           )}

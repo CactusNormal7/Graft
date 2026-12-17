@@ -44,7 +44,7 @@ export interface ProjectSnapshot {
 
 /** Execution state is transient: dropping it keeps saved files diff-friendly. */
 function withoutExecutionState(data: AnyNode["data"]) {
-  const { errorRange, history, ...persisted } = data;
+  const { errorRange, history, baseline, ...persisted } = data;
   return { ...persisted, status: "idle", result: null, error: null };
 }
 

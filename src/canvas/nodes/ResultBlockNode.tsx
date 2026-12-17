@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { NodeResizer, type NodeProps } from "@xyflow/react";
 import { FileCode2, FileDown, ListEnd, MoreHorizontal, RotateCw, X } from "lucide-react";
 import { useGraftStore, type ResultNode } from "../../store/useGraftStore";
-import { isInMultiSelection } from "../../store/canvasModel";
+import { isInMultiSelection, isSqlNode } from "../../store/canvasModel";
 import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
 import { normalizeResultView, type ChartConfig } from "../../types";
 import { ResultTable } from "../results/ResultTable";
@@ -18,6 +18,11 @@ const MENU_ICON_SIZE = 14;
 /** Read-only companion block showing the last result of its source SQL block. */
 export function ResultBlockNode({ id, data, selected }: NodeProps<ResultNode>) {
   const actions = useGraftStore.getState;
+  // The baseline is kept on the block that runs the query.
+  const sourceBaseline = useGraftStore((s) => {
+    const source = s.nodes.find((node) => node.id === data.sourceId);
+    return source && isSqlNode(source) ? source.data.baseline : undefined;
+  });
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const resultView = normalizeResultView(data.resultView);
   const hasPlan = usePlan(data.result) !== null;
@@ -128,6 +133,7 @@ export function ResultBlockNode({ id, data, selected }: NodeProps<ResultNode>) {
                 view={resultView}
                 chartConfig={data.chartConfig}
                 onChartConfigChange={handleChartConfig}
+                baseline={sourceBaseline}
               />
             </div>
           )}

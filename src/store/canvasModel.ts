@@ -5,7 +5,15 @@
 import type { Edge, Node } from "@xyflow/react";
 import type { LinkData, LinkKind } from "../domain/links";
 import { makeLinkId } from "../domain/links";
-import type { BlockType, GroupBlockData, NoteBlockData, ResultBlockData, SqlBlockData, TableNodeData } from "../types";
+import type {
+  BlockType,
+  GroupBlockData,
+  NoteBlockData,
+  QueryResult,
+  ResultBlockData,
+  SqlBlockData,
+  TableNodeData,
+} from "../types";
 
 export type SqlNode = Node<SqlBlockData, "sqlBlock">;
 export type ResultNode = Node<ResultBlockData, "resultBlock">;
@@ -147,6 +155,22 @@ export function sqlBlocksInReadingOrder(nodes: AnyNode[]): SqlNode[] {
       return sameRow ? a.position.x - b.position.x : a.position.y - b.position.y;
     })
     .map(({ node }) => node);
+}
+
+/** The result displayed for a block: its own, or its result block's. */
+export function displayedResult(
+  nodes: AnyNode[],
+  blockId: string,
+): { title: string; result: QueryResult | null } | null {
+  const node = nodes.find((candidate) => candidate.id === blockId);
+  if (!node) return null;
+  if (isResultNode(node)) return { title: node.data.sourceTitle, result: node.data.result };
+  if (!isSqlNode(node)) return null;
+  const resultBlock = node.data.linkedResultId
+    ? nodes.find((candidate) => candidate.id === node.data.linkedResultId)
+    : undefined;
+  const result = resultBlock && isResultNode(resultBlock) ? resultBlock.data.result : node.data.result;
+  return { title: node.data.title, result };
 }
 
 /** True when `node` is one of several selected nodes: its right-click then

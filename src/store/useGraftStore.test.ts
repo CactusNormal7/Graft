@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SqlBlockData } from "../types";
 
 // The store talks to the backend through Tauri IPC and native dialogs: replace
 // both with in-memory fakes.
@@ -268,6 +269,25 @@ describe("splitting a block", () => {
     const flowLinks = state.edges.map((edge) => [edge.source, edge.target]);
     expect(flowLinks).toEqual(expect.arrayContaining([[script, seed.id], [seed.id, next]]));
     expect(flowLinks).not.toContainEqual([script, next]);
+  });
+});
+
+describe("result baseline", () => {
+  it("keeps the displayed result for the session, never in the file", async () => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "SELECT 1");
+    await store.getState().runBlock(id);
+
+    store.getState().setResultBaseline(id, true);
+    const baselineOf = () => (store.getState().nodes.find((node) => node.id === id)!.data as SqlBlockData).baseline;
+    expect(baselineOf()?.columns.length).toBeGreaterThan(0);
+
+    await store.getState().saveProject();
+    const savedNodes = JSON.parse(files.get("/p/a.graft")!).pages[0].nodes as { data: object }[];
+    expect(savedNodes.some((node) => "baseline" in node.data)).toBe(false);
+
+    store.getState().setResultBaseline(id, false);
+    expect(baselineOf()).toBeUndefined();
   });
 });
 

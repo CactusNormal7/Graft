@@ -90,6 +90,27 @@
 .result-table td.is-number { color: var(--data-number-text); }
 .result-table td.is-null em { color: var(--data-null-text); font-style: italic; }
 
+/* Compared with a kept baseline: added rows, changed cells, removed rows. */
+.result-diff {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-xs);
+  color: var(--text);
+}
+.result-diff__label {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+.result-table tr.is-added td:not(.result-table__rownum) { background: var(--success-dim); }
+.result-table td.is-changed { background: var(--warning-dim); }
+.result-table tr.is-removed td { color: var(--muted); text-decoration: line-through; }
+.result-table tr.is-removed td.result-table__rownum { text-decoration: none; }
+
 /* A cell being edited: the field takes the cell's place without resizing the row. */
 .result-table td.result-table__editing { padding: 0; }
 .result-table__cell-input {

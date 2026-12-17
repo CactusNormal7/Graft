@@ -14,7 +14,7 @@ import { RESULT_FORMAT_EXTENSION, formatResult, type ResultFormat } from "../../
 import { pickExportFile, pickImportFile, type ExportFileKind } from "../../native";
 import type { QueryResult } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
-import { absolutePosition, isNoteNode, isResultNode, isSqlNode, sqlBlocksInReadingOrder } from "../canvasModel";
+import { absolutePosition, displayedResult, isNoteNode, isSqlNode, sqlBlocksInReadingOrder } from "../canvasModel";
 import { sqlDialectOf } from "../projectSnapshot";
 
 export interface DataTransferSlice {
@@ -54,23 +54,11 @@ function notesInReadingOrder(state: GraftState): string[] {
     .map((note) => note.text);
 }
 
-/** The result displayed for a block: its own, or its result block's. */
-function displayedResult(state: GraftState, blockId: string): { title: string; result: QueryResult | null } | null {
-  const node = state.nodes.find((candidate) => candidate.id === blockId);
-  if (!node) return null;
-  if (isResultNode(node)) return { title: node.data.sourceTitle, result: node.data.result };
-  if (!isSqlNode(node)) return null;
-  const resultBlock = node.data.linkedResultId
-    ? state.nodes.find((candidate) => candidate.id === node.data.linkedResultId)
-    : undefined;
-  const result = resultBlock && isResultNode(resultBlock) ? resultBlock.data.result : node.data.result;
-  return { title: node.data.title, result };
-}
 
 export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, get) => {
   /** The INSERT script for a block's result, or null (after telling the user why). */
   const buildInsertScript = (blockId: string): { title: string; sql: string } | null => {
-    const displayed = displayedResult(get(), blockId);
+    const displayed = displayedResult(get().nodes, blockId);
     if (!displayed?.result || displayed.result.rows.length === 0) {
       get().notify("info", "Run a query that returns rows first.");
       return null;
@@ -85,7 +73,7 @@ export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, g
 
   /** The block's displayed result with columns, or null (after telling the user why). */
   const exportableResult = (blockId: string): { title: string; result: QueryResult } | null => {
-    const displayed = displayedResult(get(), blockId);
+    const displayed = displayedResult(get().nodes, blockId);
     if (!displayed?.result || displayed.result.columns.length === 0) {
       get().notify("info", "Run a query that returns rows first.");
       return null;

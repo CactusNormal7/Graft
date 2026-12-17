@@ -29,6 +29,7 @@ import {
   createId,
   createLink,
   createSqlNode,
+  displayedResult,
   findClearSpot,
   gridPosition,
   isGroupNode,
@@ -70,6 +71,9 @@ export interface BlocksSlice {
   /** Pretty-print the block's SQL in its database's dialect (undoable in the editor). */
   formatBlockSql: (id: string) => void;
   setResultView: (id: string, view: ResultView) => void;
+  /** Keep the block's displayed result to compare the next runs with
+   *  (true), or forget it (false); kept for the session only. */
+  setResultBaseline: (id: string, isKept: boolean) => void;
   setChartConfig: (id: string, config: ChartConfig) => void;
   /** Route the block's result to a separate, linked result block. */
   setResultInSeparateBlock: (id: string, isSeparate: boolean) => void;
@@ -241,6 +245,13 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       } catch (error) {
         get().notify("error", "Could not format this SQL.", error instanceof Error ? error.message : String(error));
       }
+    },
+
+    setResultBaseline: (id, isKept) => {
+      const block = get().nodes.find((node) => node.id === id);
+      if (!block || !isSqlNode(block)) return;
+      const baseline = isKept ? (displayedResult(get().nodes, id)?.result ?? undefined) : undefined;
+      set({ nodes: patchNodeData(get().nodes, id, { baseline }) });
     },
 
     setBlockTags: (id, tags) =>

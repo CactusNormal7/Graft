@@ -230,6 +230,7 @@ Graft/
 │   │   ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject
 │   │   ├── orm.ts            # résultat / JSON imbriqué → INSERT multi-tables
 │   │   ├── tableSql.ts       # modèles SELECT / INSERT / UPDATE / DELETE / CREATE TABLE d'une table de l'explorateur
+│   │   ├── resultDiff.ts     # écart entre un résultat de référence et le dernier (par clé primaire ou ligne entière)
 │   │   ├── scriptSplit.ts    # découpe un script en instructions telles qu'écrites (commentaires, $$, refus BEGIN…END)
 │   │   ├── nodeArrangement.ts # aligner / répartir une sélection (rectangles absolus → coins)
 │   │   ├── diagnostics.ts    # requêtes de santé DBA par moteur (sessions, verrous, tailles, index inutilisés…)
@@ -920,6 +921,18 @@ CREATE TABLE) sans l'exécuter. `UPDATE`/`DELETE` filtrent sur la clé primaire
 touchent aucune ligne. Le `CREATE TABLE` est reconstruit depuis `TableInfo`
 (types, `NOT NULL`, PK, FK, index hors PK) ; un commentaire en tête rappelle que
 les valeurs par défaut et les `CHECK` ne sont pas introspectés.
+
+**Résultat de référence (`resultDiff.ts`)** — `setResultBaseline(id, true)`
+copie le résultat affiché (`displayedResult`, celui du bloc résultat s'il y en
+a un) dans `SqlBlockData.baseline`, retiré à l'enregistrement comme
+`history`. `ResultTable` calcule `diffResults(baseline, result, keyIndexes)`
+avec la clé primaire de `resolveRowTarget` quand elle existe (lignes
+ajoutées, retirées, cellules changées avec leur ancienne valeur), sinon un
+appariement ligne entière en multiensemble. Les marques sont indexées par
+objet ligne (`changesByRow`), donc survivent au tri et au filtre ; les lignes
+retirées s'affichent sur la dernière page, 50 au plus. Seules les lignes
+récupérées (plafond du backend) sont comparées, ce que la ligne de résumé
+signale.
 
 **Découper un bloc (`scriptSplit.ts`)** — `splitScript` coupe après chaque
 `;` hors chaînes, identifiants quotés, commentaires et corps `$tag$…$tag$`, en

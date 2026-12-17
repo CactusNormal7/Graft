@@ -17,6 +17,7 @@ import {
   sortRows,
   type RowSort,
 } from "../../domain/resultRows";
+import { diffResults, summarizeDiff, type ResultDiff } from "../../domain/resultDiff";
 import {
   buildNestedGroups,
   detectNestedShape,
@@ -46,6 +47,24 @@ interface ResultTableProps {
   chartConfig?: ChartConfig;
   /** Called when the user edits the chart config from the chart view. */
   onChartConfigChange?: (config: ChartConfig) => void;
+  /** A kept earlier result: the table marks what changed since. */
+  baseline?: QueryResult;
+}
+
+/** How a displayed row differs from the baseline. */
+interface RowChange {
+  isAdded: boolean;
+  /** Previous value of each changed cell, by column index. */
+  previousValues?: Map<number, Cell>;
+}
+
+/** Changes by row object, so they survive sorting and filtering. */
+function changesByRow(diff: ResultDiff | null, rows: Cell[][]): Map<Cell[], RowChange> {
+  const changes = new Map<Cell[], RowChange>();
+  if (!diff) return changes;
+  for (const index of diff.addedRowIndexes) changes.set(rows[index], { isAdded: true });
+  for (const [index, previousValues] of diff.changedCellsByRow) changes.set(rows[index], { isAdded: false, previousValues });
+  return changes;
 }
 
 interface RowCtx {
@@ -82,6 +101,8 @@ interface EditedCell {
 const DEFAULT_PAGE_SIZE = 100;
 type PageSize = number | "all";
 const PAGE_SIZES: PageSize[] = [50, 100, 500, "all"];
+/** Removed rows listed under the table; the summary still counts them all. */
+const MAX_REMOVED_ROWS_SHOWN = 50;
 /** Below this many rows a filter field is clutter: everything is visible. */
 const FILTER_MIN_ROWS = 10;
 
@@ -90,6 +111,7 @@ export const ResultTable = memo(function ResultTable({
   view,
   chartConfig,
   onChartConfigChange,
+  baseline,
 }: ResultTableProps) {
   const [menu, setMenu] = useState<
     | { x: number; y: number; actions: MenuAction[] }
@@ -103,6 +125,12 @@ export const ResultTable = memo(function ResultTable({
     () => resolveRowTarget(result.columns, dbSchema, dialect),
     [result.columns, dbSchema, dialect],
   );
+  const diff = useMemo(
+    () => (baseline ? diffResults(baseline, result, target.ok ? target.target.keyIndexes : []) : null),
+    [baseline, result, target],
+  );
+  const rowChanges = useMemo(() => changesByRow(diff, result.rows), [diff, result.rows]);
+
   const [editedCell, setEditedCell] = useState<CellCtx | null>(null);
   const env: ActionEnv = {
     dialect,
@@ -219,6 +247,8 @@ export const ResultTable = memo(function ResultTable({
         onSortColumn={(columnIndex) => setSort((current) => nextSort(current, columnIndex))}
         onCellContextMenu={openCellMenu}
         onRowContextMenu={openRowMenu}
+        rowChanges={rowChanges}
+        removedRows={diff && clampedPage === pageCount - 1 ? diff.removedRows : []}
         editedCell={editedCell}
         onSubmitCellEdit={submitCellEdit}
         onCancelCellEdit={() => setEditedCell(null)}
@@ -251,6 +281,7 @@ export const ResultTable = memo(function ResultTable({
           )}
         </label>
       )}
+      {isTable && baseline && <BaselineSummary diff={diff} isTruncated={Boolean(result.truncated || baseline.truncated)} />}
       {/* The scrolling area is INSIDE this column, so the pager below is a
           plain flex sibling that can never drift over the content. */}
       <div className="result-view__body">{body}</div>
@@ -318,6 +349,8 @@ function TableView({
   onSortColumn,
   onCellContextMenu,
   onRowContextMenu,
+  rowChanges,
+  removedRows,
   editedCell,
   onSubmitCellEdit,
   onCancelCellEdit,
@@ -328,6 +361,8 @@ function TableView({
   onSortColumn: (columnIndex: number) => void;
   onCellContextMenu: (e: React.MouseEvent, ctx: CellCtx) => void;
   onRowContextMenu: (e: React.MouseEvent, ctx: RowCtx) => void;
+  rowChanges: Map<Cell[], RowChange>;
+  removedRows: Cell[][];
   editedCell: EditedCell | null;
   onSubmitCellEdit: (text: string) => void;
   onCancelCellEdit: () => void;
@@ -360,8 +395,9 @@ function TableView({
       <tbody>
         {result.rows.map((row, i) => {
           const abs = rowOffset + i;
+          const change = rowChanges.get(row);
           return (
-            <tr key={abs}>
+            <tr key={abs} className={change?.isAdded ? "is-added" : undefined}>
               <td
                 className="result-table__rownum"
                 onContextMenu={(e) =>
@@ -381,6 +417,8 @@ function TableView({
                   <CellTd
                     key={j}
                     value={cell}
+                    previousValue={change?.previousValues?.get(j)}
+                    hasChanged={change?.previousValues?.has(j) ?? false}
                     onContextMenu={(e) =>
                       onCellContextMenu(e, {
                         col: result.columns[j],
@@ -397,6 +435,20 @@ function TableView({
             </tr>
           );
         })}
+        {removedRows.slice(0, MAX_REMOVED_ROWS_SHOWN).map((row, i) => (
+          <tr key={`removed-${i}`} className="is-removed" title="Gone since the baseline">
+            <td className="result-table__rownum">−</td>
+            {row.map((cell, j) => (
+              <td key={j}>{cell === null ? <em>null</em> : String(cell)}</td>
+            ))}
+          </tr>
+        ))}
+        {removedRows.length > MAX_REMOVED_ROWS_SHOWN && (
+          <tr className="is-removed">
+            <td className="result-table__rownum">−</td>
+            <td colSpan={result.columns.length}>and {removedRows.length - MAX_REMOVED_ROWS_SHOWN} more removed rows</td>
+          </tr>
+        )}
       </tbody>
     </table>
   );
@@ -404,14 +456,21 @@ function TableView({
 
 function CellTd({
   value,
+  previousValue,
+  hasChanged,
   onContextMenu,
 }: {
   value: Cell;
+  /** The baseline's value, when this cell changed since. */
+  previousValue?: Cell;
+  hasChanged: boolean;
   onContextMenu: (e: React.MouseEvent) => void;
 }) {
+  const changedClass = hasChanged ? " is-changed" : "";
+  const previousText = hasChanged ? `Was: ${previousValue === null ? "NULL" : String(previousValue)}` : undefined;
   if (value === null) {
     return (
-      <td className="is-null" onContextMenu={onContextMenu}>
+      <td className={`is-null${changedClass}`} title={previousText} onContextMenu={onContextMenu}>
         <em>null</em>
       </td>
     );
@@ -420,13 +479,25 @@ function CellTd({
   const text = String(value);
   return (
     <td
-      className={isNumber ? "is-number" : undefined}
-      title={text}
+      className={`${isNumber ? "is-number" : ""}${changedClass}`.trim() || undefined}
+      title={previousText ? `${text}\n${previousText}` : text}
       onContextMenu={onContextMenu}
       onDoubleClick={() => copy(text)}
     >
       {text}
     </td>
+  );
+}
+
+/** One line above the table: what changed since the baseline. */
+function BaselineSummary({ diff, isTruncated }: { diff: ResultDiff | null; isTruncated: boolean }) {
+  const text = diff ? summarizeDiff(diff) : "The baseline has other columns: nothing to compare.";
+  return (
+    <div className="result-diff">
+      <span className="result-diff__label">Since baseline</span>
+      <span>{text}</span>
+      {isTruncated && <span className="text-muted">(fetched rows only)</span>}
+    </div>
   );
 }
 

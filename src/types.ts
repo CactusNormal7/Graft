@@ -83,6 +83,8 @@ export interface SqlBlockData {
   errorRange?: SqlErrorRange | null;
   /** Runs of this session, newest first (not saved in the file). */
   history?: RunRecord[];
+  /** A result kept to compare the next runs with (not saved in the file). */
+  baseline?: QueryResult;
   /** Normalized labels (see domain/blockTags) for the sidebar filter and the palette. */
   tags?: string[];
   resultView?: ResultView;
