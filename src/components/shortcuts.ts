@@ -11,8 +11,3 @@ export function shortcutLabel(shortcut: string): string {
     ? keys.map((key) => MAC_SYMBOLS[key] ?? key).join("")
     : keys.map((key) => PC_NAMES[key] ?? key).join("+");
 }
-
-/** True when the platform's main modifier (⌘ on macOS, Ctrl elsewhere) is held. */
-export function isModKey(event: KeyboardEvent | React.KeyboardEvent): boolean {
-  return isMac ? event.metaKey : event.ctrlKey;
-}

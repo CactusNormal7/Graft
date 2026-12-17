@@ -73,9 +73,20 @@ Graft cible une **application desktop classique**, pas un canvas plein écran :
 
 - **Barre latérale (sidebar)** : connexions, explorateur de schéma, navigation
   entre notebooks/vues.
-- **Barre de menus native** (Fichier, Édition, Affichage, Fenêtre…) via l'**API
-  Menu de Tauri**, rendue nativement sur **macOS** (menu bar système) et
-  **Windows** (menu de fenêtre).
+- **Barre de menus native** (File, Edit, View, Block, Window, plus le menu
+  « Graft » sur macOS) via l'**API Menu de Tauri** (`src-tauri/src/menu.rs`),
+  rendue nativement sur **macOS** (menu bar système) et **Windows** (menu de
+  fenêtre). Chaque élément Graft a un identifiant (`file.save_project`,
+  `view.zoom_in`, `block.run_all`…) : le choisir, ou taper son raccourci, émet
+  l'évènement `menu-command`, que `MenuCommandBridge.tsx` traduit en action du
+  store ou du canvas. Les commandes de canvas sont ignorées sur l'accueil. Les
+  éléments système (copier/coller, réduire, quitter) sont pris en charge par
+  l'OS ; sur macOS, Annuler/Couper/Copier/Coller/Tout sélectionner sont
+  indispensables pour que ces raccourcis fonctionnent dans WKWebView, alors que
+  le webview Windows les gère seul (pas d'éléments système dans Edit sous
+  Windows). Les raccourcis de l'éditeur de bloc (⌘↵, ⇧⌘↵, ⌘I…) ne sont
+  volontairement pas pris par le menu, dont l'accélérateur passerait avant.
+  Quitter passe par la garde « modifications non sauvegardées ».
 - **Canvas** comme surface centrale parmi d'autres (console SQL, grille de
   données, diagrammes…), pas comme l'application entière.
 - **Décors de fenêtre** : natifs par défaut (Fluent sur Windows, traffic-light
@@ -113,7 +124,7 @@ design », design system `graft-design-system`) et est **miroité** dans le repo
   `src/styles/tokens/`. Détails et lien projet en mémoire (`design-system`).
 
 > Explorateur de schéma, graphiques, palette ⌘K et minimap sont fonctionnels.
-> Restent à venir : connexions Postgres/MySQL et barre de menus native.
+> La barre de menus native et les connexions Postgres/MySQL sont branchées.
 
 ## Arborescence
 
@@ -175,6 +186,7 @@ Graft/
 │   │   ├── NewProjectModal.tsx      # création : nom, dossier, base nouvelle/existante, canvas d'exemple
 │   │   ├── ProjectSettingsModal.tsx # renommer, voir/changer la base, fermer le projet
 │   │   ├── Toasts.tsx        # notifications non bloquantes (remplacent alert())
+│   │   ├── MenuCommandBridge.tsx # exécute les commandes de la barre de menus native
 │   │   ├── SqlEditor.tsx     # CodeMirror 6 : dialecte du moteur, autocomplétion schéma, ⌘↵ / ⇧⌘↵
 │   │   ├── ServerConnectionForm.tsx # hôte, port, base, utilisateur, mot de passe, TLS + « Test connection »
 │   │   ├── editorRegistry.ts # registre id→EditorView pour insérer depuis la sidebar / la palette
@@ -200,6 +212,7 @@ Graft/
         │   ├── postgres.rs   # moteur PostgreSQL (protocole simple) + tests d'intégration
         │   └── mysql.rs      # moteur MySQL / MariaDB (requête texte) + tests d'intégration
         ├── credentials.rs    # mots de passe dans le trousseau du système
+        ├── menu.rs           # barre de menus native, relaie les commandes au frontend
         ├── notebook.rs       # E/S fichiers (atomique, .graft only / chemins accordés), projets, path_exists + tests
         ├── scope.rs          # FileScope : chemins accordés par dialogue pour la session + tests
         └── dialogs.rs        # dialogues natifs côté backend (fichiers, dossier, confirmation)
@@ -868,6 +881,5 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   chaque projet porte sa connexion.
 - Les liens ont désormais une sémantique d'exécution (`flow`, chaînes) ; la
   granularité des blocs reste une question ouverte.
-- La barre de menus native (Fichier / Édition / Affichage) n'est pas encore
-  branchée : les commandes passent par la toolbar, les menus contextuels et la
-  palette ⌘K.
+- Les éléments de la barre de menus ne sont pas encore grisés selon le contexte
+  (ex. *Save* sur l'accueil) : la commande est simplement sans effet.

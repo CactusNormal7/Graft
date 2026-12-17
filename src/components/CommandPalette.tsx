@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { Boxes, Command, FileInput, House, Link2, Play, Save, Settings, Star } from "lucide-react";
+import { Boxes, Command, FileInput, House, Link2, PanelLeft, Play, Save, Settings, Star } from "lucide-react";
 import { useGraftStore } from "../store/useGraftStore";
 import { isSqlNode } from "../store/canvasModel";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
@@ -40,7 +40,7 @@ function usePaletteEntries(): PaletteEntry[] {
         run: () => void actions().addBlock(blockType),
       })),
       { id: "new-zone", section: "Commands", label: "New zone", icon: <Boxes size={ICON_SIZE} />, run: () => actions().addGroup() },
-      { id: "run-all", section: "Commands", label: "Run all blocks", icon: <Play size={ICON_SIZE} />, run: () => void actions().runAll() },
+      { id: "run-all", section: "Commands", label: "Run all blocks", detail: shortcutLabel("Shift+Mod+R"), icon: <Play size={ICON_SIZE} />, run: () => void actions().runAll() },
       {
         id: "toggle-dependencies",
         section: "Commands",
@@ -48,12 +48,21 @@ function usePaletteEntries(): PaletteEntry[] {
         icon: <Link2 size={ICON_SIZE} />,
         run: () => actions().toggleDependencyLinks(),
       },
+      {
+        id: "toggle-sidebar",
+        section: "Commands",
+        label: "Show / hide sidebar",
+        detail: shortcutLabel("Mod+B"),
+        icon: <PanelLeft size={ICON_SIZE} />,
+        run: () => actions().toggleSidebar(),
+      },
       { id: "import", section: "Commands", label: "Import .sql or .json…", icon: <FileInput size={ICON_SIZE} />, run: () => void actions().importDataFile() },
       { id: "save", section: "Commands", label: "Save project", detail: shortcutLabel("Mod+S"), icon: <Save size={ICON_SIZE} />, run: () => void actions().saveProject() },
       {
         id: "settings",
         section: "Commands",
         label: "Project settings…",
+        detail: shortcutLabel("Mod+,"),
         icon: <Settings size={ICON_SIZE} />,
         run: () => actions().setProjectSettingsOpen(true),
       },

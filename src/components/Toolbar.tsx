@@ -19,11 +19,11 @@ import {
 import { useGraftStore } from "../store/useGraftStore";
 import { ENGINE_LABEL, describeConnection, isServerConnection } from "../domain/connections";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
+import { useNewBlockPosition } from "../canvas/useNewBlockPosition";
 import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 import { shortcutLabel } from "./shortcuts";
 
 const ICON_SIZE = 15;
-const NEW_BLOCK_OFFSET = { x: 260, y: 150 };
 
 function DatabaseChip() {
   const connection = useGraftStore((s) => s.connection);
@@ -58,14 +58,10 @@ export function Toolbar() {
   const showDependencyLinks = useGraftStore((s) => s.showDependencyLinks);
   const actions = useGraftStore.getState;
 
-  const { zoomIn, zoomOut, fitView, screenToFlowPosition } = useReactFlow();
+  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const viewportCentre = useNewBlockPosition();
   const zoom = useStore((s) => s.transform[2]);
   const [blockMenu, setBlockMenu] = useState<{ x: number; y: number } | null>(null);
-
-  const viewportCentre = () => {
-    const centre = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
-    return { x: centre.x - NEW_BLOCK_OFFSET.x, y: centre.y - NEW_BLOCK_OFFSET.y };
-  };
 
   const blockMenuActions: MenuAction[] = BLOCK_TYPES.map((blockType) => ({
     label: BLOCK_TYPE_LABEL[blockType],

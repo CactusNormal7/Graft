@@ -275,3 +275,13 @@ describe("database connections", () => {
     expect(nodes[nodes.length - 1].data.sql).toBe("SELECT * FROM `orders` LIMIT 100;");
   });
 });
+
+describe("interface preferences", () => {
+  it("toggles the sidebar from the View menu", () => {
+    const wasVisible = store.getState().isSidebarVisible;
+    store.getState().toggleSidebar();
+    expect(store.getState().isSidebarVisible).toBe(!wasVisible);
+    store.getState().toggleSidebar();
+    expect(store.getState().isSidebarVisible).toBe(wasVisible);
+  });
+});

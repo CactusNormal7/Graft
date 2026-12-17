@@ -176,7 +176,8 @@ Les liens donnent un **sens** au canvas : ils décrivent l'ordre d'exécution.
   erreur**.
 
 ### Explorateur de schéma (sidebar)
-Les sections de la sidebar se replient individuellement.
+Les sections de la sidebar se replient individuellement ; ⌘B / Ctrl+B masque ou
+affiche toute la sidebar.
 
 - **Schema** : les tables de la base, avec leurs colonnes, leur type et des
   icônes pour les clés primaires et étrangères. Le champ de recherche filtre les
@@ -198,6 +199,20 @@ Les sections de la sidebar se replient individuellement.
   canvas. **Clic** pour changer de page, **double-clic** pour renommer, **clic
   droit** pour **dupliquer** ou supprimer, **+** pour en ajouter. Toutes les
   pages sont enregistrées dans le même `.graft`.
+
+### Barre de menus
+Graft a une vraie barre de menus native : en haut de l'écran sur macOS, en haut
+de la fenêtre sur Windows.
+
+- **File** : New Project…, Open…, Save, Import .sql or .json…, Project
+  Settings…, Close Project (et Quit sous Windows).
+- **Edit** : Annuler, Couper, Copier, Coller (macOS) et la palette de commandes.
+- **View** : zoom, ajuster à l'écran, afficher / masquer la sidebar et les
+  dépendances détectées.
+- **Block** : nouveau bloc requête, nouvelle zone, exécuter tous les blocs.
+- **Window** : réduire, agrandir, plein écran (macOS).
+
+Quitter avec des modifications non sauvegardées demande toujours confirmation.
 
 ### Palette de commandes (⌘K / Ctrl+K)
 Une seule barre pour tout faire au clavier : **commandes** (nouveau bloc, Run
@@ -261,8 +276,14 @@ d'exécuter.
 |---|---|---|
 | Exécuter le bloc | ⌘↵ | Ctrl+Enter |
 | Exécuter la chaîne à partir du bloc | ⇧⌘↵ | Shift+Ctrl+Enter |
+| Exécuter tous les blocs de la page | ⇧⌘R | Shift+Ctrl+R |
 | Sauvegarder | ⌘S | Ctrl+S |
+| Nouveau projet / Ouvrir | ⌘N / ⌘O | Ctrl+N / Ctrl+O |
+| Réglages du projet | ⌘, | Ctrl+, |
 | Palette de commandes | ⌘K | Ctrl+K |
+| Nouveau bloc requête (au centre) | ⇧⌘N | Shift+Ctrl+N |
+| Zoom avant / arrière / ajuster | ⌘= / ⌘- / ⌘0 | Ctrl+= / Ctrl+- / Ctrl+0 |
+| Afficher / masquer la sidebar | ⌘B | Ctrl+B |
 | Supprimer la sélection (bloc, lien, zone) | Suppr / ⌫ | Suppr / Backspace |
 | Nouveau bloc requête | double-clic sur le fond | double-clic sur le fond |
 
@@ -285,8 +306,6 @@ Génère l'exécutable/installeur dans `src-tauri/target/release/` (et le bundle
 - Pas encore de connexions nommées réutilisables entre projets.
 - Pas encore de LSP (`sql-language-server`) ni de diagnostics en ligne :
   l'autocomplétion vient du schéma en cache.
-- La barre de menus native (File / Edit / View / Window) n'est pas encore
-  branchée.
 - La détection des dépendances lit le SQL avec des règles simples (pas un vrai
   parseur) : elle peut manquer un cas exotique, d'où la possibilité de dessiner
   les liens d'exécution à la main.

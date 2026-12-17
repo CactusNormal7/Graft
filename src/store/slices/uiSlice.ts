@@ -22,6 +22,13 @@ export interface UiSlice {
   isProjectSettingsOpen: boolean;
   setProjectSettingsOpen: (isOpen: boolean) => void;
 
+  /** The new-project modal, opened from the home screen or File > New Project. */
+  isNewProjectOpen: boolean;
+  setNewProjectOpen: (isOpen: boolean) => void;
+
+  isSidebarVisible: boolean;
+  toggleSidebar: () => void;
+
   /** Flow link whose caption is being edited inline, if any. */
   editingLinkId: string | null;
   setEditingLinkId: (id: string | null) => void;
@@ -36,10 +43,11 @@ const PREFERENCES_KEY = "graft.preferences";
 
 interface Preferences {
   showDependencyLinks: boolean;
+  isSidebarVisible: boolean;
 }
 
 function loadPreferences(): Preferences {
-  const defaults: Preferences = { showDependencyLinks: true };
+  const defaults: Preferences = { showDependencyLinks: true, isSidebarVisible: true };
   try {
     const stored = localStorage.getItem(PREFERENCES_KEY);
     return stored ? { ...defaults, ...(JSON.parse(stored) as Partial<Preferences>) } : defaults;
@@ -58,6 +66,7 @@ function savePreferences(preferences: Preferences) {
 }
 
 let toastSequence = 0;
+const initialPreferences = loadPreferences();
 
 export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   toasts: [],
@@ -77,13 +86,23 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   isProjectSettingsOpen: false,
   setProjectSettingsOpen: (isOpen) => set({ isProjectSettingsOpen: isOpen }),
 
+  isNewProjectOpen: false,
+  setNewProjectOpen: (isOpen) => set({ isNewProjectOpen: isOpen }),
+
+  isSidebarVisible: initialPreferences.isSidebarVisible,
+  toggleSidebar: () => {
+    const isSidebarVisible = !get().isSidebarVisible;
+    savePreferences({ showDependencyLinks: get().showDependencyLinks, isSidebarVisible });
+    set({ isSidebarVisible });
+  },
+
   editingLinkId: null,
   setEditingLinkId: (id) => set({ editingLinkId: id }),
 
-  showDependencyLinks: loadPreferences().showDependencyLinks,
+  showDependencyLinks: initialPreferences.showDependencyLinks,
   toggleDependencyLinks: () => {
     const showDependencyLinks = !get().showDependencyLinks;
-    savePreferences({ showDependencyLinks });
+    savePreferences({ showDependencyLinks, isSidebarVisible: get().isSidebarVisible });
     set({ showDependencyLinks });
   },
 });

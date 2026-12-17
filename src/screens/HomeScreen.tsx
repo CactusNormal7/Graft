@@ -92,7 +92,8 @@ export function HomeScreen() {
   const resumeProject = useGraftStore((s) => s.resumeProject);
   const missingProjects = useMissingProjects(recentProjects);
 
-  const [isCreating, setCreating] = useState(false);
+  const isCreating = useGraftStore((s) => s.isNewProjectOpen);
+  const setCreating = useGraftStore((s) => s.setNewProjectOpen);
   const [query, setQuery] = useState("");
   const visibleProjects = useMemo(() => {
     const normalized = query.trim().toLowerCase();
