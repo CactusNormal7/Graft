@@ -74,7 +74,7 @@ pub async fn pick_directory<R: Runtime>(app: AppHandle<R>) -> Result<Option<Stri
     Ok(pick(builder, Pick::Folder).await?.map(to_string))
 }
 
-/// Choose a `.json` / `.sql` file to import; grants read access to it.
+/// Choose a `.json` / `.csv` / `.sql` file to import; grants read access to it.
 #[tauri::command]
 pub async fn pick_import_file<R: Runtime>(
     app: AppHandle<R>,
@@ -84,7 +84,7 @@ pub async fn pick_import_file<R: Runtime>(
         .dialog()
         .file()
         .set_title("Import data")
-        .add_filter("Data", &["json", "sql"]);
+        .add_filter("Data", &["json", "csv", "sql"]);
     let picked = pick(builder, Pick::File).await?;
     if let Some(path) = &picked {
         scope.grant(Access::Read, path);

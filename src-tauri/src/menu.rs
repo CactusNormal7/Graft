@@ -36,7 +36,7 @@ const fn command(
 const NEW_PROJECT: Command = command("file.new_project", "New Project…", Some("CmdOrCtrl+N"));
 const OPEN_PROJECT: Command = command("file.open_project", "Open…", Some("CmdOrCtrl+O"));
 const SAVE_PROJECT: Command = command("file.save_project", "Save", Some("CmdOrCtrl+S"));
-const IMPORT_FILE: Command = command("file.import", "Import .sql or .json…", None);
+const IMPORT_FILE: Command = command("file.import", "Import .sql, .csv or .json…", None);
 const EXPORT_PAGE_SQL: Command = command("file.export_page_sql", "Export Page as SQL…", None);
 const EXPORT_PAGE_MARKDOWN: Command = command(
     "file.export_page_markdown",

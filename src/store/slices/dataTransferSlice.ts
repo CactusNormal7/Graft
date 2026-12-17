@@ -5,7 +5,8 @@
  * generated scripts always land in a block for review first.
  */
 import { invoke } from "@tauri-apps/api/core";
-import { generateInserts, jsonToInserts, warningsHeader } from "../../domain/orm";
+import { generateInserts, jsonToInserts, warningsHeader, type InsertScript } from "../../domain/orm";
+import { csvToInserts } from "../../domain/csvImport";
 import { basename } from "../../domain/paths";
 import { orderForExecution } from "../../domain/links";
 import { expandSnippets } from "../../domain/snippets";
@@ -22,7 +23,8 @@ export interface DataTransferSlice {
   generateInserts: (blockId: string) => void;
   copyInserts: (blockId: string) => Promise<void>;
   exportInserts: (blockId: string) => Promise<void>;
-  /** Import a nested `.json` (→ multi-table INSERTs) or a `.sql` file. */
+  /** Import a nested `.json` (→ multi-table INSERTs), a `.csv` (→ INSERTs
+   *  into one table) or a `.sql` file. */
   importDataFile: () => Promise<void>;
   /** A block's displayed result (its own, or its result block's) as CSV or JSON. */
   copyResult: (blockId: string, format: ResultFormat) => Promise<void>;
@@ -86,6 +88,19 @@ export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, g
       );
     }
     return { title: displayed.title, result: displayed.result };
+  };
+
+  const csvScript = (contents: string, fileName: string): InsertScript =>
+    csvToInserts(contents, fileName, get().dbSchema, sqlDialectOf(get()));
+
+  /** The INSERTs for a nested JSON document, or null (after telling the user why). */
+  const jsonScript = (contents: string): InsertScript | null => {
+    try {
+      return jsonToInserts(JSON.parse(contents), get().dbSchema, sqlDialectOf(get()));
+    } catch (error) {
+      get().notify("error", "This file is not valid JSON.", String(error));
+      return null;
+    }
   };
 
   const openScript = (title: string, sql: string) =>
@@ -171,19 +186,15 @@ export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, g
       }
 
       const fileName = basename(path);
-      if (!path.toLowerCase().endsWith(".json")) {
+      const extension = fileName.split(".").pop()?.toLowerCase();
+      if (extension !== "json" && extension !== "csv") {
         openScript(fileName, contents);
         return;
       }
 
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(contents);
-      } catch (error) {
-        get().notify("error", "This file is not valid JSON.", String(error));
-        return;
-      }
-      const { sql, warnings } = jsonToInserts(parsed, get().dbSchema, sqlDialectOf(get()));
+      const script = extension === "csv" ? csvScript(contents, fileName) : jsonScript(contents);
+      if (!script) return;
+      const { sql, warnings } = script;
       if (!sql.trim()) {
         get().notify("info", "Nothing to import.", warnings.join("\n"));
         return;

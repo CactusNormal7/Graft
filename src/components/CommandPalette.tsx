@@ -167,7 +167,7 @@ function usePaletteEntries(): PaletteEntry[] {
         icon: <PanelLeft size={ICON_SIZE} />,
         run: () => actions().toggleSidebar(),
       },
-      { id: "import", section: "Commands", label: "Import .sql or .json…", icon: <FileInput size={ICON_SIZE} />, run: () => void actions().importDataFile() },
+      { id: "import", section: "Commands", label: "Import .sql, .csv or .json…", icon: <FileInput size={ICON_SIZE} />, run: () => void actions().importDataFile() },
       {
         id: "export-page-sql",
         section: "Commands",

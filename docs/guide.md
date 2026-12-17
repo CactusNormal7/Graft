@@ -453,7 +453,7 @@ Graft a une vraie barre de menus native : en haut de l'écran sur macOS, en haut
 de la fenêtre sur Windows. Sur l'écran d'accueil, seuls *New Project…* et
 *Open…* sont actifs ; le reste est grisé jusqu'à l'ouverture d'un projet.
 
-- **File** : New Project…, Open…, Save, Import .sql or .json…, Export Page as
+- **File** : New Project…, Open…, Save, Import .sql, .csv or .json…, Export Page as
   SQL… / as Markdown…, Project Settings…, Close Project (et Quit sous Windows).
 - **Edit** : Annuler, Couper, Copier, Coller (macOS) la palette de commandes et *Replace in All Blocks…*.
 - **View** : zoom, ajuster à l'écran, afficher / masquer la sidebar et les
@@ -528,6 +528,13 @@ Une requête avec jointures donne une vue imbriquée (*JSON tree*), et cette vue
 - **Import** (barre du haut) :
   - un **`.json` imbriqué** (ex. un `user` contenant ses `reviews`) est converti
     en INSERT multi-tables, relations comprises ;
+  - un **`.csv`** (virgule, point-virgule ou tabulation, détectés seuls) devient
+    des INSERT dans **une table** : celle qui porte le nom du fichier
+    (`customers.csv` → `customers`), sinon celle dont les colonnes collent le
+    mieux à la première ligne. Les colonnes inconnues de la table sont
+    ignorées ; un champ vide devient `NULL`, un champ `""` une chaîne vide. Les
+    valeurs sont écrites entre quotes et le serveur les convertit au type de la
+    colonne. Jusqu'à 10 000 lignes, par INSERT de 100 lignes ;
   - un **`.sql`** est chargé tel quel dans un bloc pour relecture/exécution.
 
 Les tables sont devinées à partir du **schéma en cache** (colonnes + clés

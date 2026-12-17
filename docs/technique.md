@@ -246,6 +246,7 @@ Graft/
 │   │   ├── snippets.ts       # favoris : expansion {{nom}} + normalisation des noms
 │   │   ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject
 │   │   ├── orm.ts            # résultat / JSON imbriqué → INSERT multi-tables
+│   │   ├── csvImport.ts      # fichier CSV → INSERT multi-lignes dans une table
 │   │   ├── tableSql.ts       # modèles SELECT / INSERT / UPDATE / DELETE / CREATE TABLE d'une table de l'explorateur
 │   │   ├── resultDiff.ts     # écart entre un résultat de référence et le dernier (par clé primaire ou ligne entière)
 │   │   ├── migrationStatus.ts # état d'une migration (pending / applied / edited / applied elsewhere), empreinte du SQL
@@ -294,7 +295,7 @@ Graft/
 │   │       ├── linksSlice.ts        # liens stockés (flow, result) : tracé, légende, inversion
 │   │       ├── executionSlice.ts    # exécution : bloc, chaîne, « jusqu'ici », tout
 │   │       ├── snippetsSlice.ts     # favoris {{nom}}
-│   │       ├── dataTransferSlice.ts # INSERT générés, import .json/.sql
+│   │       ├── dataTransferSlice.ts # INSERT générés, import .json/.csv/.sql
 │   │       └── uiSlice.ts           # toasts, palette, réglages, préférences d'affichage
 │   ├── styles/
 │   │   ├── app.css           # point d'entrée : importe les feuilles ci-dessous
@@ -648,11 +649,11 @@ la base.
 | `save_notebook` | `(path: String, contents: String) -> Result<(), String>` | écrit un `.graft` (atomique) |
 | `load_notebook` | `(path: String) -> Result<String, String>` | lit un `.graft` |
 | `write_text_file` | `(path: String, contents: String) -> Result<(), String>` | écrit un fichier texte (export `.sql`, atomique) — **chemin accordé en écriture** requis |
-| `read_text_file` | `(path: String) -> Result<String, String>` | lit un fichier texte (import `.json`/`.sql`) — **chemin accordé en lecture** requis |
+| `read_text_file` | `(path: String) -> Result<String, String>` | lit un fichier texte (import `.json`/`.csv`/`.sql`) — **chemin accordé en lecture** requis |
 | `pick_project_file` | `() -> Result<Option<String>, String>` | dialogue « ouvrir un `.graft` » |
 | `pick_sqlite_file` | `() -> Result<Option<String>, String>` | dialogue « choisir une base SQLite » |
 | `pick_directory` | `() -> Result<Option<String>, String>` | dialogue « choisir un dossier » (emplacement projet) |
-| `pick_import_file` | `() -> Result<Option<String>, String>` | dialogue import `.json`/`.sql` ; **accorde la lecture** du chemin choisi |
+| `pick_import_file` | `() -> Result<Option<String>, String>` | dialogue import `.json`/`.csv`/`.sql` ; **accorde la lecture** du chemin choisi |
 | `pick_export_file` | `(title, default_name, filter_name, extension: String) -> Result<Option<String>, String>` | dialogue d'export (`.sql`, `.md`) ; **accorde l'écriture** du chemin choisi |
 | `confirm_dialog` | `(title, message, ok_label) -> Result<bool, String>` | confirmation native OK/Annuler |
 | `set_unsaved_changes` | `(dirty: bool)` | reflète l'état « non sauvegardé » pour la garde fermeture/quit |
@@ -834,8 +835,15 @@ traitée comme une **vraie source de données relationnelle**. Tout y est pur
 
 Exposé par : menu contextuel d'un bloc/résultat (**Generate INSERTs → new
 block**, **Copy INSERTs**, **Export INSERTs (.sql)…**) et bouton **Import…** de
-la toolbar (`.json` imbriqué → INSERT multi-tables, `.sql` → chargé tel quel
-dans un bloc `script`). E/S fichier via les commandes `write_text_file` /
+la toolbar (`.json` imbriqué → INSERT multi-tables, `.csv` → INSERT dans une
+table via `domain/csvImport.ts`, `.sql` → chargé tel quel dans un bloc
+`script`). `csvImport.ts` : `parseCsv` (RFC 4180, délimiteur détecté par
+`detectDelimiter` parmi `,` `;` tabulation, BOM ignoré ; un champ vide non
+quoté vaut `null`), puis `csvToInserts` choisit la table nommée comme le
+fichier (avec ou sans schéma), sinon `matchTable` sur l'en-tête, sinon le nom
+du fichier (avertissement). Valeurs toujours en littéral chaîne (le serveur
+convertit), INSERT multi-lignes par 100, au plus `MAX_IMPORTED_ROWS` (10 000)
+lignes ; lignes au mauvais nombre de champs ignorées et signalées. E/S fichier via les commandes `write_text_file` /
 `read_text_file`. Le formatage SQL (`quoteIdent`/`sqlLiteral`) est centralisé
 dans `src/sqlFormat.ts`.
 

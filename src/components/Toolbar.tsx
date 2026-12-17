@@ -148,7 +148,7 @@ export function Toolbar() {
         </button>
         <button
           className="icon-button"
-          title="Import a .sql file, or a nested .json as multi-table INSERTs"
+          title="Import a .sql file, a .csv into a table, or a nested .json as multi-table INSERTs"
           onClick={() => void actions().importDataFile()}
         >
           <FileInput size={ICON_SIZE} />
