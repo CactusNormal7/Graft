@@ -89,3 +89,25 @@ export function findMissingServerField(connection: ServerConnection): string | n
 export function connectionFromLegacyFields(dbPath: string | null | undefined): DbConnection | null {
   return dbPath ? { engine: "sqlite", path: dbPath } : null;
 }
+
+/** Same server, database and user: the password and TLS setting may differ. */
+export function isSameServerTarget(first: ServerConnection, second: ServerConnection): boolean {
+  return (
+    first.engine === second.engine &&
+    first.host.trim().toLowerCase() === second.host.trim().toLowerCase() &&
+    first.port === second.port &&
+    first.database.trim() === second.database.trim() &&
+    first.user.trim() === second.user.trim()
+  );
+}
+
+/** A connection picked from the saved list shares its keychain entry with
+ *  other projects. Once edited to point at another server, database or user,
+ *  it must stop sharing it, or a newly typed password would overwrite theirs. */
+export function detachCredentialIfRetargeted(
+  edited: ServerConnection,
+  picked: ServerConnection | null,
+): ServerConnection {
+  if (!picked || !edited.credentialId || isSameServerTarget(edited, picked)) return edited;
+  return { ...edited, credentialId: undefined };
+}

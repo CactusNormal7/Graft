@@ -12,6 +12,7 @@ import {
 } from "../../database";
 import {
   describeConnection,
+  isServerConnection,
   type DbConnection,
   type ServerConnection,
 } from "../../domain/connections";
@@ -22,6 +23,12 @@ import { createId, type Page } from "../canvasModel";
 import { deserializeProject, serializeProject } from "../notebookFormat";
 import { snapshotProject } from "../projectSnapshot";
 import { loadRecentProjects, withRecentProject, withoutRecentProject } from "../recentProjects";
+import {
+  loadSavedConnections,
+  withSavedConnection,
+  withoutSavedConnection,
+  type SavedConnection,
+} from "../savedConnections";
 import { buildSampleCanvas } from "../sampleCanvas";
 import {
   confirmDiscardChanges,
@@ -45,8 +52,9 @@ export type DbStatus = "none" | "ok" | "missing" | "error";
 export type NewProjectDatabase =
   /** `existingFile` empty means "create <name>.db next to the project". */
   | { engine: "sqlite"; existingFile: string | null }
-  /** `password` empty means "no password" (e.g. trust authentication). */
-  | { engine: "server"; server: ServerConnection; password: string };
+  /** `password` empty means "no password" (e.g. trust authentication);
+   *  null keeps the one already in the keychain (a saved connection). */
+  | { engine: "server"; server: ServerConnection; password: string | null };
 
 export interface NewProjectOptions {
   name: string;
@@ -69,6 +77,8 @@ export interface ProjectSlice {
   /** `table → column names`, the shape CodeMirror and the sidebar consume. */
   schema: Record<string, string[]>;
   recentProjects: RecentProject[];
+  /** Server connections that worked, offered again for the next project. */
+  savedConnections: SavedConnection[];
   /** Debounced "unsaved changes" flag for the UI (see `unsavedChanges.ts`). */
   isDirty: boolean;
 
@@ -80,6 +90,7 @@ export interface ProjectSlice {
   openProjectFromDialog: () => Promise<void>;
   closeProject: () => Promise<void>;
   removeRecentProject: (projectPath: string) => void;
+  forgetSavedConnection: (id: string) => void;
   renameProject: (name: string) => void;
   /** Point the project at another SQLite file (picked in a native dialog). */
   relinkDatabaseFromDialog: () => Promise<void>;
@@ -162,6 +173,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     view: "home",
     ...EMPTY_PROJECT,
     recentProjects: loadRecentProjects(),
+    savedConnections: loadSavedConnections(),
     isDirty: false,
 
     goHome: () => set({ view: "home" }),
@@ -182,7 +194,8 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
         connection = { engine: "sqlite", path: options.database.existingFile?.trim() || paths.dbPath };
       } else {
         try {
-          connection = await rememberPassword(options.database.server, options.database.password);
+          const { server, password } = options.database;
+          connection = password === null ? server : await rememberPassword(server, password);
         } catch (error) {
           get().notify("error", "Could not save the password in the keychain.", String(error));
           return false;
@@ -273,6 +286,8 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     removeRecentProject: (projectPath) =>
       set({ recentProjects: withoutRecentProject(get().recentProjects, projectPath) }),
 
+    forgetSavedConnection: (id) => set({ savedConnections: withoutSavedConnection(get().savedConnections, id) }),
+
     renameProject: (name) => {
       const trimmed = name.trim();
       if (!trimmed || trimmed === get().projectName) return;
@@ -329,6 +344,9 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
         // The connection may have changed while the server was answering.
         if (get().connection !== connection) return;
         set({ dbSchema, schema: flattenSchema(dbSchema), dbStatus: "ok" });
+        if (isServerConnection(connection)) {
+          set({ savedConnections: withSavedConnection(get().savedConnections, connection) });
+        }
       } catch (error) {
         if (get().connection !== connection) return;
         set({ dbStatus: "error" });

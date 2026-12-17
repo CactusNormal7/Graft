@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Database, FolderOpen, Sparkles } from "lucide-react";
+import { hasPassword } from "../database";
 import {
   ENGINE_LABEL,
   blankServerConnection,
+  detachCredentialIfRetargeted,
   findMissingServerField,
   type DbEngine,
   type ServerConnection,
@@ -11,6 +13,7 @@ import {
 import { pickDirectory, pickSqliteFile } from "../native";
 import type { NewProjectDatabase } from "../store/slices/projectSlice";
 import { useGraftStore } from "../store/useGraftStore";
+import { SavedConnectionPicker } from "./SavedConnectionPicker";
 import { ServerConnectionForm } from "./ServerConnectionForm";
 import { Modal } from "./ui/Modal";
 
@@ -30,6 +33,8 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
   const [existingDbFile, setExistingDbFile] = useState("");
   const [server, setServer] = useState<ServerConnection>(() => blankServerConnection("postgres"));
   const [password, setPassword] = useState("");
+  const [pickedConnection, setPickedConnection] = useState<ServerConnection | null>(null);
+  const [hasSavedPassword, setHasSavedPassword] = useState(false);
   const [withSampleCanvas, setWithSampleCanvas] = useState(true);
   const [isCreating, setCreating] = useState(false);
 
@@ -59,6 +64,26 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
     setWithSampleCanvas(next === "sqlite" && !isUsingExisting);
   };
 
+  const pickSavedConnection = (connection: ServerConnection) => {
+    setEngine(connection.engine);
+    setServer(connection);
+    setPickedConnection(connection);
+    setPassword("");
+    setHasSavedPassword(false);
+    // A database that already served a project has its own tables.
+    setWithSampleCanvas(false);
+    if (!connection.credentialId) return;
+    hasPassword(connection.credentialId)
+      .then(setHasSavedPassword)
+      .catch((error) => notify("error", "Could not read the keychain.", String(error)));
+  };
+
+  const editServer = (edited: ServerConnection) => {
+    const next = detachCredentialIfRetargeted(edited, pickedConnection);
+    if (!next.credentialId) setHasSavedPassword(false);
+    setServer(next);
+  };
+
   const chooseExistingFile = async () => {
     const file = await pickSqliteFile();
     if (!file) return;
@@ -80,7 +105,8 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
               host: server.host.trim(),
               database: server.database.trim(),
             },
-            password,
+            // An untouched password field keeps the saved password.
+            password: password || (hasSavedPassword ? null : ""),
           }
         : {
             engine: "sqlite",
@@ -160,12 +186,15 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
         </div>
       </div>
 
+      <SavedConnectionPicker current={isServer ? server : null} onPick={pickSavedConnection} />
+
       {isServer ? (
         <ServerConnectionForm
           connection={server}
-          onChange={setServer}
+          onChange={editServer}
           password={password}
           onPasswordChange={setPassword}
+          hasSavedPassword={hasSavedPassword}
         />
       ) : (
         <div className="field">

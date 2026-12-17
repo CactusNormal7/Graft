@@ -272,6 +272,25 @@ describe("database connections", () => {
     expect(store.getState().connection).not.toHaveProperty("credentialId", "graft-old");
   });
 
+  it("remembers a server connection once it works, for the next project", async () => {
+    store.setState({ savedConnections: [] });
+    await store.getState().changeConnection(server, null);
+    expect(store.getState().savedConnections.map((saved) => saved.connection)).toEqual([server]);
+  });
+
+  it("reuses the keychain password of a saved connection for a new project", async () => {
+    keychain.set("graft-shared", "s3cret");
+    confirmDialog.mockResolvedValue(true);
+    await store.getState().createProject({
+      name: "second",
+      directory: "/p",
+      database: { engine: "server", server: { ...server, credentialId: "graft-shared" }, password: null },
+      withSampleCanvas: false,
+    });
+    expect(keychain.get("graft-shared")).toBe("s3cret");
+    expect(store.getState().connection).toHaveProperty("credentialId", "graft-shared");
+  });
+
   it("generates SQL in the project's dialect", () => {
     store.setState({ connection: { ...server, engine: "mysql", port: 3306 } });
     store.getState().addSelectBlock("orders");

@@ -4,6 +4,7 @@ import { hasPassword } from "../database";
 import {
   ENGINE_LABEL,
   blankServerConnection,
+  detachCredentialIfRetargeted,
   describeConnection,
   findMissingServerField,
   isServerConnection,
@@ -13,6 +14,7 @@ import {
 } from "../domain/connections";
 import type { DbStatus } from "../store/slices/projectSlice";
 import { useGraftStore } from "../store/useGraftStore";
+import { SavedConnectionPicker } from "./SavedConnectionPicker";
 import { ServerConnectionForm } from "./ServerConnectionForm";
 import { Modal } from "./ui/Modal";
 
@@ -161,11 +163,15 @@ function ServerConnectionEditor({ engine, current }: { engine: DbEngine; current
   );
   const [password, setPassword] = useState("");
   const [hasSavedPassword, setHasSavedPassword] = useState(false);
+  const [pickedConnection, setPickedConnection] = useState<ServerConnection | null>(null);
   const [isApplying, setApplying] = useState(false);
   const notify = useGraftStore((s) => s.notify);
 
   useEffect(() => {
-    if (!draft.credentialId) return;
+    if (!draft.credentialId) {
+      setHasSavedPassword(false);
+      return;
+    }
     hasPassword(draft.credentialId)
       .then(setHasSavedPassword)
       .catch((error) => notify("error", "Could not read the keychain.", String(error)));
@@ -179,11 +185,18 @@ function ServerConnectionEditor({ engine, current }: { engine: DbEngine; current
     setPassword("");
   };
 
+  const pickSavedConnection = (connection: ServerConnection) => {
+    setDraft(connection);
+    setPickedConnection(connection);
+    setPassword("");
+  };
+
   return (
     <>
+      <SavedConnectionPicker current={draft} onPick={pickSavedConnection} engine={draft.engine} />
       <ServerConnectionForm
         connection={draft}
-        onChange={setDraft}
+        onChange={(edited) => setDraft(detachCredentialIfRetargeted(edited, pickedConnection))}
         password={password}
         onPasswordChange={setPassword}
         hasSavedPassword={hasSavedPassword}

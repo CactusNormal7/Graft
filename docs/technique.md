@@ -46,8 +46,21 @@ Windows, Secret Service sous Linux), sous un `credentialId` propre au projet. Le
 webview peut enregistrer ou effacer un mot de passe, mais ne le relit jamais :
 c'est le backend qui le récupère au moment de se connecter.
 
-Reste à faire pour l'ambition « complète » : un **gestionnaire de connexions**
-nommées réutilisables entre projets et les schémas PostgreSQL hors `search_path`.
+**Connexions enregistrées** (`src/store/savedConnections.ts`) : toute connexion
+serveur qui a fonctionné (introspection réussie, à la création, à l'ouverture
+ou après un changement de connexion) est mémorisée dans `localStorage`
+(`graft.savedConnections`, max 20, la plus récente en tête). Une entrée par
+cible (moteur, hôte sans casse, port, base, utilisateur : `isSameServerTarget`) ;
+elle ne porte que le `credentialId`, jamais le mot de passe. Choisir une entrée
+dans *New project* ou dans les réglages remplit le formulaire et **partage le
+mot de passe du trousseau** (champ vide = `password: null`, le mot de passe est
+gardé). Si l'utilisateur modifie ensuite l'hôte, le port, la base ou
+l'utilisateur, `detachCredentialIfRetargeted` retire le `credentialId` : un
+nouveau mot de passe ne peut pas écraser celui des autres projets. Oublier une
+entrée (✕) ne supprime pas son mot de passe, que des projets utilisent encore.
+
+Reste à faire pour l'ambition « complète » : les schémas PostgreSQL hors
+`search_path`.
 
 **Session partagée** (`db/session.rs`) : les blocs d'un projet s'exécutent sur
 **une seule connexion gardée ouverte**, comme une console SQL. Un `SET`, une
@@ -174,6 +187,7 @@ Graft/
 │   │   ├── projectSnapshot.ts# vues en lecture seule partagées (pages à jour, instantané du projet)
 │   │   ├── unsavedChanges.ts # empreinte « dirty », confirmation avant abandon
 │   │   ├── recentProjects.ts # projets récents (localStorage)
+│   │   ├── savedConnections.ts # connexions serveur réutilisables entre projets (localStorage)
 │   │   ├── sampleCanvas.ts   # canvas d'exemple proposé à la création (schéma → seed → rapport)
 │   │   └── slices/           # un slice par responsabilité
 │   │       ├── projectSlice.ts      # cycle de vie du projet, base de données, schéma, sauvegarde
@@ -288,7 +302,9 @@ serveur PostgreSQL/MySQL). Le cycle de vie vit dans `projectSlice.ts` :
   `{ engine: "sqlite", existingFile }` (nouvelle base `<name>.db`, créée à
   l'introspection, ou fichier existant) ou `{ engine: "server", server,
   password }` : le mot de passe est rangé dans le trousseau
-  (`save_password`) et la connexion ne garde que son `credentialId`. Option
+  (`save_password`) et la connexion ne garde que son `credentialId` ;
+  `password: null` (connexion enregistrée, champ laissé vide) réutilise le
+  `credentialId` existant sans toucher au trousseau. Option
   **canvas d'exemple** (`sampleCanvas.ts`) : trois blocs liés *Create schema →
   Seed data → Revenue by customer*, écrits pour le dialecte du moteur
   (`INSERT OR IGNORE` / `ON CONFLICT DO NOTHING` / `INSERT IGNORE`) ; décoché
@@ -775,7 +791,8 @@ clés générées). Vérifiés sur PostgreSQL 16 et MariaDB 10.11.
 **Tests frontend (Vitest)** — fichiers `*.test.ts` à côté du code testé,
 environnement `node`, config reprise de `vite.config.ts`. Couvrent les modules
 purs (`orm.ts`, `rowSql.ts`, `resultShape.ts`, `snippets.ts`, `sqlFormat.ts` avec
-ses trois dialectes, `links.ts`, `sqlObjects.ts`, `paths.ts`) et le store
+ses trois dialectes, `links.ts`, `sqlObjects.ts`, `paths.ts`, `connections.ts`,
+`savedConnections.ts`) et le store
 (`useGraftStore.test.ts` : modifications non sauvegardées, liens et chaînes,
 connexions serveur et trousseau, avec `@tauri-apps/api/core` et `src/native.ts`
 remplacés par des faux via `vi.mock`). Fixtures de schéma : `src/test/schema.ts`.

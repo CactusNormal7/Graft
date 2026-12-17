@@ -55,6 +55,12 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
     dans le **trousseau du système** (Trousseau macOS, Gestionnaire
     d'identification Windows), jamais dans le fichier `.graft` : tu peux donc
     committer et partager le projet sans risque ;
+  - **Connexions enregistrées** : chaque connexion serveur qui a fonctionné est
+    retenue et proposée en haut du formulaire. Un clic remplit tout, mot de
+    passe compris (il reste dans le trousseau, partagé entre les projets) ; la
+    croix l'oublie sans casser les projets qui l'utilisent. Si tu modifies
+    l'hôte, le port, la base ou l'utilisateur, le mot de passe n'est plus
+    partagé et tu dois le retaper ;
   - **Canvas d'exemple** : le projet démarre avec trois blocs déjà reliés
     (création du schéma → données de test → requête de rapport), écrits pour le
     moteur choisi. Coché par défaut pour SQLite, décoché pour un serveur (il
@@ -80,7 +86,8 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
 - **Réglages du projet** (clic sur le nom ou sur la puce) : renommer le projet,
   voir l'état de la base (nombre de tables, ou l'erreur), **revérifier**,
   changer de fichier SQLite, **modifier la connexion serveur** (laisser le mot
-  de passe vide garde celui du trousseau) ou même **changer de moteur**. Rien
+  de passe vide garde celui du trousseau), reprendre une **connexion
+  enregistrée** du même moteur, ou même **changer de moteur**. Rien
   n'est appliqué avant *Use this connection*.
 - **Serveur injoignable** : la puce passe à l'orange et une notification donne
   l'erreur. Tu peux continuer à travailler ; les exécutions réessaient à chaque

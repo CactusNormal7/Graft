@@ -1,0 +1,58 @@
+/**
+ * Server connections reused across projects, persisted in the webview's
+ * localStorage. A connection is remembered as soon as it works, so the next
+ * project on the same server is one click away. Passwords stay in the OS
+ * keychain: an entry only carries the `credentialId` that points at one.
+ */
+import { isSameServerTarget, type ServerConnection } from "../domain/connections";
+import { createId } from "./canvasModel";
+
+export interface SavedConnection {
+  id: string;
+  connection: ServerConnection;
+  /** ISO timestamp of the last time a project used it. */
+  lastUsedAt: string;
+}
+
+const STORAGE_KEY = "graft.savedConnections";
+const MAX_SAVED_CONNECTIONS = 20;
+
+export function loadSavedConnections(): SavedConnection[] {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    return stored ? (JSON.parse(stored) as SavedConnection[]) : [];
+  } catch {
+    // A corrupt list is dropped: it only costs the user their shortcuts.
+    return [];
+  }
+}
+
+function persistSavedConnections(connections: SavedConnection[]) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(connections));
+  } catch {
+    // Storage unavailable: the list still works for this session.
+  }
+}
+
+/** Move `connection` to the top of the list, replacing the entry for the
+ *  same server, database and user, and persist the list. */
+export function withSavedConnection(connections: SavedConnection[], connection: ServerConnection): SavedConnection[] {
+  const existing = connections.find((saved) => isSameServerTarget(saved.connection, connection));
+  const others = connections.filter((saved) => saved !== existing);
+  const entry: SavedConnection = {
+    id: existing?.id ?? createId("connection"),
+    connection,
+    lastUsedAt: new Date().toISOString(),
+  };
+  const next = [entry, ...others].slice(0, MAX_SAVED_CONNECTIONS);
+  persistSavedConnections(next);
+  return next;
+}
+
+/** Forget an entry. Its keychain password is kept: projects may still use it. */
+export function withoutSavedConnection(connections: SavedConnection[], id: string): SavedConnection[] {
+  const next = connections.filter((saved) => saved.id !== id);
+  persistSavedConnections(next);
+  return next;
+}
