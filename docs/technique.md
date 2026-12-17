@@ -299,6 +299,8 @@ Graft/
 │   └── canvas/
 │       ├── GraftCanvas.tsx   # <ReactFlow> : nœuds, liens, menus contextuels, suppression clavier, drag→zone
 │       ├── useBlockKeyboardNavigation.ts # ⌥↑/↓ entre blocs (ordre de lecture), Entrée → éditeur
+│       ├── useCanvasUndoShortcuts.ts # ⌘Z / ⇧⌘Z hors éditeur → annuler / rétablir le canvas
+│       ├── canvasKeyTarget.ts # une touche vise-t-elle le canvas (pas un champ, un éditeur, une modale) ?
 │       ├── EmptyCanvas.tsx   # aide sur une page vide
 │       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, NoteNode, TableNode, BlockConnectors, RunHistoryModal, BlockTagsModal, blockChrome, useEditableTitle
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
@@ -921,6 +923,19 @@ CREATE TABLE) sans l'exécuter. `UPDATE`/`DELETE` filtrent sur la clé primaire
 touchent aucune ligne. Le `CREATE TABLE` est reconstruit depuis `TableInfo`
 (types, `NOT NULL`, PK, FK, index hors PK) ; un commentaire en tête rappelle que
 les valeurs par défaut et les `CHECK` ne sont pas introspectés.
+
+**Annuler sur le canvas (`store/canvasHistory.ts`, `slices/historySlice.ts`)**
+— une souscription du store appelle `trackCanvasChange(scope)` à chaque
+changement de `nodes`/`edges`, de page ou de projet. Une étape se ferme après
+`CANVAS_STEP_DELAY_MS` (400 ms) d'immobilité : un glisser fait une seule
+étape. Elle n'est empilée que si `structureSignature` change, c'est-à-dire la
+structure sans les données « vivantes » (`sql`, `text`, statut, résultat,
+historique, référence, vue de résultat…). `restoreStructure` remet la
+structure d'une étape en gardant ces données vivantes pour les nœuds encore
+là (un nœud supprimé revient tel qu'il était) et la sélection actuelle.
+Historique par page (50 étapes), remis à zéro au changement de page ou de
+projet ; le texte garde l'annulation de son éditeur, que le raccourci du
+canvas ignore (`isCanvasKeyTarget`).
 
 **Résultat de référence (`resultDiff.ts`)** — `setResultBaseline(id, true)`
 copie le résultat affiché (`displayedResult`, celui du bloc résultat s'il y en

@@ -345,6 +345,13 @@ affiche toute la sidebar.
   aussi sur le canvas), un second clic réaffiche tout.
 
 ### Zones et pages
+- **Annuler sur le canvas** : hors d'un éditeur, **⌘Z / Ctrl+Z** annule la
+  dernière modification du canvas (bloc ajouté ou supprimé, déplacement,
+  redimensionnement, renommage, lien, zone, découpage, fusion…) et **⇧⌘Z /
+  Ctrl+Shift+Z** la rétablit (aussi dans la palette). Le SQL tapé entre-temps
+  et les résultats ne sont jamais repris : dans un éditeur, ⌘Z / Ctrl+Z annule
+  la frappe comme d'habitude. L'historique vaut pour la page affichée (50
+  étapes) et repart à zéro en changeant de page ou de projet.
 - **Aligner / répartir** : sélectionner plusieurs blocs, notes ou zones
   (⌘-clic / Ctrl-clic, ou ⇧ + glisser sur le fond pour un rectangle de
   sélection), puis clic droit sur l'un d'eux : *Align left edges*, *Align top
@@ -492,6 +499,7 @@ d'exécuter.
 | Zoom avant / arrière / ajuster | ⌘= / ⌘- / ⌘0 | Ctrl+= / Ctrl+- / Ctrl+0 |
 | Afficher / masquer la sidebar | ⌘B | Ctrl+B |
 | Supprimer la sélection (bloc, lien, zone) | Suppr / ⌫ | Suppr / Backspace |
+| Annuler / rétablir une modification du canvas (hors éditeur) | ⌘Z / ⇧⌘Z | Ctrl+Z / Ctrl+Shift+Z ou Ctrl+Y |
 | Nouveau bloc requête | double-clic sur le fond | double-clic sur le fond |
 
 ## 5. Construire un binaire distribuable

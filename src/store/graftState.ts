@@ -6,6 +6,7 @@ import type { StateCreator } from "zustand";
 import type { BlocksSlice } from "./slices/blocksSlice";
 import type { DataTransferSlice } from "./slices/dataTransferSlice";
 import type { ExecutionSlice } from "./slices/executionSlice";
+import type { HistorySlice } from "./slices/historySlice";
 import type { LinksSlice } from "./slices/linksSlice";
 import type { PagesSlice } from "./slices/pagesSlice";
 import type { ProjectSlice } from "./slices/projectSlice";
@@ -19,6 +20,7 @@ export type GraftState = ProjectSlice &
   ExecutionSlice &
   SnippetsSlice &
   DataTransferSlice &
-  UiSlice;
+  UiSlice &
+  HistorySlice;
 
 export type SliceCreator<Slice> = StateCreator<GraftState, [], [], Slice>;

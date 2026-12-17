@@ -8,6 +8,7 @@ import type { GraftState } from "./graftState";
 import { createBlocksSlice } from "./slices/blocksSlice";
 import { createDataTransferSlice } from "./slices/dataTransferSlice";
 import { createExecutionSlice } from "./slices/executionSlice";
+import { createHistorySlice } from "./slices/historySlice";
 import { createLinksSlice } from "./slices/linksSlice";
 import { createPagesSlice } from "./slices/pagesSlice";
 import { createProjectSlice } from "./slices/projectSlice";
@@ -28,7 +29,19 @@ export const useGraftStore = create<GraftState>()((...storeApi) => ({
   ...createSnippetsSlice(...storeApi),
   ...createDataTransferSlice(...storeApi),
   ...createUiSlice(...storeApi),
+  ...createHistorySlice(...storeApi),
 }));
+
+// Canvas undo: every change of the canvas may end a step; another page or
+// project starts a fresh history.
+useGraftStore.subscribe((state, previous) => {
+  const hasCanvasChanged =
+    state.nodes !== previous.nodes ||
+    state.edges !== previous.edges ||
+    state.activePageId !== previous.activePageId ||
+    state.projectPath !== previous.projectPath;
+  if (hasCanvasChanged) state.trackCanvasChange(`${state.projectPath ?? ""}\u0000${state.activePageId}`);
+});
 
 // Keep the UI's `isDirty` flag in sync with the content. Debounced: a drag
 // fires many changes per second, and serializing on each would be wasted work.

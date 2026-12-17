@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SqlBlockData } from "../types";
 
 // The store talks to the backend through Tauri IPC and native dialogs: replace
@@ -66,6 +66,7 @@ vi.mock("../native", () => ({
 
 const { useGraftStore, hasUnsavedChanges } = await import("./useGraftStore");
 const store = useGraftStore;
+const { CANVAS_STEP_DELAY_MS } = await import("./slices/historySlice");
 const unsaved = () => hasUnsavedChanges(store.getState());
 
 function writeProject(path: string, name: string, extra: Record<string, unknown> = {}) {
@@ -269,6 +270,36 @@ describe("splitting a block", () => {
     const flowLinks = state.edges.map((edge) => [edge.source, edge.target]);
     expect(flowLinks).toEqual(expect.arrayContaining([[script, seed.id], [seed.id, next]]));
     expect(flowLinks).not.toContainEqual([script, next]);
+  });
+});
+
+describe("canvas undo", () => {
+  // A step closes once the canvas has been still for a moment.
+  const pauseEditing = () => vi.advanceTimersByTime(CANVAS_STEP_DELAY_MS);
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("takes back a removal and a move, but never what was typed since", () => {
+    const id = store.getState().addBlock("query", { x: 0, y: 0 });
+    store.getState().updateSql(id, "SELECT 1");
+    pauseEditing();
+    store.getState().deleteNodes([id]);
+    pauseEditing();
+
+    store.getState().undoCanvasChange();
+    const blockOf = () => store.getState().nodes.find((node) => node.id === id);
+    expect(blockOf()?.data.sql).toBe("SELECT 1");
+
+    store.getState().onNodesChange([{ id, type: "position", position: { x: 500, y: 0 } }]);
+    pauseEditing();
+    store.getState().updateSql(id, "SELECT 2");
+    store.getState().undoCanvasChange();
+    expect(blockOf()?.position).toEqual({ x: 0, y: 0 });
+    expect(blockOf()?.data.sql).toBe("SELECT 2");
+
+    store.getState().redoCanvasChange();
+    expect(blockOf()?.position).toEqual({ x: 500, y: 0 });
+    expect(store.getState().canRedoCanvas).toBe(false);
   });
 });
 

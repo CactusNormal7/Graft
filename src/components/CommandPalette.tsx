@@ -20,6 +20,7 @@ import {
   Settings,
   Square,
   Undo2,
+  Redo2,
   Star,
   StickyNote,
   Stethoscope,
@@ -68,6 +69,8 @@ function usePaletteEntries(): PaletteEntry[] {
   const snippets = useGraftStore((s) => s.snippets);
   const focusedBlockId = useGraftStore((s) => s.focusedBlockId);
   const isInTransaction = useGraftStore((s) => s.isInTransaction);
+  const canUndoCanvas = useGraftStore((s) => s.canUndoCanvas);
+  const canRedoCanvas = useGraftStore((s) => s.canRedoCanvas);
   const isAutoSaveEnabled = useGraftStore((s) => s.isAutoSaveEnabled);
   const { fitView } = useReactFlow();
   const openSchemaDiagram = useOpenSchemaDiagram();
@@ -201,6 +204,33 @@ function usePaletteEntries(): PaletteEntry[] {
         ]
       : [];
 
+    const historyCommands: PaletteEntry[] = [
+      ...(canUndoCanvas
+        ? [
+            {
+              id: "undo-canvas",
+              section: "Commands" as const,
+              label: "Undo canvas change",
+              detail: shortcutLabel("Mod+Z"),
+              icon: <Undo2 size={ICON_SIZE} />,
+              run: () => actions().undoCanvasChange(),
+            },
+          ]
+        : []),
+      ...(canRedoCanvas
+        ? [
+            {
+              id: "redo-canvas",
+              section: "Commands" as const,
+              label: "Redo canvas change",
+              detail: shortcutLabel("Shift+Mod+Z"),
+              icon: <Redo2 size={ICON_SIZE} />,
+              run: () => actions().redoCanvasChange(),
+            },
+          ]
+        : []),
+    ];
+
     // Lining nodes up only makes sense for a multi-selection.
     const selectedNodeCount = nodes.filter((node) => node.selected).length;
     const arrangementCommands: PaletteEntry[] =
@@ -268,8 +298,8 @@ function usePaletteEntries(): PaletteEntry[] {
         focusedBlockId ? actions().insertSnippetReference(snippet.id) : actions().addBlockFromSnippet(snippet.id),
     }));
 
-    return [...transactionCommands, ...arrangementCommands, ...commands, ...blocks, ...notes, ...favorites];
-  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, isAutoSaveEnabled, fitView, openSchemaDiagram, actions]);
+    return [...transactionCommands, ...historyCommands, ...arrangementCommands, ...commands, ...blocks, ...notes, ...favorites];
+  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, canUndoCanvas, canRedoCanvas, isAutoSaveEnabled, fitView, openSchemaDiagram, actions]);
 }
 
 /** ⌘K / Ctrl+K: run a command, jump to a block, or use a favorite. */
