@@ -10,6 +10,8 @@ import { createId } from "./canvasModel";
 export interface SavedConnection {
   id: string;
   connection: ServerConnection;
+  /** What the user calls it, such as "Production". */
+  name?: string;
   /** ISO timestamp of the last time a project used it. */
   lastUsedAt: string;
 }
@@ -38,9 +40,10 @@ function persistSavedConnections(connections: SavedConnection[]) {
 /** Move `connection` to the top of the list, replacing the entry for the
  *  same server, database and user, and persist the list. */
 export function withSavedConnection(connections: SavedConnection[], connection: ServerConnection): SavedConnection[] {
-  const existing = connections.find((saved) => isSameServerTarget(saved.connection, connection));
+  const existing = findSavedConnection(connections, connection);
   const others = connections.filter((saved) => saved !== existing);
   const entry: SavedConnection = {
+    ...existing,
     id: existing?.id ?? createId("connection"),
     connection,
     lastUsedAt: new Date().toISOString(),
@@ -55,4 +58,20 @@ export function withoutSavedConnection(connections: SavedConnection[], id: strin
   const next = connections.filter((saved) => saved.id !== id);
   persistSavedConnections(next);
   return next;
+}
+
+/** Name an entry; an empty name removes it. */
+export function withSavedConnectionName(connections: SavedConnection[], id: string, name: string): SavedConnection[] {
+  const trimmed = name.trim();
+  const next = connections.map((saved) => (saved.id === id ? { ...saved, name: trimmed || undefined } : saved));
+  persistSavedConnections(next);
+  return next;
+}
+
+/** The entry for the same server, database and user as `connection`, if any. */
+export function findSavedConnection(
+  connections: SavedConnection[],
+  connection: ServerConnection,
+): SavedConnection | undefined {
+  return connections.find((saved) => isSameServerTarget(saved.connection, connection));
 }

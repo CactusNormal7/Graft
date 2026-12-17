@@ -473,6 +473,13 @@
   opacity: 1;
 }
 
+/* The user's name for the server, such as "Production". */
+.statusbar__connection-name {
+  margin-right: 6px;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
 /* An open transaction: hard to miss, with its two ways out. */
 .statusbar__transaction {
   display: inline-flex;

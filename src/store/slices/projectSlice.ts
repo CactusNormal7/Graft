@@ -26,6 +26,7 @@ import { loadRecentProjects, withRecentProject, withoutRecentProject } from "../
 import {
   loadSavedConnections,
   withSavedConnection,
+  withSavedConnectionName,
   withoutSavedConnection,
   type SavedConnection,
 } from "../savedConnections";
@@ -93,6 +94,7 @@ export interface ProjectSlice {
   closeProject: () => Promise<void>;
   removeRecentProject: (projectPath: string) => void;
   forgetSavedConnection: (id: string) => void;
+  renameSavedConnection: (id: string, name: string) => void;
   renameProject: (name: string) => void;
   /** Point the project at another SQLite file (picked in a native dialog). */
   relinkDatabaseFromDialog: () => Promise<void>;
@@ -291,6 +293,8 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       set({ recentProjects: withoutRecentProject(get().recentProjects, projectPath) }),
 
     forgetSavedConnection: (id) => set({ savedConnections: withoutSavedConnection(get().savedConnections, id) }),
+    renameSavedConnection: (id, name) =>
+      set({ savedConnections: withSavedConnectionName(get().savedConnections, id, name) }),
 
     renameProject: (name) => {
       const trimmed = name.trim();

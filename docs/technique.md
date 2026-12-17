@@ -52,7 +52,9 @@ serveur qui a fonctionné (introspection réussie, à la création, à l'ouvertu
 ou après un changement de connexion) est mémorisée dans `localStorage`
 (`graft.savedConnections`, max 20, la plus récente en tête). Une entrée par
 cible (moteur, hôte sans casse, port, base, utilisateur : `isSameServerTarget`) ;
-elle ne porte que le `credentialId`, jamais le mot de passe. Choisir une entrée
+elle ne porte que le `credentialId`, jamais le mot de passe, et un `name`
+facultatif (`withSavedConnectionName`, conservé quand la connexion resert ; la
+barre d'état le retrouve avec `findSavedConnection`). Choisir une entrée
 dans *New project* ou dans les réglages remplit le formulaire et **partage le
 mot de passe du trousseau** (champ vide = `password: null`, le mot de passe est
 gardé). Si l'utilisateur modifie ensuite l'hôte, le port, la base ou
@@ -260,7 +262,7 @@ Graft/
 │   │   ├── ServerConnectionForm.tsx # hôte, port, base, utilisateur, mot de passe, TLS + « Test connection »
 │   │   ├── editorRegistry.ts # registre id→EditorView pour insérer / sélectionner depuis la sidebar, la palette, l'erreur
 │   │   ├── sqlErrorHighlight.ts # extension CodeMirror : soulignement de l'erreur jusqu'à la prochaine modification
-│   │   ├── SavedConnectionPicker.tsx # liste des connexions enregistrées (choisir / oublier)
+│   │   ├── SavedConnectionPicker.tsx # liste des connexions enregistrées (choisir / nommer / oublier)
 │   │   ├── shortcuts.ts      # libellés de raccourcis selon l'OS (⌘ / Ctrl)
 │   │   └── ui/               # primitives : Modal, ContextMenu, TextPrompt
 │   └── canvas/
@@ -1073,8 +1075,8 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
 - Une seule session à la fois, exécutions sérialisées. Une requête longue
   s'annule sur PostgreSQL et MySQL, pas sur SQLite.
 - Chaque projet porte sa connexion ; les connexions qui ont fonctionné sont
-  reproposées (`savedConnections.ts`), mais pas encore nommées ni éditables
-  dans un gestionnaire dédié.
+  reproposées et peuvent être nommées (`savedConnections.ts`), mais leurs
+  paramètres ne s'éditent pas encore dans un gestionnaire dédié.
 - Les liens ont désormais une sémantique d'exécution (`flow`, chaînes) ; la
   granularité des blocs reste une question ouverte.
 - Les éléments de la barre de menus ne sont pas encore grisés selon le contexte

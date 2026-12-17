@@ -1,4 +1,5 @@
-import { Server, X } from "lucide-react";
+import { useRef, useState } from "react";
+import { Pencil, Server, X } from "lucide-react";
 import {
   ENGINE_LABEL,
   describeConnection,
@@ -6,6 +7,7 @@ import {
   type ServerConnection,
   type ServerEngine,
 } from "../domain/connections";
+import type { SavedConnection } from "../store/savedConnections";
 import { useGraftStore } from "../store/useGraftStore";
 
 interface SavedConnectionPickerProps {
@@ -20,7 +22,7 @@ interface SavedConnectionPickerProps {
  *  Renders nothing until one has. */
 export function SavedConnectionPicker({ current, onPick, engine }: SavedConnectionPickerProps) {
   const savedConnections = useGraftStore((s) => s.savedConnections);
-  const forgetSavedConnection = useGraftStore((s) => s.forgetSavedConnection);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
   const offered = engine ? savedConnections.filter((saved) => saved.connection.engine === engine) : savedConnections;
   if (offered.length === 0) return null;
 
@@ -28,27 +30,108 @@ export function SavedConnectionPicker({ current, onPick, engine }: SavedConnecti
     <div className="field">
       <span className="field__label">Saved connections</span>
       <div className="saved-connections">
-        {offered.map((saved) => {
-          const isCurrent = current !== null && isSameServerTarget(saved.connection, current);
-          return (
-            <div key={saved.id} className={`saved-connection${isCurrent ? " is-active" : ""}`}>
-              <button type="button" className="saved-connection__pick" onClick={() => onPick(saved.connection)}>
-                <Server size={14} />
-                <span className="saved-connection__engine">{ENGINE_LABEL[saved.connection.engine]}</span>
-                <span className="saved-connection__label">{describeConnection(saved.connection)}</span>
-              </button>
-              <button
-                type="button"
-                className="icon-button is-danger"
-                title="Forget this connection (its projects keep working)"
-                onClick={() => forgetSavedConnection(saved.id)}
-              >
-                <X size={14} />
-              </button>
-            </div>
-          );
-        })}
+        {offered.map((saved) => (
+          <SavedConnectionRow
+            key={saved.id}
+            saved={saved}
+            isCurrent={current !== null && isSameServerTarget(saved.connection, current)}
+            isRenaming={renamingId === saved.id}
+            onPick={() => onPick(saved.connection)}
+            onStartRenaming={() => setRenamingId(saved.id)}
+            onStopRenaming={() => setRenamingId(null)}
+          />
+        ))}
       </div>
     </div>
+  );
+}
+
+interface SavedConnectionRowProps {
+  saved: SavedConnection;
+  isCurrent: boolean;
+  isRenaming: boolean;
+  onPick: () => void;
+  onStartRenaming: () => void;
+  onStopRenaming: () => void;
+}
+
+function SavedConnectionRow({
+  saved,
+  isCurrent,
+  isRenaming,
+  onPick,
+  onStartRenaming,
+  onStopRenaming,
+}: SavedConnectionRowProps) {
+  const actions = useGraftStore.getState;
+  const title = saved.name ?? ENGINE_LABEL[saved.connection.engine];
+
+  return (
+    <div className={`saved-connection${isCurrent ? " is-active" : ""}`}>
+      {isRenaming ? (
+        <ConnectionNameInput
+          initialName={saved.name ?? ""}
+          onSubmit={(name) => {
+            actions().renameSavedConnection(saved.id, name);
+            onStopRenaming();
+          }}
+          onCancel={onStopRenaming}
+        />
+      ) : (
+        <button type="button" className="saved-connection__pick" onClick={onPick}>
+          <Server size={14} />
+          <span className="saved-connection__engine">{title}</span>
+          <span className="saved-connection__label">{describeConnection(saved.connection)}</span>
+        </button>
+      )}
+      <button type="button" className="icon-button" title="Name this connection" onClick={onStartRenaming}>
+        <Pencil size={14} />
+      </button>
+      <button
+        type="button"
+        className="icon-button is-danger"
+        title="Forget this connection (its projects keep working)"
+        onClick={() => actions().forgetSavedConnection(saved.id)}
+      >
+        <X size={14} />
+      </button>
+    </div>
+  );
+}
+
+interface ConnectionNameInputProps {
+  initialName: string;
+  onSubmit: (name: string) => void;
+  onCancel: () => void;
+}
+
+/** Enter or leaving the field saves; Escape cancels without closing the dialog. */
+function ConnectionNameInput({ initialName, onSubmit, onCancel }: ConnectionNameInputProps) {
+  const [name, setName] = useState(initialName);
+  // Removing a focused input can fire blur: a cancelled edit must not save.
+  const isCancelledRef = useRef(false);
+
+  return (
+    <input
+      autoFocus
+      className="input saved-connection__name-input"
+      placeholder="Production, Staging…"
+      value={name}
+      onChange={(event) => setName(event.target.value)}
+      onBlur={() => {
+        if (!isCancelledRef.current) onSubmit(name);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          onSubmit(name);
+        }
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          isCancelledRef.current = true;
+          onCancel();
+        }
+      }}
+    />
   );
 }

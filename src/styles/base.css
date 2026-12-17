@@ -424,6 +424,12 @@ pre {
   font-weight: var(--weight-semibold);
 }
 
+.saved-connection__name-input {
+  flex: 1;
+  min-width: 0;
+  margin: 4px;
+}
+
 .saved-connection__label {
   overflow: hidden;
   text-overflow: ellipsis;

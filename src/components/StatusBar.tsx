@@ -1,5 +1,6 @@
 import { useGraftStore } from "../store/useGraftStore";
-import { ENGINE_LABEL, describeConnection } from "../domain/connections";
+import { ENGINE_LABEL, describeConnection, isServerConnection } from "../domain/connections";
+import { findSavedConnection } from "../store/savedConnections";
 
 const STATUS_TEXT = {
   none: "No database",
@@ -18,6 +19,10 @@ export function StatusBar() {
   const flowLinkCount = links.filter((link) => link.data?.kind === "flow").length;
   const isInTransaction = useGraftStore((s) => s.isInTransaction);
   const isRunningBatch = useGraftStore((s) => s.isRunningBatch);
+  const savedConnections = useGraftStore((s) => s.savedConnections);
+  const connectionName = isServerConnection(connection)
+    ? findSavedConnection(savedConnections, connection)?.name
+    : undefined;
   const actions = useGraftStore.getState;
 
   return (
@@ -26,6 +31,7 @@ export function StatusBar() {
       <span>{STATUS_TEXT[dbStatus]}</span>
       {connection && (
         <span className="text-muted">
+          {connectionName && <strong className="statusbar__connection-name">{connectionName}</strong>}
           {describeConnection(connection)} · {ENGINE_LABEL[connection.engine]}
         </span>
       )}

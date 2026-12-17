@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ServerConnection } from "../domain/connections";
-import { withSavedConnection, withoutSavedConnection } from "./savedConnections";
+import {
+  findSavedConnection,
+  withSavedConnection,
+  withSavedConnectionName,
+  withoutSavedConnection,
+} from "./savedConnections";
 
 const appDatabase: ServerConnection = {
   engine: "postgres",
@@ -34,5 +39,24 @@ describe("saved connections", () => {
   it("forgets an entry", () => {
     const saved = withSavedConnection([], appDatabase);
     expect(withoutSavedConnection(saved, saved[0].id)).toEqual([]);
+  });
+
+  it("names an entry and keeps the name when the connection is used again", () => {
+    const saved = withSavedConnection([], appDatabase);
+    const named = withSavedConnectionName(saved, saved[0].id, "  Production ");
+    expect(named[0].name).toBe("Production");
+    expect(withSavedConnection(named, appDatabase)[0].name).toBe("Production");
+  });
+
+  it("removes the name when it is cleared", () => {
+    const saved = withSavedConnection([], appDatabase);
+    const named = withSavedConnectionName(saved, saved[0].id, "Production");
+    expect(withSavedConnectionName(named, saved[0].id, " ")[0].name).toBeUndefined();
+  });
+
+  it("finds the entry of a connection regardless of host case", () => {
+    const saved = withSavedConnection([], appDatabase);
+    expect(findSavedConnection(saved, { ...appDatabase, host: "DB.INTERNAL" })?.id).toBe(saved[0].id);
+    expect(findSavedConnection(saved, reportingDatabase)).toBeUndefined();
   });
 });

@@ -58,7 +58,9 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
   - **Connexions enregistrées** : chaque connexion serveur qui a fonctionné est
     retenue et proposée en haut du formulaire. Un clic remplit tout, mot de
     passe compris (il reste dans le trousseau, partagé entre les projets) ; la
-    croix l'oublie sans casser les projets qui l'utilisent. Si tu modifies
+    croix l'oublie sans casser les projets qui l'utilisent. Le crayon la
+    **nomme** (« Production », « Staging ») : le nom s'affiche dans la liste et
+    dans la barre d'état des projets qui l'utilisent. Si tu modifies
     l'hôte, le port, la base ou l'utilisateur, le mot de passe n'est plus
     partagé et tu dois le retaper ;
   - **Canvas d'exemple** : le projet démarre avec trois blocs déjà reliés
