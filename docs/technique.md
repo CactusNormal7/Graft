@@ -232,6 +232,7 @@ Graft/
 │   │   ├── tableSql.ts       # modèles SELECT / INSERT / UPDATE / DELETE / CREATE TABLE d'une table de l'explorateur
 │   │   ├── resultDiff.ts     # écart entre un résultat de référence et le dernier (par clé primaire ou ligne entière)
 │   │   ├── migrationStatus.ts # état d'une migration (pending / applied / edited / applied elsewhere), empreinte du SQL
+│   │   ├── cellValueView.ts  # valeur entière d'une cellule pour la visionneuse (JSON objet/tableau mis en forme)
 │   │   ├── schemaChanges.ts  # écart entre deux lectures du schéma (tables, colonnes, index, triggers) et son résumé
 │   │   ├── relativeTime.ts   # « 5 min ago », « yesterday » (accueil, migrations)
 │   │   ├── scriptSplit.ts    # découpe un script en instructions telles qu'écrites (commentaires, $$, refus BEGIN…END)
@@ -307,7 +308,7 @@ Graft/
 │       ├── EmptyCanvas.tsx   # aide sur une page vide
 │       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, NoteNode, TableNode, BlockConnectors, RunHistoryModal, BlockTagsModal, blockChrome, useEditableTitle
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
-│       └── results/          # ResultTable, JsonTreeView, ChartView, PlanView/usePlan, useInnerScroll, clipboard
+│       └── results/          # ResultTable, CellValueModal (visionneuse de valeur), JsonTreeView, ChartView, PlanView/usePlan, useInnerScroll, clipboard
 └── src-tauri/                # backend Rust (Tauri)
     ├── Cargo.toml            # deps Rust (tauri, sqlx, libsqlite3-sys, tokio, keyring, plugins)
     ├── tauri.conf.json       # config app (fenêtre, bundle, identifier)

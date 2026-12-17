@@ -10,6 +10,7 @@ import { JsonTreeView } from "./JsonTreeView";
 import { PlanView } from "./PlanView";
 import { usePlan } from "./usePlan";
 import { copyToClipboard as copy } from "./clipboard";
+import { CellValueModal } from "./CellValueModal";
 import { ArrowDown, ArrowUp, Search } from "lucide-react";
 import {
   filterRows,
@@ -89,6 +90,8 @@ interface ActionEnv {
   openSql: (title: string, sql: string) => void;
   /** Turn the cell into a field; submitting it opens the UPDATE in a new block. */
   editCell: (ctx: CellCtx) => void;
+  /** Show the whole value in a dialog. */
+  viewCell: (ctx: CellCtx) => void;
 }
 
 /** The result cell being edited, by its place in the displayed rows. */
@@ -132,11 +135,13 @@ export const ResultTable = memo(function ResultTable({
   const rowChanges = useMemo(() => changesByRow(diff, result.rows), [diff, result.rows]);
 
   const [editedCell, setEditedCell] = useState<CellCtx | null>(null);
+  const [viewedCell, setViewedCell] = useState<CellCtx | null>(null);
   const env: ActionEnv = {
     dialect,
     target,
     openSql: (title, sql) => openSqlBlock({ title, sql, blockType: "script" }),
     editCell: setEditedCell,
+    viewCell: setViewedCell,
   };
 
   const submitCellEdit = (text: string) => {
@@ -334,6 +339,9 @@ export const ResultTable = memo(function ResultTable({
           actions={menu.actions}
           onClose={() => setMenu(null)}
         />
+      )}
+      {viewedCell && (
+        <CellValueModal column={viewedCell.col} value={viewedCell.value} onClose={() => setViewedCell(null)} />
       )}
     </div>
   );
@@ -619,6 +627,7 @@ function cellActions(ctx: CellCtx, env: ActionEnv): MenuAction[] {
   const isKey = env.target.ok && isKeyColumn(env.target.target, colIndex);
 
   return [
+    { label: "View value…", hint: "The whole value; JSON is pretty-printed", onClick: () => env.viewCell(ctx) },
     { label: "Copy value", onClick: () => copy(text), disabled: value === null },
     { label: "Copy column name", onClick: () => copy(col) },
     { label: "Copy as JSON", onClick: () => copy(JSON.stringify(value)) },

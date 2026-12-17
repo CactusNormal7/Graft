@@ -523,3 +523,24 @@
   font-size: var(--mono-size-sm);
   white-space: pre-wrap;
 }
+
+.cell-value-view {
+  max-height: 60vh;
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--editor-bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--mono-size-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.cell-value-view.is-null {
+  color: var(--muted-2);
+  font-style: italic;
+}

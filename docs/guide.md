@@ -220,7 +220,10 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      lignes sont appariées par clé primaire quand le résultat vient d'une seule
      table qui en a une, sinon ligne entière contre ligne entière. La référence
      ne dure que la session ; *Clear the baseline* l'oublie.
-   - **Clic droit sur une cellule** : copier la valeur, la ligne (JSON, TSV,
+   - **Clic droit sur une cellule** → **View value…** ouvre la valeur entière
+     dans une fenêtre (texte long replié à la ligne, JSON mis en forme, nombre
+     de caractères, bouton *Copy*) : pratique pour une colonne JSON ou JSONB.
+     Le même menu permet aussi de copier la valeur, la ligne (JSON, TSV,
      INSERT), une clause `WHERE`, un modèle `UPDATE`… et des actions qui
      **créent un bloc** pré-rempli : *Edit value → new block* (la cellule
      devient un champ ; Entrée ouvre l'`UPDATE` correspondant, Échap annule),
