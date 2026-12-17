@@ -165,6 +165,36 @@ export interface TableInfo {
   foreign_keys: ForeignKey[];
   /** Absent from schemas cached before indexes were introspected. */
   indexes?: IndexInfo[];
+  /** Absent from schemas cached before triggers were introspected. */
+  triggers?: TriggerInfo[];
+}
+
+export interface TriggerInfo {
+  name: string;
+  /** "BEFORE", "AFTER" or "INSTEAD OF". */
+  timing: string;
+  /** "INSERT", "UPDATE", "DELETE" and/or "TRUNCATE". */
+  events: string[];
+  /** The `CREATE TRIGGER` statement. */
+  definition: string;
+}
+
+/** A stored function or procedure (PostgreSQL, MySQL). */
+export interface RoutineInfo {
+  /** The name to write in SQL; `schema.name` outside the search_path. */
+  name: string;
+  schema?: string;
+  kind: "function" | "procedure";
+  /** Parameter list as the engine prints it. */
+  arguments: string;
+  /** The `CREATE` statement; empty when the user may not read it. */
+  definition: string;
+}
+
+/** What `introspect_schema` answers. */
+export interface DatabaseIntrospection {
+  tables: TableInfo[];
+  routines: RoutineInfo[];
 }
 
 /**

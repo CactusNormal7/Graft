@@ -340,6 +340,45 @@
   color: var(--muted);
 }
 
+.schema-trigger {
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.schema-trigger .schema-column__marker {
+  color: var(--warning);
+}
+
+/* The timing label gives way first, so the trigger's name stays readable. */
+.schema-trigger .schema-column__type {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schema-trigger .schema-column__name {
+  flex: 0 1 auto;
+}
+
+.schema-routine,
+.schema-trigger {
+  user-select: none;
+}
+
+.schema-routine {
+  cursor: pointer;
+}
+
+.schema-routine__icon {
+  color: var(--link-dependency);
+}
+
+.schema-routine__arguments {
+  margin-left: 2px;
+  color: var(--muted-2);
+}
+
 /* ---- Page tabs ------------------------------------------------------------- */
 
 .page-tabs {

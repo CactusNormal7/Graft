@@ -22,7 +22,7 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
     case "path_exists":
       return existingDatabases.has(args!.path as string);
     case "introspect_schema":
-      return [];
+      return { tables: [], routines: [] };
     case "create_project_paths":
       return { projectPath: `${args!.dir}/${args!.name}.graft`, dbPath: `${args!.dir}/${args!.name}.db` };
     case "reset_session":

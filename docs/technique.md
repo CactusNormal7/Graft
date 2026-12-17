@@ -470,7 +470,14 @@ la base.
   (filtre sur noms de tables + colonnes), bouton **↻** de rafraîchissement
   manuel. Le regroupement par schéma (`src/domain/schemaTree.ts`) n'apparaît
   que s'il y a plus d'un schéma ; ceux du `search_path` viennent en premier et
-  sont dépliés, les autres repliés.
+  sont dépliés, les autres repliés. Les triggers s'affichent sous les index ;
+  une section **Routines** liste `store.dbRoutines` (lu à chaque
+  introspection, **pas** mis en cache dans le `.graft`, contrairement aux
+  tables). Double-clic sur un trigger ou une routine : sa définition s'ouvre
+  dans un nouveau bloc (type *trigger* ou *procedure*). Définitions : SQLite
+  `sqlite_master.sql`, PostgreSQL `pg_get_triggerdef` / `pg_get_functiondef`,
+  MySQL `SHOW CREATE PROCEDURE|FUNCTION` (vide sans le privilège de lire le
+  corps) et trigger reconstruit depuis `information_schema.TRIGGERS`.
 - Le nœud (`SqlBlockNode`) expose aussi **titre éditable** (double-clic),
   **dupliquer** (⧉), **supprimer** (✕) et **▶ Run** — le run est aussi
   déclenché par `Mod-Enter`.
@@ -480,7 +487,7 @@ la base.
 | Commande | Signature | Rôle |
 |----------|-----------|------|
 | `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
-| `introspect_schema` | `(connection: ConnectionConfig) -> Result<Vec<TableInfo>, String>` | tables/vues, colonnes (type, notnull, pk, `generated`), **clés étrangères** et **index** (colonnes ou expression, unique, primaire) ; PostgreSQL : tous les schémas utilisateur, `schema` renseigné ; MySQL : `DATABASE()` |
+| `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`). PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
 | `reset_session` | `() -> Result<(), String>` | ferme la session partagée par les blocs (transaction en cours annulée) |
 | `test_connection` | `(connection: ConnectionConfig, password: Option<String>) -> Result<String, String>` | vérifie une connexion avant de l'enregistrer ; renvoie la version du serveur |
 | `save_password` / `delete_password` / `has_password` | `(credential_id, …)` | mot de passe d'une connexion dans le trousseau du système (jamais relu par le webview) |
@@ -935,8 +942,9 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   (renommer, dupliquer, supprimer), table de résultats numérotée avec copie
   cellule au double-clic.
 - **SQLite, PostgreSQL et MySQL** sont branchés. PostgreSQL : tous les schémas
-  utilisateur sont introspectés (tables hors `search_path` qualifiées). Les
-  routines (fonctions, procédures) et triggers ne sont pas encore listés.
+  utilisateur sont introspectés (tables et routines hors `search_path`
+  qualifiées). Séquences, types et vues matérialisées en tant que tels ne sont
+  pas encore distingués dans l'explorateur.
 - Une seule session à la fois, exécutions sérialisées : pas encore d'annulation
   d'une requête longue en cours.
 - Pas encore de **gestionnaire de connexions** nommées partagées entre projets :

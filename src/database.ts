@@ -5,7 +5,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import type { DbConnection } from "./domain/connections";
-import type { DbSchema, QueryResult } from "./types";
+import type { DatabaseIntrospection, QueryResult } from "./types";
 
 /** Rejects with a `SqlError` (see `readSqlError`). */
 export const executeSql = (connection: DbConnection, sql: string, maxRows: number) =>
@@ -32,7 +32,7 @@ export function readSqlError(error: unknown): SqlError {
 export const resetSession = () => invoke<void>("reset_session");
 
 export const introspectSchema = (connection: DbConnection) =>
-  invoke<DbSchema>("introspect_schema", { connection });
+  invoke<DatabaseIntrospection>("introspect_schema", { connection });
 
 /** Resolves to the server version (e.g. "PostgreSQL 16.4"); rejects with the
  *  connection error. `password` is the one typed in a form, if any. */

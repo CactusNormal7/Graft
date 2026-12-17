@@ -10,15 +10,23 @@ import {
   ListTree,
   RefreshCw,
   Search,
+  SquareFunction,
   Star,
   Table2,
   Trash2,
+  Zap,
 } from "lucide-react";
-import { describeIndexKind, groupTablesBySchema, shortTableName, type SchemaGroup } from "../domain/schemaTree";
+import {
+  describeIndexKind,
+  describeTriggerTiming,
+  groupTablesBySchema,
+  nameWithinSchema,
+  type SchemaGroup,
+} from "../domain/schemaTree";
 import { useGraftStore, type SqlNode } from "../store/useGraftStore";
 import { isSqlNode } from "../store/canvasModel";
 import { confirmDialog } from "../native";
-import type { TableInfo } from "../types";
+import type { BlockType, RoutineInfo, TableInfo } from "../types";
 import { insertIntoEditor } from "./editorRegistry";
 
 const ICON_SIZE = 13;
@@ -66,7 +74,7 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
       >
         {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         <Icon size={ICON_SIZE} className="schema-table__icon" />
-        <span className="schema-table__name">{shortTableName(table)}</span>
+        <span className="schema-table__name">{nameWithinSchema(table)}</span>
         <span className="schema-table__count">{table.columns.length}</span>
       </div>
       {isExpanded && (
@@ -106,8 +114,50 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
               <span className="schema-column__type">{describeIndexKind(index)}</span>
             </li>
           ))}
+          {table.triggers?.map((trigger) => (
+            <li
+              key={trigger.name}
+              className="schema-column schema-trigger"
+              title={`${trigger.name}: double-click to open its definition in a new block`}
+              onDoubleClick={() => openDefinition(trigger.name, "trigger", trigger.definition)}
+            >
+              <span className="schema-column__marker">
+                <Zap size={11} />
+              </span>
+              <span className="schema-column__name">{trigger.name}</span>
+              <span className="schema-column__type">{describeTriggerTiming(trigger).toLowerCase()}</span>
+            </li>
+          ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/** Open a trigger's or routine's `CREATE` statement as a new block, ready
+ *  to be edited and run again. */
+function openDefinition(title: string, blockType: BlockType, definition: string) {
+  const store = useGraftStore.getState();
+  if (!definition) {
+    store.notify("info", `The database does not let you read the definition of ${title}.`);
+    return;
+  }
+  store.openSqlBlock({ title, blockType, sql: definition });
+}
+
+function RoutineRow({ routine }: { routine: RoutineInfo }) {
+  return (
+    <div
+      className="sidebar-item schema-routine"
+      title={`${routine.name}(${routine.arguments}): double-click to open its definition in a new block`}
+      onDoubleClick={() => openDefinition(routine.name, "procedure", routine.definition)}
+    >
+      <SquareFunction size={12} className="sidebar-item__icon schema-routine__icon" />
+      <span className="sidebar-item__name">
+        {routine.name}
+        <span className="schema-routine__arguments">({routine.arguments})</span>
+      </span>
+      <span className="schema-table__count">{routine.kind}</span>
     </div>
   );
 }
@@ -130,6 +180,7 @@ function SchemaHeader({ group, isOpen, onToggle }: { group: SchemaGroup; isOpen:
 /** Left panel: database schema, favorites, and the blocks of the page. */
 export function Sidebar() {
   const dbSchema = useGraftStore((s) => s.dbSchema);
+  const dbRoutines = useGraftStore((s) => s.dbRoutines);
   const dbStatus = useGraftStore((s) => s.dbStatus);
   const snippets = useGraftStore((s) => s.snippets);
   const focusedBlockId = useGraftStore((s) => s.focusedBlockId);
@@ -154,6 +205,10 @@ export function Sidebar() {
     [dbSchema, normalizedQuery],
   );
   const schemaGroups = useMemo(() => groupTablesBySchema(visibleTables), [visibleTables]);
+  const visibleRoutines = useMemo(
+    () => dbRoutines.filter((routine) => !normalizedQuery || routine.name.toLowerCase().includes(normalizedQuery)),
+    [dbRoutines, normalizedQuery],
+  );
   // A single schema (or none, on SQLite and MySQL) needs no header.
   const hasSchemaHeaders = schemaGroups.length > 1;
   const isSchemaOpen = (group: SchemaGroup) =>
@@ -176,7 +231,11 @@ export function Sidebar() {
     <aside className="sidebar">
       <div className="sidebar__search">
         <Search size={ICON_SIZE} />
-        <input placeholder="Filter tables & columns" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <input
+          placeholder="Filter tables, columns & routines"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
       </div>
 
       <div className="sidebar__scroll">
@@ -230,6 +289,15 @@ export function Sidebar() {
             </div>
           ))}
         </SidebarSection>
+
+        {dbRoutines.length > 0 && (
+          <SidebarSection title="Routines" count={dbRoutines.length}>
+            {visibleRoutines.length === 0 && <p className="sidebar__empty">No match for “{query}”.</p>}
+            {visibleRoutines.map((routine) => (
+              <RoutineRow key={`${routine.name}(${routine.arguments})`} routine={routine} />
+            ))}
+          </SidebarSection>
+        )}
 
         <SidebarSection title="Favorites" count={snippets.length}>
           {snippets.length === 0 && (

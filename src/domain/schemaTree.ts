@@ -14,14 +14,14 @@ export interface SchemaGroup {
   tables: TableInfo[];
 }
 
-/** The table's name without its `schema.` prefix, for display under its schema. */
-export function shortTableName(table: TableInfo): string {
-  const prefix = table.schema ? `${table.schema}.` : "";
-  return prefix && table.name.startsWith(prefix) ? table.name.slice(prefix.length) : table.name;
+/** An object's name without its `schema.` prefix, for display under its schema. */
+export function nameWithinSchema(object: { name: string; schema?: string }): string {
+  const prefix = object.schema ? `${object.schema}.` : "";
+  return prefix && object.name.startsWith(prefix) ? object.name.slice(prefix.length) : object.name;
 }
 
 function isQualified(table: TableInfo): boolean {
-  return shortTableName(table) !== table.name;
+  return nameWithinSchema(table) !== table.name;
 }
 
 export function groupTablesBySchema(tables: TableInfo[]): SchemaGroup[] {
@@ -34,13 +34,18 @@ export function groupTablesBySchema(tables: TableInfo[]): SchemaGroup[] {
     groups.set(schema, group);
   }
   for (const group of groups.values()) {
-    group.tables.sort((first, second) => shortTableName(first).localeCompare(shortTableName(second)));
+    group.tables.sort((first, second) => nameWithinSchema(first).localeCompare(nameWithinSchema(second)));
   }
   return [...groups.values()].sort(
     (first, second) =>
       Number(second.isOnSearchPath) - Number(first.isOnSearchPath) ||
       (first.schema ?? "").localeCompare(second.schema ?? ""),
   );
+}
+
+/** "BEFORE INSERT OR UPDATE". */
+export function describeTriggerTiming(trigger: { timing: string; events: string[] }): string {
+  return `${trigger.timing} ${trigger.events.join(" OR ")}`;
 }
 
 /** Short label of what an index enforces: "primary key", "unique" or "index". */

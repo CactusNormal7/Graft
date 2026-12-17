@@ -208,7 +208,13 @@ affiche toute la sidebar.
   ou expression, *primary key* / *unique* / *index*). Sur PostgreSQL, s'il y a
   plusieurs schémas, les tables sont rangées par schéma : ceux du
   `search_path` (souvent `public`) d'abord et dépliés, les autres repliés. Une
-  table hors `search_path` s'écrit `schema.table`, et c'est ce que Graft génère. Le champ de recherche filtre les
+  table hors `search_path` s'écrit `schema.table`, et c'est ce que Graft génère.
+  Les **triggers** de chaque table apparaissent sous ses index (moment et
+  événements, par exemple *before insert or update*).
+- **Routines** (PostgreSQL, MySQL) : les fonctions et procédures de la base,
+  avec leurs arguments. **Double-clic sur une routine ou un trigger** ouvre sa
+  définition (`CREATE …`) dans un nouveau bloc, prête à être modifiée puis
+  ré-exécutée. Sur MySQL, il faut le droit de lire le corps de la routine. Le champ de recherche filtre les
   tables et les colonnes (les tables dont une colonne correspond se déplient).
   Le bouton de rafraîchissement relance l'introspection.
   **Double-clic sur une table** crée un bloc `SELECT * FROM <table> LIMIT 100;`
@@ -326,8 +332,6 @@ Génère l'exécutable/installeur dans `src-tauri/target/release/` (et le bundle
 
 ## 6. Limites actuelles (v0.1)
 
-- Les fonctions, procédures et triggers n'apparaissent pas encore dans
-  l'explorateur.
 - Une requête longue ne peut pas encore être annulée.
 - Pas encore de LSP (`sql-language-server`) : l'autocomplétion vient du schéma
   en cache, et les erreurs ne sont signalées qu'après exécution.

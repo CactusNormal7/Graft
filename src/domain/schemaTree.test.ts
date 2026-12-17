@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TableInfo } from "../types";
-import { groupTablesBySchema, shortTableName } from "./schemaTree";
+import { describeTriggerTiming, groupTablesBySchema, nameWithinSchema } from "./schemaTree";
 
 function table(name: string, schema?: string): TableInfo {
   return { name, schema, kind: "table", columns: [], foreign_keys: [] };
@@ -15,13 +15,17 @@ describe("schema tree", () => {
       table("customers", "public"),
     ]);
     expect(groups.map((group) => group.schema)).toEqual(["public", "archive", "audit"]);
-    expect(groups[0].tables.map(shortTableName)).toEqual(["customers", "orders"]);
+    expect(groups[0].tables.map(nameWithinSchema)).toEqual(["customers", "orders"]);
     expect(groups[1].isOnSearchPath).toBe(false);
   });
 
   it("shows a qualified table by its own name under its schema", () => {
-    expect(shortTableName(table("archive.orders", "archive"))).toBe("orders");
-    expect(shortTableName(table("orders"))).toBe("orders");
+    expect(nameWithinSchema(table("archive.orders", "archive"))).toBe("orders");
+    expect(nameWithinSchema(table("orders"))).toBe("orders");
+  });
+
+  it("describes when a trigger fires", () => {
+    expect(describeTriggerTiming({ timing: "BEFORE", events: ["INSERT", "UPDATE"] })).toBe("BEFORE INSERT OR UPDATE");
   });
 
   it("makes one group without a schema for SQLite and MySQL", () => {

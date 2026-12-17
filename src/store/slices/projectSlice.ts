@@ -17,7 +17,7 @@ import {
   type ServerConnection,
 } from "../../domain/connections";
 import { pickProjectFile, pickSqliteFile } from "../../native";
-import type { DbSchema, NotebookFile, RecentProject } from "../../types";
+import type { DbSchema, NotebookFile, RecentProject, RoutineInfo } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
 import { createId, type Page } from "../canvasModel";
 import { deserializeProject, serializeProject } from "../notebookFormat";
@@ -74,6 +74,8 @@ export interface ProjectSlice {
   dbStatus: DbStatus;
   /** Full database structure (types, PKs, foreign keys), cached in the file. */
   dbSchema: DbSchema;
+  /** Stored functions and procedures; read live, not cached in the file. */
+  dbRoutines: RoutineInfo[];
   /** `table → column names`, the shape CodeMirror and the sidebar consume. */
   schema: Record<string, string[]>;
   recentProjects: RecentProject[];
@@ -115,6 +117,7 @@ const EMPTY_PROJECT = {
   connection: null,
   dbStatus: "none" as DbStatus,
   dbSchema: [],
+  dbRoutines: [],
   schema: {},
   snippets: [],
   nodes: [],
@@ -327,7 +330,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     refreshSchema: async (options) => {
       const { connection } = get();
       if (!connection) {
-        set({ dbStatus: "none", schema: {}, dbSchema: [] });
+        set({ dbStatus: "none", schema: {}, dbSchema: [], dbRoutines: [] });
         return;
       }
       try {
@@ -340,10 +343,10 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
             return;
           }
         }
-        const dbSchema = await introspectSchema(connection);
+        const { tables, routines } = await introspectSchema(connection);
         // The connection may have changed while the server was answering.
         if (get().connection !== connection) return;
-        set({ dbSchema, schema: flattenSchema(dbSchema), dbStatus: "ok" });
+        set({ dbSchema: tables, dbRoutines: routines, schema: flattenSchema(tables), dbStatus: "ok" });
         if (isServerConnection(connection)) {
           set({ savedConnections: withSavedConnection(get().savedConnections, connection) });
         }
