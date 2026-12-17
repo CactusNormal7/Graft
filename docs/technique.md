@@ -732,8 +732,9 @@ anciennes valeurs `records`/`nested` vers `json`) :
   MySQL et MariaDB.
 
 **Plan d'exécution** — `blocksSlice.explainBlock(id)` (menu ⋯ → *Explain plan*)
-ouvre un bloc « Plan · <titre> » à droite de la source, plus haut qu'un bloc par
-défaut, en vue `plan`, et l'exécute. `explainStatement` n'explique que la
+ouvre un bloc « Plan · <titre> » à droite de la source (`findClearSpot` le fait
+glisser sous les blocs déjà présents dans cette colonne, sans chevauchement),
+plus haut qu'un bloc par défaut, en vue `plan`, et l'exécute. `explainStatement` n'explique que la
 **première instruction** (`firstStatement`, qui ignore commentaires et `;` entre
 guillemets) : envoyer un script entier ferait réellement exécuter les
 instructions suivantes. Sans `ANALYZE`, rien n'est exécuté. Le bloc plan n'a

@@ -144,6 +144,43 @@ export function sqlBlocksInReadingOrder(nodes: AnyNode[]): SqlNode[] {
     .map(({ node }) => node);
 }
 
+interface Size {
+  width: number;
+  height: number;
+}
+
+/** Size of a block as drawn: React Flow's value, else the one saved in its data. */
+export function nodeSize(node: AnyNode): Size {
+  return {
+    width: node.width ?? node.measured?.width ?? node.data.width ?? BLOCK_SIZE.width,
+    height: node.height ?? node.measured?.height ?? node.data.height ?? BLOCK_SIZE.height,
+  };
+}
+
+/** Slide `desired` down past every block its rectangle would cover, so a block
+ *  opened beside another lands in the first clear spot of that column. */
+export function findClearSpot(desired: { x: number; y: number }, size: Size, nodes: AnyNode[]) {
+  const GAP = 40;
+  const MAX_ATTEMPTS = 50;
+  const blocks = nodes
+    .filter((node) => !isGroupNode(node))
+    .map((node) => ({ ...absolutePosition(node, nodes), ...nodeSize(node) }));
+  let candidate = desired;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const area = { ...candidate, ...size };
+    const blocker = blocks.find((block) => rectanglesOverlap(block, area));
+    if (!blocker) return candidate;
+    candidate = { x: candidate.x, y: blocker.y + blocker.height + GAP };
+  }
+  return candidate;
+}
+
+type Rectangle = { x: number; y: number } & Size;
+
+function rectanglesOverlap(a: Rectangle, b: Rectangle): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
 /** Nudge `desired` diagonally until no block sits on (almost) the same spot,
  *  so repeatedly adding blocks at the viewport centre fans them out. */
 export function findFreePosition(

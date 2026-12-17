@@ -12,10 +12,12 @@ import {
   BLOCK_SIZE,
   DEFAULT_SQL,
   absolutePosition,
+  nodeSize,
   GROUP_COLORS,
   GROUP_SIZE,
   createId,
   createSqlNode,
+  findClearSpot,
   findFreePosition,
   gridPosition,
   isGroupNode,
@@ -189,10 +191,10 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       if (!source || !isSqlNode(source)) return null;
       const dialect = sqlDialectOf(get());
       const sourcePosition = absolutePosition(source, nodes);
-      const sourceWidth = source.width ?? source.data.width ?? BLOCK_SIZE.width;
+      const besideSource = { x: sourcePosition.x + nodeSize(source).width + PLAN_BLOCK_GAP, y: sourcePosition.y };
       const planId = get().openSqlBlock(
         { title: `Plan · ${source.data.title}`, blockType: "query", sql: explainStatement(source.data.sql, dialect) },
-        { x: sourcePosition.x + sourceWidth + PLAN_BLOCK_GAP, y: sourcePosition.y },
+        findClearSpot(besideSource, PLAN_BLOCK_SIZE, nodes),
       );
       get().resizeNode(planId, PLAN_BLOCK_SIZE.width, PLAN_BLOCK_SIZE.height);
       if (canDrawPlan(dialect)) get().setResultView(planId, "plan");
