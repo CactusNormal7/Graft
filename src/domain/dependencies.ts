@@ -1,6 +1,6 @@
 /**
  * Dependency links derived from the blocks' SQL: block B depends on block A
- * when B uses an object (table, view…) that A creates. A table drawn on the
+ * when B uses an object (table, view…) or calls a routine that A creates. A table drawn on the
  * canvas (schema diagram) stands for its table: every block using it depends
  * on it.
  *
@@ -45,7 +45,7 @@ export function deriveDependencyLinks(
 
   const objectsByPair = new Map<string, DependencyLink>();
   for (const analysis of analyses) {
-    for (const objectName of analysis.uses) {
+    for (const objectName of [...analysis.uses, ...analysis.calls]) {
       for (const creatorId of creatorsByObject.get(objectName) ?? []) {
         if (creatorId === analysis.id) continue;
         const pairKey = `${creatorId}->${analysis.id}`;

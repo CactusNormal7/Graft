@@ -217,7 +217,7 @@ Graft/
 │   │   ├── connections.ts    # description d'une connexion (SQLite / PostgreSQL / MySQL), libellés, validation
 │   │   ├── links.ts          # types de liens, validation (boucle, doublon), ordre d'exécution, amont/aval
 │   │   ├── sqlObjects.ts     # analyse légère du SQL : objets créés / utilisés
-│   │   ├── dependencies.ts   # liens « dépendance » déduits (B utilise une table créée par A)
+│   │   ├── dependencies.ts   # liens « dépendance » déduits (B utilise une table ou appelle une routine créée par A)
 │   │   ├── snippets.ts       # favoris : expansion {{nom}} + normalisation des noms
 │   │   ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject
 │   │   ├── orm.ts            # résultat / JSON imbriqué → INSERT multi-tables
@@ -499,7 +499,10 @@ première erreur** (les suivants repassent `idle`, un toast le dit). Raccourci
 légère (commentaires et chaînes retirés, puis motifs `CREATE TABLE/VIEW/INDEX/
 TRIGGER…`, `FROM`, `JOIN`, `INTO`, `UPDATE`, `REFERENCES`, `ALTER/DROP TABLE`,
 listes `FROM a, b`) relie le bloc qui **crée** un objet aux blocs qui
-l'**utilisent**. Ces liens ne sont **jamais sauvegardés** : ils sont recalculés
+l'**utilisent** ; une fonction ou procédure créée sur la page est aussi reliée
+aux blocs qui l'**appellent** (`nom(…)`, `CALL nom`, `EXECUTE FUNCTION nom` —
+champ `calls`, à part de `uses` car il contient aussi les fonctions natives,
+sans effet tant qu'aucun bloc ne crée ce nom). Ces liens ne sont **jamais sauvegardés** : ils sont recalculés
 (mémoïsés sur le SQL, pas sur les positions) par `useDependencyLinks`, et masqués
 quand un lien `flow` relie déjà les deux blocs dans le même sens. Affichage
 basculable (toolbar, menu du canvas, palette ; préférence mémorisée). Ce n'est

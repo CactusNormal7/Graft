@@ -25,6 +25,24 @@ describe("deriveDependencyLinks", () => {
     expect(links).toEqual([{ source: "orders-table", target: "report", objects: ["orders"] }]);
   });
 
+  it("links the block creating a routine to the blocks calling it", () => {
+    const links = deriveDependencyLinks([
+      {
+        id: "function",
+        sql: "CREATE FUNCTION public.add_tax(amount numeric) RETURNS numeric AS $$ SELECT amount * 1.2 $$ LANGUAGE sql;",
+      },
+      { id: "procedure", sql: "CREATE PROCEDURE refresh_stats() LANGUAGE sql AS $$ ANALYZE $$;" },
+      { id: "report", sql: "SELECT add_tax (total), count(*) FROM orders;" },
+      { id: "nightly", sql: "CALL refresh_stats();" },
+      { id: "trigger", sql: "CREATE TRIGGER t BEFORE INSERT ON orders FOR EACH ROW EXECUTE FUNCTION add_tax();" },
+    ]);
+    expect(links).toEqual([
+      { source: "function", target: "report", objects: ["add_tax"] },
+      { source: "procedure", target: "nightly", objects: ["refresh_stats"] },
+      { source: "function", target: "trigger", objects: ["add_tax"] },
+    ]);
+  });
+
   it("never links a block to itself", () => {
     expect(deriveDependencyLinks([{ id: "a", sql: "CREATE TABLE t (x INT); ALTER TABLE t ADD y INT;" }])).toEqual([]);
   });

@@ -239,7 +239,8 @@ Les liens donnent un **sens** au canvas : ils décrivent l'ordre d'exécution.
   - **Résultat** (pointillé) : relie un bloc à son bloc résultat séparé ;
   - **Dépendance détectée** (pointillé discret) : Graft lit le SQL et relie
     automatiquement le bloc qui **crée** une table ou une vue à ceux qui
-    l'**utilisent**. Ces liens ne sont pas enregistrés, ils sont recalculés en
+    l'**utilisent**, et le bloc qui crée une fonction ou une procédure à ceux
+    qui l'**appellent** (`add_tax(total)`, `CALL refresh_stats()`). Ces liens ne sont pas enregistrés, ils sont recalculés en
     permanence. Ils s'affichent ou se masquent avec le bouton de la barre (ou le
     clic droit sur le fond). Clic droit sur l'un d'eux → *Turn into an execution
     link* pour le transformer en vrai lien d'exécution.

@@ -16,6 +16,10 @@ export interface SqlObjects {
   creates: string[];
   /** Objects the SQL reads or modifies, excluding the ones it creates itself. */
   uses: string[];
+  /** Routines the SQL may call (`name(…)`, `CALL name`), excluding the ones
+   *  it creates. Built-ins (`count`…) and keywords before a parenthesis are
+   *  in there too: only the names some block creates end up mattering. */
+  calls: string[];
 }
 
 /** An identifier, optionally schema-qualified, in any of the usual quotings. */
@@ -37,6 +41,9 @@ const INDEX_OR_TRIGGER_TARGET = new RegExp(
   String.raw`\bcreate\s+(?:unique\s+)?(?:index|trigger)\b[^;]*?\bon\s+(${IDENTIFIER})`,
   "gi",
 );
+
+/** `name(…)` or `CALL name`: a routine call (or a column list, harmlessly). */
+const ROUTINE_CALL = new RegExp(String.raw`(?:\bcall\s+(${IDENTIFIER})|(${IDENTIFIER})\s*\()`, "gi");
 
 /** `FROM a, b c, d` — the extra tables of a comma-separated FROM list. */
 const FROM_LIST = new RegExp(
@@ -77,6 +84,10 @@ function collectNames(sql: string, pattern: RegExp): string[] {
   return [...sql.matchAll(pattern)].map((match) => normalizeObjectName(match[1]));
 }
 
+function collectRoutineCalls(sql: string): string[] {
+  return [...sql.matchAll(ROUTINE_CALL)].map((match) => normalizeObjectName(match[1] ?? match[2]));
+}
+
 function collectFromListNames(sql: string): string[] {
   return [...sql.matchAll(FROM_LIST)].flatMap((match) =>
     match[1].split(",").map((entry) => normalizeObjectName(entry.trim().split(/\s+/)[0])),
@@ -96,5 +107,6 @@ export function analyzeSqlObjects(sql: string): SqlObjects {
     ...collectNames(code, INDEX_OR_TRIGGER_TARGET),
     ...collectFromListNames(code),
   ]).filter((name) => !createdHere.has(name));
-  return { creates, uses };
+  const calls = unique(collectRoutineCalls(code)).filter((name) => !createdHere.has(name));
+  return { creates, uses, calls };
 }

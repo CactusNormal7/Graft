@@ -36,7 +36,7 @@ describe("analyzeSqlObjects", () => {
 
   it("links indexes and triggers to their table", () => {
     const sql = "CREATE INDEX idx_orders_user ON orders (user_id);";
-    expect(analyzeSqlObjects(sql)).toEqual({ creates: ["idx_orders_user"], uses: ["orders"] });
+    expect(analyzeSqlObjects(sql)).toMatchObject({ creates: ["idx_orders_user"], uses: ["orders"] });
   });
 
   it("follows foreign keys", () => {
@@ -47,6 +47,14 @@ describe("analyzeSqlObjects", () => {
   it("ignores names inside comments and strings", () => {
     const sql = "-- FROM ghosts\nSELECT 'FROM phantoms' /* JOIN spirits */ FROM real_table";
     expect(analyzeSqlObjects(sql).uses).toEqual(["real_table"]);
+  });
+
+  it("finds routine calls, but not the routine it creates", () => {
+    const sql = "CREATE FUNCTION audit() RETURNS trigger AS $$ BEGIN PERFORM log_change(); END $$; CALL nightly.refresh();";
+    const { calls } = analyzeSqlObjects(sql);
+    expect(calls).toContain("log_change");
+    expect(calls).toContain("refresh");
+    expect(calls).not.toContain("audit");
   });
 
   it("ignores subqueries and table functions", () => {
