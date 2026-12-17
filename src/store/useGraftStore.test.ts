@@ -251,6 +251,23 @@ describe("selecting a block", () => {
   });
 });
 
+describe("diagnostics zone", () => {
+  it("opens the engine's health checks as blocks inside one zone, without running them", () => {
+    const zoneId = store.getState().addDiagnosticsZone()!;
+
+    const state = store.getState();
+    const zone = state.nodes.find((node) => node.id === zoneId)!;
+    const checks = state.nodes.filter((node) => node.parentId === zoneId);
+    expect(zone.data).toMatchObject({ title: "Diagnostics · SQLite" });
+    expect(checks.map((node) => node.type)).toEqual(Array(5).fill("sqlBlock"));
+    for (const check of checks) {
+      expect(check.position.x + check.width!).toBeLessThanOrEqual(zone.width!);
+      expect(check.position.y + check.height!).toBeLessThanOrEqual(zone.height!);
+    }
+    expect(executedSql).toEqual([]);
+  });
+});
+
 describe("placing new nodes", () => {
   it("never drops a new block or note on top of another", () => {
     const spot = { x: 400, y: 300 };

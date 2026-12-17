@@ -222,6 +222,7 @@ Graft/
 │   │   ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject
 │   │   ├── orm.ts            # résultat / JSON imbriqué → INSERT multi-tables
 │   │   ├── tableSql.ts       # modèles SELECT / INSERT / UPDATE / DELETE / CREATE TABLE d'une table de l'explorateur
+│   │   ├── diagnostics.ts    # requêtes de santé DBA par moteur (sessions, verrous, tailles, index inutilisés…)
 │   │   ├── rowSql.ts         # SQL des actions par ligne (UPDATE / DELETE / dupliquer / ouvrir)
 │   │   ├── sqlFormat.ts      # quoteIdent / quoteTableName / sqlLiteral (échappement SQL centralisé)
 │   │   ├── sqlErrorLocation.ts # où une erreur SQL se situe dans le bloc (position PG, messages SQLite/MySQL)
@@ -905,6 +906,15 @@ CREATE TABLE) sans l'exécuter. `UPDATE`/`DELETE` filtrent sur la clé primaire
 touchent aucune ligne. Le `CREATE TABLE` est reconstruit depuis `TableInfo`
 (types, `NOT NULL`, PK, FK, index hors PK) ; un commentaire en tête rappelle que
 les valeurs par défaut et les `CHECK` ne sont pas introspectés.
+
+**Zone de diagnostic (`diagnostics.ts`)** — `addDiagnosticsZone(position?)`
+pose une zone `Diagnostics · <moteur>` et, dedans (`parentId`), un bloc
+`query` par requête de `diagnosticQueries(engine)`, en grille de deux colonnes
+dimensionnée d'avance ; rien n'est exécuté. Les requêtes ne lisent que les
+vues système (`pg_stat_activity`, `pg_blocking_pids`, `pg_stat_user_*`,
+`information_schema.processlist` / `innodb_trx`, `sys.*`, `PRAGMA`, `dbstat`
+— activé dans le SQLite embarqué de `libsqlite3-sys`). Vérifiées sur
+PostgreSQL 16, MariaDB 10.11 et SQLite.
 
 **Actions par ligne (`rowSql.ts`)** — les entrées « Set NULL / Open row /
 Duplicate row / Delete row » du menu contextuel **génèrent du SQL dans un

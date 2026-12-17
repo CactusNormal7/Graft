@@ -9,6 +9,8 @@ import { formatSqlText } from "../../domain/formatSql";
 import { TABLE_STATEMENT_LABEL, tableStatementSql, type TableStatement } from "../../domain/tableSql";
 import { replaceInEditor } from "../../components/editorRegistry";
 import { TABLE_NODE_WIDTH, estimatedTableHeight } from "../../domain/schemaDiagram";
+import { diagnosticQueries } from "../../domain/diagnostics";
+import { ENGINE_LABEL } from "../../domain/connections";
 import { sqlDialectOf } from "../projectSnapshot";
 import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
 import type { SliceCreator } from "../graftState";
@@ -80,6 +82,9 @@ export interface BlocksSlice {
   selectOnlyBlock: (id: string) => void;
 
   addGroup: (position?: Position) => void;
+  /** A zone of ready-made health checks for the project's engine (running
+   *  queries, locks, sizes, unused indexes…), not run; returns its id. */
+  addDiagnosticsZone: (position?: Position) => string | null;
   /** Draw a table of the database on the page (once: an existing one is returned). */
   addTableNode: (table: string, position?: Position) => string;
   /** A free-text note on the canvas, to explain the blocks around it. */
@@ -103,6 +108,30 @@ const DUPLICATE_OFFSET = 40;
 const PLAN_BLOCK_GAP = 60;
 /** Taller than a default block: the plan tree needs room under the EXPLAIN text. */
 const PLAN_BLOCK_SIZE = { width: BLOCK_SIZE.width, height: 560 };
+
+/** Diagnostics zone layout: blocks in a grid under the zone header. */
+const DIAGNOSTICS_COLUMNS = 2;
+const DIAGNOSTICS_GAP = 40;
+const ZONE_HEADER_HEIGHT = 36;
+
+/** Position of the `index`-th block inside a diagnostics zone. */
+function diagnosticsBlockOffset(index: number): Position {
+  const column = index % DIAGNOSTICS_COLUMNS;
+  const row = Math.floor(index / DIAGNOSTICS_COLUMNS);
+  return {
+    x: DIAGNOSTICS_GAP + column * (BLOCK_SIZE.width + DIAGNOSTICS_GAP),
+    y: ZONE_HEADER_HEIGHT + DIAGNOSTICS_GAP + row * (BLOCK_SIZE.height + DIAGNOSTICS_GAP),
+  };
+}
+
+function diagnosticsZoneSize(blockCount: number): Size {
+  const columns = Math.min(blockCount, DIAGNOSTICS_COLUMNS);
+  const rows = Math.ceil(blockCount / DIAGNOSTICS_COLUMNS);
+  return {
+    width: DIAGNOSTICS_GAP + columns * (BLOCK_SIZE.width + DIAGNOSTICS_GAP),
+    height: ZONE_HEADER_HEIGHT + DIAGNOSTICS_GAP + rows * (BLOCK_SIZE.height + DIAGNOSTICS_GAP),
+  };
+}
 
 function capitalize(word: string): string {
   return word.charAt(0).toUpperCase() + word.slice(1);
@@ -337,6 +366,36 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         },
       };
       set({ nodes: sortGroupsFirst([...get().nodes, group]) });
+    },
+
+    addDiagnosticsZone: (position) => {
+      const engine = get().connection?.engine;
+      if (!engine) {
+        get().notify("info", "Connect the project to a database first.");
+        return null;
+      }
+      const queries = diagnosticQueries(engine);
+      const size = diagnosticsZoneSize(queries.length);
+      const groupCount = get().nodes.filter(isGroupNode).length;
+      const zone: GroupNode = {
+        id: createId("group"),
+        type: "group",
+        position: placeNewNode(position, size),
+        width: size.width,
+        height: size.height,
+        data: {
+          title: `Diagnostics · ${ENGINE_LABEL[engine]}`,
+          color: GROUP_COLORS[groupCount % GROUP_COLORS.length],
+          width: size.width,
+          height: size.height,
+        },
+      };
+      const blocks = queries.map((query, index) => ({
+        ...createSqlNode(diagnosticsBlockOffset(index), { ...query, blockType: "query" }),
+        parentId: zone.id,
+      }));
+      set({ nodes: sortGroupsFirst([...get().nodes, zone, ...blocks]) });
+      return zone.id;
     },
 
     addTableNode: (table, position) => {

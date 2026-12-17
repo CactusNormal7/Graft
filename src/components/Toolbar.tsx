@@ -15,6 +15,7 @@ import {
   Save,
   Search,
   Server,
+  Stethoscope,
   StickyNote,
   TriangleAlert,
 } from "lucide-react";
@@ -66,11 +67,23 @@ export function Toolbar() {
   const zoom = useStore((s) => s.transform[2]);
   const [blockMenu, setBlockMenu] = useState<{ x: number; y: number } | null>(null);
 
-  const blockMenuActions: MenuAction[] = BLOCK_TYPES.map((blockType) => ({
-    label: BLOCK_TYPE_LABEL[blockType],
-    icon: <span className={`type-dot type-dot--${blockType}`} />,
-    onClick: () => void actions().addBlock(blockType, viewportCentre()),
-  }));
+  const blockMenuActions: MenuAction[] = [
+    ...BLOCK_TYPES.map((blockType) => ({
+      label: BLOCK_TYPE_LABEL[blockType],
+      icon: <span className={`type-dot type-dot--${blockType}`} />,
+      onClick: () => void actions().addBlock(blockType, viewportCentre()),
+    })),
+    { separator: true },
+    {
+      label: "Diagnostics zone",
+      icon: <Stethoscope size={ICON_SIZE} />,
+      hint: "Running queries, locks, sizes, unused indexes: ready-made checks for this engine",
+      onClick: () => {
+        const zoneId = actions().addDiagnosticsZone(viewportCentre());
+        if (zoneId) void fitView({ nodes: [{ id: zoneId }], duration: 300, maxZoom: 1 });
+      },
+    },
+  ];
 
   return (
     <header className="toolbar">

@@ -21,6 +21,7 @@ import {
   Undo2,
   Star,
   StickyNote,
+  Stethoscope,
 } from "lucide-react";
 import { useGraftStore } from "../store/useGraftStore";
 import { isNoteNode, isSqlNode } from "../store/canvasModel";
@@ -83,6 +84,17 @@ function usePaletteEntries(): PaletteEntry[] {
       })),
       { id: "new-zone", section: "Commands", label: "New zone", icon: <Boxes size={ICON_SIZE} />, run: () => actions().addGroup() },
       { id: "new-note", section: "Commands", label: "New note", icon: <StickyNote size={ICON_SIZE} />, run: () => void actions().addNote() },
+      {
+        id: "diagnostics-zone",
+        section: "Commands",
+        label: "New diagnostics zone",
+        detail: "running queries, locks, sizes, unused indexes",
+        icon: <Stethoscope size={ICON_SIZE} />,
+        run: () => {
+          const zoneId = actions().addDiagnosticsZone();
+          if (zoneId) void fitView({ nodes: [{ id: zoneId }], duration: 300, maxZoom: 1 });
+        },
+      },
       {
         id: "schema-diagram",
         section: "Commands",
