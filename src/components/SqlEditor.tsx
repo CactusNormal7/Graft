@@ -28,6 +28,7 @@ import { registerEditor, unregisterEditor } from "./editorRegistry";
 import { showSqlError, sqlErrorHighlight } from "./sqlErrorHighlight";
 import { knownTablesFacet, unknownTableHighlight } from "./unknownTableHighlight";
 import { schemaTablesFacet, tableHoverTooltip } from "./tableHoverTooltip";
+import { wordAt } from "../domain/tableHover";
 
 const CODEMIRROR_DIALECT = { sqlite: SQLite, postgres: PostgreSQL, mysql: MySQL } as const;
 
@@ -52,6 +53,9 @@ interface SqlEditorProps {
   /** Shift+Alt+F: reformat the SQL. */
   onFormat: () => void;
   onFocus?: () => void;
+  /** Mod+click on a name: show where that table is defined. Answers whether
+   *  it found somewhere to go. */
+  onGoToTable?: (name: string) => boolean;
 }
 
 /**
@@ -73,6 +77,7 @@ export function SqlEditor({
   onRunChain,
   onFormat,
   onFocus,
+  onGoToTable,
 }: SqlEditorProps) {
   // Keep callbacks current without rebuilding the editor extensions.
   const runRef = useRef(onRun);
@@ -83,6 +88,8 @@ export function SqlEditor({
   formatRef.current = onFormat;
   const focusRef = useRef(onFocus);
   focusRef.current = onFocus;
+  const goToTableRef = useRef(onGoToTable);
+  goToTableRef.current = onGoToTable;
 
   // The EditorView is created asynchronously by @uiw/react-codemirror (after a
   // re-render), so it can't be read from a ref in a mount effect — register it
@@ -168,6 +175,16 @@ export function SqlEditor({
         focus: () => {
           focusRef.current?.();
           return false;
+        },
+        mousedown: (event, view) => {
+          if (!(event.metaKey || event.ctrlKey) || !goToTableRef.current) return false;
+          const position = view.posAtCoords({ x: event.clientX, y: event.clientY });
+          if (position === null) return false;
+          const line = view.state.doc.lineAt(position);
+          const word = wordAt(line.text, position - line.from);
+          if (!word || !goToTableRef.current(word.text)) return false;
+          event.preventDefault();
+          return true;
         },
       }),
       EditorView.theme(

@@ -1,5 +1,6 @@
 import { analyzeSqlObjects, normalizeObjectName } from "../domain/sqlObjects";
 import { isSqlNode } from "./canvasModel";
+import type { AnyNode } from "./canvasModel";
 import type { GraftState } from "./graftState";
 
 let cachedFor: { nodes: GraftState["nodes"]; dbSchema: GraftState["dbSchema"] } | null = null;
@@ -25,4 +26,14 @@ export function knownTablesKey(state: GraftState): string {
   }
   cachedKey = [...names].sort().join("\n");
   return cachedKey;
+}
+
+/** The block of the page that creates `tableName` (other than `excludedId`),
+ *  for "go to definition" from a table name. */
+export function findBlockCreatingTable(nodes: AnyNode[], tableName: string, excludedId: string): string | null {
+  const name = normalizeObjectName(tableName);
+  const creator = nodes.find(
+    (node) => isSqlNode(node) && node.id !== excludedId && analyzeSqlObjects(node.data.sql).creates.includes(name),
+  );
+  return creator?.id ?? null;
 }

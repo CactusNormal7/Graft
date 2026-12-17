@@ -123,6 +123,8 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    est **soulignée en orange** dès la frappe (faute de frappe probable) ; le
    survol dit pourquoi, et rien n'empêche d'exécuter. **Survoler le nom d'une
    table** affiche ses colonnes, leurs types et ses clés (PK, FK → cible).
+   **⌘-clic / Ctrl-clic** sur un nom de table centre la vue sur le bloc de la
+   page qui la crée (`CREATE TABLE`), comme « aller à la définition ».
 3. **Exécuter** : le bouton rond ▶ du bloc, ou **⌘↵ / Ctrl+Enter** dans
    l'éditeur. Avec du texte **sélectionné**, ⌘↵ n'exécute que la sélection
    (l'historique la marque « selection », sans bouton Restaurer). Le statut s'affiche dans l'en-tête : *Ready*, *Queued*, *Running*,

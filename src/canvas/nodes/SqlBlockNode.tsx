@@ -28,7 +28,7 @@ import { pagesWithActiveCommitted, sqlDialectOf } from "../../store/projectSnaps
 import { isSqlNode } from "../../store/canvasModel";
 import { collectTags } from "../../domain/blockTags";
 import { activeBlockTag } from "../../store/activeBlockTag";
-import { knownTablesKey } from "../../store/knownTables";
+import { findBlockCreatingTable, knownTablesKey } from "../../store/knownTables";
 import { SqlEditor } from "../../components/SqlEditor";
 import { revealInEditor } from "../../components/editorRegistry";
 import { lineNumberAt, type SqlErrorRange } from "../../domain/sqlErrorLocation";
@@ -56,6 +56,7 @@ import { useEditableTitle } from "./useEditableTitle";
 const MIN_SIZE = { width: 320, height: 160 };
 const MENU_ICON_SIZE = 14;
 const PLAN_REVEAL = { duration: 300, maxZoom: 1, padding: 0.15 };
+const TABLE_DEFINITION_REVEAL = { duration: 300, maxZoom: 1.1, padding: 0.4 };
 
 type MenuAnchor = { x: number; y: number; kind: "block" | "type" };
 
@@ -85,6 +86,14 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const { fitView } = useReactFlow();
   const activeTag = useGraftStore(activeBlockTag);
   const isFilteredOut = activeTag !== null && !data.tags?.includes(activeTag);
+
+  const goToTable = (tableName: string) => {
+    const creatorId = findBlockCreatingTable(actions().nodes, tableName, id);
+    if (!creatorId) return false;
+    actions().setFocusedBlock(creatorId);
+    void fitView({ nodes: [{ id: creatorId }], ...TABLE_DEFINITION_REVEAL });
+    return true;
+  };
 
   const openPlan = () => {
     const planId = actions().explainBlock(id);
@@ -337,6 +346,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
             onRunChain={runChain}
             onFormat={() => actions().formatBlockSql(id)}
             onFocus={() => actions().setFocusedBlock(id)}
+            onGoToTable={goToTable}
           />
         </div>
       )}
