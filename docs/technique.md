@@ -326,7 +326,7 @@ Graft/
    tout ce qui n'est pas une lecture d'après le premier mot de chaque
    instruction, plus les `WITH … DELETE/UPDATE/INSERT/MERGE`) passe d'abord
    par une confirmation native (`confirmDialog`). `runBlock` demande pour un
-   bloc ; `runChain`, `runUpTo` et `runAll` demandent **une fois** pour toute
+   bloc ; `runChain`, `runUpTo`, `runAll` et `runZone` demandent **une fois** pour toute
    la série, puis exécutent via `executeBlock` (interne, sans question).
 2. Le store passe le bloc en `running` et appelle la commande Tauri
    `execute_sql` avec `{ connection, sql, maxRows: MAX_FETCH_ROWS }`
@@ -485,7 +485,7 @@ faire un lien d'exécution » ou masquer les dépendances).
 
 **Exécution en chaîne** (`executionSlice.ts`) : `runChain(id)` exécute le bloc
 puis tous ses descendants `flow` ; `runUpTo(id)` ses ancêtres puis lui ;
-`runAll()` toute la page. L'ordre est topologique (`orderForExecution`),
+`runAll()` toute la page, `runZone(zoneId)` les blocs SQL dont `parentId` est la zone. L'ordre est topologique (`orderForExecution`),
 départagé par l'ordre de lecture (haut→bas, gauche→droite). Les blocs en attente
 passent en `queued`, le lien en cours s'anime, et **la chaîne s'arrête à la
 première erreur** (les suivants repassent `idle`, un toast le dit). Raccourci

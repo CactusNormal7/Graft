@@ -198,6 +198,22 @@ describe("replace in all blocks", () => {
   });
 });
 
+describe("running a zone", () => {
+  it("runs only the blocks inside the zone", async () => {
+    store.getState().addGroup({ x: 0, y: 0 });
+    const zoneId = store.getState().nodes.find((node) => node.type === "group")!.id;
+    const inside = store.getState().addBlock("query", { x: 2000, y: 0 });
+    const outside = store.getState().addBlock("query", { x: 4000, y: 0 });
+    store.getState().updateSql(inside, "SELECT 'inside'");
+    store.getState().updateSql(outside, "SELECT 'outside'");
+    store.getState().reparentNode(inside, zoneId, { x: 20, y: 40 });
+
+    await store.getState().runZone(zoneId);
+    expect(executedSql).toContain("SELECT 'inside'");
+    expect(executedSql).not.toContain("SELECT 'outside'");
+  });
+});
+
 describe("placing new nodes", () => {
   it("never drops a new block or note on top of another", () => {
     const spot = { x: 400, y: 300 };

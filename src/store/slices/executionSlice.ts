@@ -39,6 +39,8 @@ export interface ExecutionSlice {
   runUpTo: (id: string) => Promise<void>;
   /** Run every SQL block of the page, in link order then reading order. */
   runAll: () => Promise<void>;
+  /** Run the SQL blocks inside a zone, in the same order as `runAll`. */
+  runZone: (zoneId: string) => Promise<void>;
   /** Whether the shared session is inside a transaction (BEGIN run in a
    *  block and not yet ended); null when the engine cannot tell. */
   isInTransaction: boolean | null;
@@ -313,6 +315,16 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
 
     runAll: async () => {
       await runConfirmedSequence(orderForExecution(readingOrder(), flowLinks(get())));
+    },
+
+    runZone: async (zoneId) => {
+      const insideZone = new Set(
+        get()
+          .nodes.filter((node) => isSqlNode(node) && node.parentId === zoneId)
+          .map((node) => node.id),
+      );
+      const ordered = orderForExecution(readingOrder().filter((blockId) => insideZone.has(blockId)), flowLinks(get()));
+      await runConfirmedSequence(ordered);
     },
 
     cancelRunningQuery: async () => {

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { NodeResizer, type NodeProps } from "@xyflow/react";
-import { Trash2 } from "lucide-react";
+import { Play, Trash2 } from "lucide-react";
 import { GROUP_COLORS } from "../../store/canvasModel";
 import { useGraftStore, type GroupNode as GroupNodeType } from "../../store/useGraftStore";
 import { useEditableTitle } from "./useEditableTitle";
@@ -58,6 +58,13 @@ export function GroupNode({ id, data, selected }: NodeProps<GroupNodeType>) {
             {data.title}
           </span>
         )}
+        <button
+          className="icon-button icon-button--sm nodrag group-zone__run"
+          title="Run the blocks of this zone, in link order"
+          onClick={() => void actions().runZone(id)}
+        >
+          <Play size={13} />
+        </button>
         <button
           className="icon-button icon-button--sm nodrag group-zone__delete"
           title="Delete zone (keeps its blocks)"

@@ -310,7 +310,9 @@ affiche toute la sidebar.
   coloré. Glisse des blocs dedans pour les y attacher : déplacer la zone déplace
   ses blocs. Sors un bloc du cadre pour le détacher. Double-clic sur le titre
   pour renommer, pastille pour changer la couleur. Supprimer une zone conserve
-  ses blocs (ils sont seulement détachés).
+  ses blocs (ils sont seulement détachés). Le bouton **▷** de l'en-tête
+  exécute les blocs de la zone, dans l'ordre des liens puis de lecture, et
+  s'arrête à la première erreur (pratique pour une zone « Migration v2.3 »).
 - **Notes** : **Note** dans la barre (ou clic droit sur le fond, ou la palette)
   pose un post-it de texte libre sur le canvas, pour expliquer les blocs autour :
   pourquoi une migration existe, ce qu'il reste à vérifier. Le texte s'écrit
