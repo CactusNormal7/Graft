@@ -488,6 +488,68 @@ describe("SQL formatting", () => {
   });
 });
 
+describe("production servers", () => {
+  const production = {
+    engine: "postgres" as const,
+    host: "db.internal",
+    port: 5432,
+    database: "app",
+    user: "me",
+    sslMode: "prefer" as const,
+  };
+
+  function useProductionServer() {
+    store.setState({
+      connection: production,
+      dbStatus: "ok",
+      savedConnections: [{ id: "c1", name: "Prod", isProduction: true, connection: production, lastUsedAt: "" }],
+    });
+  }
+
+  it("asks before running a change, and runs nothing when the user declines", async () => {
+    useProductionServer();
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "DELETE FROM users");
+    confirmDialog.mockResolvedValue(false);
+
+    expect(await store.getState().runBlock(id)).toBe(false);
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(executedSql).not.toContain("DELETE FROM users");
+  });
+
+  it("runs the change once the user confirms", async () => {
+    useProductionServer();
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "DELETE FROM users");
+    confirmDialog.mockResolvedValue(true);
+
+    expect(await store.getState().runBlock(id)).toBe(true);
+    expect(executedSql).toContain("DELETE FROM users");
+  });
+
+  it("runs plain reads without asking", async () => {
+    useProductionServer();
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "SELECT * FROM users");
+
+    await store.getState().runBlock(id);
+    expect(confirmDialog).not.toHaveBeenCalled();
+    expect(executedSql).toContain("SELECT * FROM users");
+  });
+
+  it("asks once for a whole run", async () => {
+    useProductionServer();
+    for (const sql of ["UPDATE a SET x = 1", "UPDATE b SET x = 1"]) {
+      store.getState().updateSql(store.getState().addBlock("query"), sql);
+    }
+    confirmDialog.mockResolvedValue(true);
+
+    await store.getState().runAll();
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(executedSql).toEqual(expect.arrayContaining(["UPDATE a SET x = 1", "UPDATE b SET x = 1"]));
+  });
+});
+
 describe("running a selection", () => {
   it("runs only the selected text and places its error in the whole block", async () => {
     const id = store.getState().addBlock("query");

@@ -4,7 +4,12 @@
  * project on the same server is one click away. Passwords stay in the OS
  * keychain: an entry only carries the `credentialId` that points at one.
  */
-import { isSameServerTarget, type ServerConnection } from "../domain/connections";
+import {
+  isSameServerTarget,
+  isServerConnection,
+  type DbConnection,
+  type ServerConnection,
+} from "../domain/connections";
 import { createId } from "./canvasModel";
 
 export interface SavedConnection {
@@ -12,6 +17,8 @@ export interface SavedConnection {
   connection: ServerConnection;
   /** What the user calls it, such as "Production". */
   name?: string;
+  /** Changes on this server are confirmed before they run. */
+  isProduction?: boolean;
   /** ISO timestamp of the last time a project used it. */
   lastUsedAt: string;
 }
@@ -74,4 +81,23 @@ export function findSavedConnection(
   connection: ServerConnection,
 ): SavedConnection | undefined {
   return connections.find((saved) => isSameServerTarget(saved.connection, connection));
+}
+
+/** Mark an entry as production, or not. */
+export function withProductionFlag(
+  connections: SavedConnection[],
+  id: string,
+  isProduction: boolean,
+): SavedConnection[] {
+  const next = connections.map((saved) =>
+    saved.id === id ? { ...saved, isProduction: isProduction || undefined } : saved,
+  );
+  persistSavedConnections(next);
+  return next;
+}
+
+/** True when `connection` targets a server the user marked as production. */
+export function isProductionConnection(connections: SavedConnection[], connection: DbConnection | null): boolean {
+  if (!isServerConnection(connection)) return false;
+  return findSavedConnection(connections, connection)?.isProduction === true;
 }

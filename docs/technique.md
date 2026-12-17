@@ -54,7 +54,9 @@ ou après un changement de connexion) est mémorisée dans `localStorage`
 cible (moteur, hôte sans casse, port, base, utilisateur : `isSameServerTarget`) ;
 elle ne porte que le `credentialId`, jamais le mot de passe, et un `name`
 facultatif (`withSavedConnectionName`, conservé quand la connexion resert ; la
-barre d'état le retrouve avec `findSavedConnection`). Choisir une entrée
+barre d'état le retrouve avec `findSavedConnection`) ainsi qu'un drapeau
+`isProduction` (`withProductionFlag`) qui active la confirmation avant
+modification décrite plus bas. Choisir une entrée
 dans *New project* ou dans les réglages remplit le formulaire et **partage le
 mot de passe du trousseau** (champ vide = `password: null`, le mot de passe est
 gardé). Si l'utilisateur modifie ensuite l'hôte, le port, la base ou
@@ -215,6 +217,7 @@ Graft/
 │   │   ├── schemaTree.ts     # regroupement des tables par schéma pour la sidebar
 │   │   ├── runHistory.ts     # historique des exécutions d'un bloc (20 dernières, session seulement)
 │   │   ├── textSearch.ts     # recherche par mots (palette) et extrait autour de la correspondance
+│   │   ├── sqlStatements.ts  # découpage d'un script en instructions, détection des écritures (garde production)
 │   │   ├── explainPlan.ts    # instruction EXPLAIN par moteur et plan d'exécution remis en arbre
 │   │   ├── blockTags.ts      # tags des blocs : normalisation, saisie, liste du projet, texte de recherche
 │   │   ├── pageExport.ts     # export d'une page en script SQL ou en Markdown
@@ -262,7 +265,7 @@ Graft/
 │   │   ├── ServerConnectionForm.tsx # hôte, port, base, utilisateur, mot de passe, TLS + « Test connection »
 │   │   ├── editorRegistry.ts # registre id→EditorView pour insérer / sélectionner depuis la sidebar, la palette, l'erreur
 │   │   ├── sqlErrorHighlight.ts # extension CodeMirror : soulignement de l'erreur jusqu'à la prochaine modification
-│   │   ├── SavedConnectionPicker.tsx # liste des connexions enregistrées (choisir / nommer / oublier)
+│   │   ├── SavedConnectionPicker.tsx # liste des connexions enregistrées (choisir / nommer / marquer production / oublier)
 │   │   ├── shortcuts.ts      # libellés de raccourcis selon l'OS (⌘ / Ctrl)
 │   │   └── ui/               # primitives : Modal, ContextMenu, TextPrompt
 │   └── canvas/
@@ -303,6 +306,14 @@ Graft/
    l'entrée d'historique porte `isSelection: true`. Si la base du projet est introuvable (`dbStatus:
    "missing"`), l'exécution est **refusée** avec un message : on ne laisse pas
    SQLite créer silencieusement une base vide à la place.
+   **Serveur de production** : si la connexion correspond à une connexion
+   enregistrée marquée `isProduction` (`isProductionConnection`), le SQL qui
+   peut modifier la base (`mayModifyDatabase`, `src/domain/sqlStatements.ts` :
+   tout ce qui n'est pas une lecture d'après le premier mot de chaque
+   instruction, plus les `WITH … DELETE/UPDATE/INSERT/MERGE`) passe d'abord
+   par une confirmation native (`confirmDialog`). `runBlock` demande pour un
+   bloc ; `runChain`, `runUpTo` et `runAll` demandent **une fois** pour toute
+   la série, puis exécutent via `executeBlock` (interne, sans question).
 2. Le store passe le bloc en `running` et appelle la commande Tauri
    `execute_sql` avec `{ connection, sql, maxRows: MAX_FETCH_ROWS }`
    (`src/database.ts`).

@@ -4,6 +4,7 @@
  * like a migration run would.
  */
 import { cancelQuery, executeSql, readSqlError, transactionState } from "../../database";
+import { confirmDialog } from "../../native";
 import { findDownstreamBlocks, findUpstreamBlocks, orderForExecution } from "../../domain/links";
 import type { ExecStatus, QueryResult, TextRange } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
@@ -22,6 +23,9 @@ import {
 import { expandSnippets } from "../../domain/snippets";
 import { locateSqlError } from "../../domain/sqlErrorLocation";
 import { withRunRecord, type RunRecord } from "../../domain/runHistory";
+import { mayModifyDatabase } from "../../domain/sqlStatements";
+import { describeConnection, isServerConnection } from "../../domain/connections";
+import { findSavedConnection, isProductionConnection } from "../savedConnections";
 
 export interface ExecutionSlice {
   /** True while a chain or "Run all" is in progress. */
@@ -131,6 +135,20 @@ function recordRun(get: () => GraftState, set: Setter, blockId: string, record: 
   set({ nodes: patchNodeData(get().nodes, blockId, { history: withRunRecord(block.data.history, record) }) });
 }
 
+/** The SQL a run would send: the selection only, when there is one. */
+function typedSqlOf(block: SqlNode, selection?: TextRange): string {
+  return selection ? block.data.sql.slice(selection.from, selection.to) : block.data.sql;
+}
+
+const MAX_TITLES_IN_QUESTION = 3;
+
+/** `"A", "B" and 2 more blocks`, kept short enough for a dialog. */
+function quotedList(titles: string[]): string {
+  const shown = titles.slice(0, MAX_TITLES_IN_QUESTION).map((title) => `"${title}"`);
+  const hiddenCount = titles.length - shown.length;
+  return hiddenCount > 0 ? `${shown.join(", ")} and ${hiddenCount} more block(s)` : shown.join(", ");
+}
+
 function setStatuses(get: () => GraftState, set: Setter, ids: string[], status: ExecStatus) {
   let nodes = get().nodes;
   for (const id of ids) nodes = patchNodeData(nodes, id, { status });
@@ -138,6 +156,96 @@ function setStatuses(get: () => GraftState, set: Setter, ids: string[], status: 
 }
 
 export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => {
+  /** Run one block now, without asking: its callers confirm first. */
+  const executeBlock = async (id: string, selection?: TextRange): Promise<boolean> => {
+    const block = findSqlBlock(get(), id);
+    if (!block) return false;
+    const { connection, dbStatus } = get();
+    if (!connection || dbStatus === "missing") {
+      const error = connection
+        ? "The database file can't be found. Relink it in the project settings."
+        : "This project has no database.";
+      set({ nodes: patchNodeData(get().nodes, id, { status: "error", error }) });
+      return false;
+    }
+
+    set({ nodes: patchNodeData(get().nodes, id, { status: "running", error: null, errorRange: null }) });
+    if (block.data.emitToBlock) {
+      const resultBlockId = ensureResultBlock(get, set, block);
+      set({ nodes: patchNodeData(get().nodes, resultBlockId, { status: "running", error: null }) });
+    }
+
+    const typedSql = typedSqlOf(block, selection);
+    const selectionStart = selection?.from ?? 0;
+    const sql = expandSnippets(typedSql, get().snippets);
+    const ranAt = new Date();
+    try {
+      const result = await executeSql(connection, sql, MAX_FETCH_ROWS);
+      writeOutcome(get, set, id, { status: "success", result, error: null });
+      recordRun(get, set, id, {
+        ranAt: ranAt.toISOString(),
+        sql: typedSql,
+        isSelection: selection !== undefined,
+        status: "success",
+        elapsedMs: result.elapsed_ms,
+        rowCount: result.columns.length > 0 ? (result.total_rows ?? result.rows.length) : null,
+        rowsAffected: result.columns.length > 0 ? null : result.rows_affected,
+        error: null,
+      });
+      if (SCHEMA_CHANGING_STATEMENT.test(typedSql)) void get().refreshSchema();
+      return true;
+    } catch (rejection) {
+      const { message, position } = readSqlError(rejection);
+      writeOutcome(get, set, id, { status: "error", result: null, error: message });
+      // Expanded {{snippets}} shift positions: only locate what the user typed.
+      const rangeInRunSql = sql === typedSql ? locateSqlError(sql, message, position) : null;
+      const errorRange = rangeInRunSql && {
+        from: rangeInRunSql.from + selectionStart,
+        to: rangeInRunSql.to + selectionStart,
+      };
+      set({ nodes: patchNodeData(get().nodes, id, { errorRange }) });
+      recordRun(get, set, id, {
+        ranAt: ranAt.toISOString(),
+        sql: typedSql,
+        isSelection: selection !== undefined,
+        status: "error",
+        elapsedMs: Date.now() - ranAt.getTime(),
+        rowCount: null,
+        rowsAffected: null,
+        error: message,
+      });
+      return false;
+    } finally {
+      // A block may have opened or ended a transaction, or failed inside one.
+      void get().refreshTransactionState();
+    }
+  };
+
+  /** On a production server, ask before running SQL that may change it.
+   *  Resolves to whether the run may go ahead. */
+  const confirmProductionChanges = async (runs: { id: string; selection?: TextRange }[]): Promise<boolean> => {
+    const { connection, savedConnections, snippets } = get();
+    if (!isServerConnection(connection) || !isProductionConnection(savedConnections, connection)) return true;
+    const changingTitles = runs.flatMap(({ id, selection }) => {
+      const block = findSqlBlock(get(), id);
+      const mayChange = block && mayModifyDatabase(expandSnippets(typedSqlOf(block, selection), snippets));
+      return mayChange ? [block.data.title] : [];
+    });
+    if (changingTitles.length === 0) return true;
+
+    const serverLabel = findSavedConnection(savedConnections, connection)?.name ?? describeConnection(connection);
+    return confirmDialog(
+      "Change production?",
+      `${quotedList(changingTitles)} may change data or schema on ${serverLabel}, marked as production.`,
+      "Run",
+    );
+  };
+
+  /** Run `ids` in order, after confirmation on production. */
+  const runConfirmedSequence = async (ids: string[]) => {
+    if (await confirmProductionChanges(ids.map((id) => ({ id })))) await runSequence(ids);
+  };
+
   /** Run `ids` in order; stop at the first failure and un-queue the rest. */
   const runSequence = async (ids: string[]) => {
     if (get().isRunningBatch || ids.length === 0) return;
@@ -145,7 +253,7 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
     setStatuses(get, set, ids, "queued");
     try {
       for (const [index, id] of ids.entries()) {
-        const succeeded = await get().runBlock(id);
+        const succeeded = await executeBlock(id);
         if (succeeded) continue;
         const skipped = ids.slice(index + 1);
         setStatuses(get, set, skipped, "idle");
@@ -187,83 +295,24 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
     },
 
     runBlock: async (id, selection) => {
-      const block = findSqlBlock(get(), id);
-      if (!block) return false;
-      const { connection, dbStatus } = get();
-      if (!connection || dbStatus === "missing") {
-        const error = connection
-          ? "The database file can't be found. Relink it in the project settings."
-          : "This project has no database.";
-        set({ nodes: patchNodeData(get().nodes, id, { status: "error", error }) });
-        return false;
-      }
-
-      set({ nodes: patchNodeData(get().nodes, id, { status: "running", error: null, errorRange: null }) });
-      if (block.data.emitToBlock) {
-        const resultBlockId = ensureResultBlock(get, set, block);
-        set({ nodes: patchNodeData(get().nodes, resultBlockId, { status: "running", error: null }) });
-      }
-
-      const typedSql = selection ? block.data.sql.slice(selection.from, selection.to) : block.data.sql;
-      const selectionStart = selection?.from ?? 0;
-      const sql = expandSnippets(typedSql, get().snippets);
-      const ranAt = new Date();
-      try {
-        const result = await executeSql(connection, sql, MAX_FETCH_ROWS);
-        writeOutcome(get, set, id, { status: "success", result, error: null });
-        recordRun(get, set, id, {
-          ranAt: ranAt.toISOString(),
-          sql: typedSql,
-          isSelection: selection !== undefined,
-          status: "success",
-          elapsedMs: result.elapsed_ms,
-          rowCount: result.columns.length > 0 ? (result.total_rows ?? result.rows.length) : null,
-          rowsAffected: result.columns.length > 0 ? null : result.rows_affected,
-          error: null,
-        });
-        if (SCHEMA_CHANGING_STATEMENT.test(typedSql)) void get().refreshSchema();
-        return true;
-      } catch (rejection) {
-        const { message, position } = readSqlError(rejection);
-        writeOutcome(get, set, id, { status: "error", result: null, error: message });
-        // Expanded {{snippets}} shift positions: only locate what the user typed.
-        const rangeInRunSql = sql === typedSql ? locateSqlError(sql, message, position) : null;
-        const errorRange = rangeInRunSql && {
-          from: rangeInRunSql.from + selectionStart,
-          to: rangeInRunSql.to + selectionStart,
-        };
-        set({ nodes: patchNodeData(get().nodes, id, { errorRange }) });
-        recordRun(get, set, id, {
-          ranAt: ranAt.toISOString(),
-          sql: typedSql,
-          isSelection: selection !== undefined,
-          status: "error",
-          elapsedMs: Date.now() - ranAt.getTime(),
-          rowCount: null,
-          rowsAffected: null,
-          error: message,
-        });
-        return false;
-      } finally {
-        // A block may have opened or ended a transaction, or failed inside one.
-        void get().refreshTransactionState();
-      }
+      const isConfirmed = await confirmProductionChanges([{ id, selection }]);
+      return isConfirmed ? executeBlock(id, selection) : false;
     },
 
     runChain: async (id) => {
       const chain = findDownstreamBlocks(id, flowLinks(get()));
       const ordered = orderForExecution(readingOrder().filter((blockId) => chain.has(blockId)), flowLinks(get()));
-      await runSequence(ordered);
+      await runConfirmedSequence(ordered);
     },
 
     runUpTo: async (id) => {
       const ancestry = findUpstreamBlocks(id, flowLinks(get()));
       const ordered = orderForExecution(readingOrder().filter((blockId) => ancestry.has(blockId)), flowLinks(get()));
-      await runSequence(ordered);
+      await runConfirmedSequence(ordered);
     },
 
     runAll: async () => {
-      await runSequence(orderForExecution(readingOrder(), flowLinks(get())));
+      await runConfirmedSequence(orderForExecution(readingOrder(), flowLinks(get())));
     },
 
     cancelRunningQuery: async () => {

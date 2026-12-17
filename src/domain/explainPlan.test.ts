@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { QueryResult } from "../types";
-import { explainStatement, firstStatement, isFullScan, parsePlan } from "./explainPlan";
+import { explainStatement, isFullScan, parsePlan } from "./explainPlan";
 
 function result(columns: string[], rows: QueryResult["rows"]): QueryResult {
   return { columns, rows, rows_affected: 0, elapsed_ms: 1 };
@@ -9,12 +9,6 @@ function result(columns: string[], rows: QueryResult["rows"]): QueryResult {
 describe("query plans", () => {
   it("explains only the first statement, so the rest of a script never runs", () => {
     expect(explainStatement("-- top\nSELECT 1; DELETE FROM users;", "sqlite")).toBe("EXPLAIN QUERY PLAN SELECT 1");
-  });
-
-  it("does not cut a statement at a semicolon or a dash inside quotes", () => {
-    expect(firstStatement("SELECT ';--', 'it''s' /* note */ FROM t; DROP TABLE t")).toBe(
-      "SELECT ';--', 'it''s'   FROM t",
-    );
   });
 
   it("writes the EXPLAIN statement of each engine, without the final semicolon", () => {

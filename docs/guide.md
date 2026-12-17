@@ -60,7 +60,12 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
     passe compris (il reste dans le trousseau, partagé entre les projets) ; la
     croix l'oublie sans casser les projets qui l'utilisent. Le crayon la
     **nomme** (« Production », « Staging ») : le nom s'affiche dans la liste et
-    dans la barre d'état des projets qui l'utilisent. Si tu modifies
+    dans la barre d'état des projets qui l'utilisent. Le bouclier la marque
+    **production** : un badge rouge l'annonce dans la barre d'état, et tout bloc
+    qui peut modifier la base (`INSERT`, `UPDATE`, `DELETE`, `CREATE`,
+    `DROP`…) demande confirmation avant de partir ; une chaîne ou *Run all* ne
+    demande qu'une fois. Les simples lectures (`SELECT`, `SHOW`, `EXPLAIN`)
+    passent sans question. Si tu modifies
     l'hôte, le port, la base ou l'utilisateur, le mot de passe n'est plus
     partagé et tu dois le retaper ;
   - **Canvas d'exemple** : le projet démarre avec trois blocs déjà reliés

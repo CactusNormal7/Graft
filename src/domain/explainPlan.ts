@@ -10,6 +10,7 @@
  */
 import type { QueryResult } from "../types";
 import type { DbEngine } from "./connections";
+import { firstStatement } from "./sqlStatements";
 
 export interface PlanNode {
   title: string;
@@ -33,40 +34,6 @@ export function explainStatement(sql: string, dialect: DbEngine): string {
   if (dialect === "postgres") return `EXPLAIN (FORMAT JSON) ${statement}`;
   if (dialect === "sqlite") return `EXPLAIN QUERY PLAN ${statement}`;
   return `EXPLAIN ${statement}`;
-}
-
-const QUOTE_CHARACTERS = new Set(["'", '"', "`"]);
-
-/** The first statement of `sql`, comments removed, without its `;`. Quoted
- *  text is copied as is, so a `;` or `--` inside a string does not cut it. */
-export function firstStatement(sql: string): string {
-  let statement = "";
-  let index = 0;
-  while (index < sql.length) {
-    const character = sql[index];
-    if (character === ";") break;
-    if (sql.startsWith("--", index)) {
-      const lineEnd = sql.indexOf("\n", index);
-      index = lineEnd === -1 ? sql.length : lineEnd;
-      continue;
-    }
-    if (sql.startsWith("/*", index)) {
-      const commentEnd = sql.indexOf("*/", index + 2);
-      index = commentEnd === -1 ? sql.length : commentEnd + 2;
-      statement += " ";
-      continue;
-    }
-    if (QUOTE_CHARACTERS.has(character)) {
-      const quoteEnd = sql.indexOf(character, index + 1);
-      const end = quoteEnd === -1 ? sql.length : quoteEnd + 1;
-      statement += sql.slice(index, end);
-      index = end;
-      continue;
-    }
-    statement += character;
-    index += 1;
-  }
-  return statement.trim();
 }
 
 export function parsePlan(result: QueryResult, dialect: DbEngine): PlanNode | null {

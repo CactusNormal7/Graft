@@ -20,8 +20,8 @@ export function StatusBar() {
   const isInTransaction = useGraftStore((s) => s.isInTransaction);
   const isRunningBatch = useGraftStore((s) => s.isRunningBatch);
   const savedConnections = useGraftStore((s) => s.savedConnections);
-  const connectionName = isServerConnection(connection)
-    ? findSavedConnection(savedConnections, connection)?.name
+  const savedConnection = isServerConnection(connection)
+    ? findSavedConnection(savedConnections, connection)
     : undefined;
   const actions = useGraftStore.getState;
 
@@ -31,8 +31,13 @@ export function StatusBar() {
       <span>{STATUS_TEXT[dbStatus]}</span>
       {connection && (
         <span className="text-muted">
-          {connectionName && <strong className="statusbar__connection-name">{connectionName}</strong>}
+          {savedConnection?.name && <strong className="statusbar__connection-name">{savedConnection.name}</strong>}
           {describeConnection(connection)} · {ENGINE_LABEL[connection.engine]}
+        </span>
+      )}
+      {savedConnection?.isProduction && (
+        <span className="production-badge" title="Changes on this server ask for confirmation before they run">
+          production
         </span>
       )}
       {isInTransaction && (

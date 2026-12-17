@@ -424,6 +424,21 @@ pre {
   font-weight: var(--weight-semibold);
 }
 
+/* A server the user marked as production: changes ask before they run. */
+.production-badge {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--error-dim);
+  color: var(--error-text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.icon-button.is-production {
+  color: var(--error);
+}
+
 .saved-connection__name-input {
   flex: 1;
   min-width: 0;

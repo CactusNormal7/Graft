@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Pencil, Server, X } from "lucide-react";
+import { Pencil, Server, ShieldAlert, X } from "lucide-react";
 import {
   ENGINE_LABEL,
   describeConnection,
@@ -82,8 +82,18 @@ function SavedConnectionRow({
           <Server size={14} />
           <span className="saved-connection__engine">{title}</span>
           <span className="saved-connection__label">{describeConnection(saved.connection)}</span>
+          {saved.isProduction && <span className="production-badge">production</span>}
         </button>
       )}
+      <button
+        type="button"
+        className={`icon-button${saved.isProduction ? " is-production" : ""}`}
+        title={saved.isProduction ? "Unmark as production" : "Mark as production: changes ask for confirmation"}
+        aria-pressed={saved.isProduction === true}
+        onClick={() => actions().setSavedConnectionProduction(saved.id, !saved.isProduction)}
+      >
+        <ShieldAlert size={14} />
+      </button>
       <button type="button" className="icon-button" title="Name this connection" onClick={onStartRenaming}>
         <Pencil size={14} />
       </button>

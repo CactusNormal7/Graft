@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { ServerConnection } from "../domain/connections";
 import {
   findSavedConnection,
+  isProductionConnection,
   withSavedConnection,
+  withProductionFlag,
   withSavedConnectionName,
   withoutSavedConnection,
 } from "./savedConnections";
@@ -58,5 +60,13 @@ describe("saved connections", () => {
     const saved = withSavedConnection([], appDatabase);
     expect(findSavedConnection(saved, { ...appDatabase, host: "DB.INTERNAL" })?.id).toBe(saved[0].id);
     expect(findSavedConnection(saved, reportingDatabase)).toBeUndefined();
+  });
+
+  it("knows which connections the user marked as production", () => {
+    const saved = withSavedConnection([], appDatabase);
+    const marked = withProductionFlag(saved, saved[0].id, true);
+    expect(isProductionConnection(marked, appDatabase)).toBe(true);
+    expect(isProductionConnection(marked, reportingDatabase)).toBe(false);
+    expect(isProductionConnection(withProductionFlag(marked, saved[0].id, false), appDatabase)).toBe(false);
   });
 });
