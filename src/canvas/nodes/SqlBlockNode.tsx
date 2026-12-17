@@ -39,6 +39,7 @@ import { normalizeResultView, type ChartConfig } from "../../types";
 import { BlockConnectors } from "./BlockConnectors";
 import { RunHistoryModal } from "./RunHistoryModal";
 import { BlockTagsModal } from "./BlockTagsModal";
+import { resultExportActions } from "./resultExportActions";
 import {
   BLOCK_TYPES,
   BLOCK_TYPE_LABEL,
@@ -162,6 +163,8 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
       isChecked: isResultSeparate,
       onClick: () => actions().setResultInSeparateBlock(id, !isResultSeparate),
     },
+    // A separate result block holds the result: the store reads it from there.
+    ...resultExportActions(id, (data.result?.columns.length ?? 0) > 0 || data.linkedResultId != null),
     {
       label: "Generate INSERTs as a new block",
       icon: <FileCode2 size={MENU_ICON_SIZE} />,

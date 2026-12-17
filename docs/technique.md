@@ -215,6 +215,7 @@ Graft/
 │   │   ├── explainPlan.ts    # instruction EXPLAIN par moteur et plan d'exécution remis en arbre
 │   │   ├── blockTags.ts      # tags des blocs : normalisation, saisie, liste du projet, texte de recherche
 │   │   ├── pageExport.ts     # export d'une page en script SQL ou en Markdown
+│   │   ├── resultExport.ts   # résultat en CSV ou en JSON
 │   │   ├── schemaDiagram.ts  # diagramme du schéma : liens de clés étrangères et placement en colonnes
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
@@ -711,6 +712,14 @@ la toolbar (`.json` imbriqué → INSERT multi-tables, `.sql` → chargé tel qu
 dans un bloc `script`). E/S fichier via les commandes `write_text_file` /
 `read_text_file`. Le formatage SQL (`quoteIdent`/`sqlLiteral`) est centralisé
 dans `src/sqlFormat.ts`.
+
+**Export d'un résultat** — `copyResult` / `exportResult(blockId, format)`
+(menus ⋯ des blocs SQL et résultat, entrées communes dans
+`nodes/resultExportActions.tsx`) prennent le résultat affiché (le sien ou celui
+du bloc résultat lié) et le mettent en forme avec `domain/resultExport.ts` : CSV
+RFC 4180 (en-tête, CRLF, guillemets seulement si nécessaire, NULL → champ vide)
+ou JSON (tableau d'objets, via `rowToObject`). Un résultat tronqué (limite de
+lignes récupérées) est signalé avant l'export.
 
 **Export d'une page** — `dataTransferSlice.exportActivePage(format)` (menu
 *File*, palette) rassemble les notes non vides (de haut en bas) et les blocs SQL

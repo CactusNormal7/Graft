@@ -10,6 +10,7 @@ import { basename } from "../../domain/paths";
 import { orderForExecution } from "../../domain/links";
 import { expandSnippets } from "../../domain/snippets";
 import { PAGE_EXPORT_EXTENSION, exportPage, type PageExportFormat } from "../../domain/pageExport";
+import { RESULT_FORMAT_EXTENSION, formatResult, type ResultFormat } from "../../domain/resultExport";
 import { pickExportFile, pickImportFile, type ExportFileKind } from "../../native";
 import type { QueryResult } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
@@ -23,6 +24,9 @@ export interface DataTransferSlice {
   exportInserts: (blockId: string) => Promise<void>;
   /** Import a nested `.json` (→ multi-table INSERTs) or a `.sql` file. */
   importDataFile: () => Promise<void>;
+  /** A block's displayed result (its own, or its result block's) as CSV or JSON. */
+  copyResult: (blockId: string, format: ResultFormat) => Promise<void>;
+  exportResult: (blockId: string, format: ResultFormat) => Promise<void>;
   /** Write the active page to a file: its notes, then its blocks in execution order. */
   exportActivePage: (format: PageExportFormat) => Promise<void>;
 }
@@ -31,6 +35,10 @@ const INSERTS_FILE: ExportFileKind = { title: "Export INSERTs", filterName: "SQL
 const PAGE_FILE: Record<PageExportFormat, ExportFileKind> = {
   sql: { title: "Export page as SQL", filterName: "SQL", extension: PAGE_EXPORT_EXTENSION.sql },
   markdown: { title: "Export page as Markdown", filterName: "Markdown", extension: PAGE_EXPORT_EXTENSION.markdown },
+};
+const RESULT_FILE: Record<ResultFormat, ExportFileKind> = {
+  csv: { title: "Export result as CSV", filterName: "CSV", extension: RESULT_FORMAT_EXTENSION.csv },
+  json: { title: "Export result as JSON", filterName: "JSON", extension: RESULT_FORMAT_EXTENSION.json },
 };
 const CHARACTERS_NOT_IN_FILE_NAMES = /[\\/:*?"<>|]/g;
 
@@ -73,6 +81,23 @@ export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, g
     return { title: `INSERTs — ${displayed.title}`, sql: warningsHeader(warnings) + sql };
   };
 
+  /** The block's displayed result with columns, or null (after telling the user why). */
+  const exportableResult = (blockId: string): { title: string; result: QueryResult } | null => {
+    const displayed = displayedResult(get(), blockId);
+    if (!displayed?.result || displayed.result.columns.length === 0) {
+      get().notify("info", "Run a query that returns rows first.");
+      return null;
+    }
+    if (displayed.result.truncated) {
+      get().notify(
+        "info",
+        `Only the ${displayed.result.rows.length} rows fetched are included.`,
+        "Add a WHERE or LIMIT, or export from the database for the full result.",
+      );
+    }
+    return { title: displayed.title, result: displayed.result };
+  };
+
   const openScript = (title: string, sql: string) =>
     get().openSqlBlock({ title, blockType: "script", sql });
 
@@ -104,6 +129,20 @@ export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, g
       const script = buildInsertScript(blockId);
       if (!script) return;
       await writeExport(`${script.title}.sql`, INSERTS_FILE, script.sql);
+    },
+
+    copyResult: async (blockId, format) => {
+      const exportable = exportableResult(blockId);
+      if (!exportable) return;
+      await navigator.clipboard.writeText(formatResult(exportable.result, format));
+      get().notify("success", `Result copied as ${format.toUpperCase()}.`);
+    },
+
+    exportResult: async (blockId, format) => {
+      const exportable = exportableResult(blockId);
+      if (!exportable) return;
+      const fileName = `${exportable.title}.${RESULT_FORMAT_EXTENSION[format]}`;
+      await writeExport(fileName, RESULT_FILE[format], formatResult(exportable.result, format));
     },
 
     exportActivePage: async (format) => {

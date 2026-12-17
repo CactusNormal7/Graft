@@ -463,6 +463,17 @@ describe("transactions", () => {
   });
 });
 
+describe("result export", () => {
+  it("writes the displayed result of a block as CSV", async () => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "SELECT 1 AS x");
+    await store.getState().runBlock(id);
+    pickExportFile.mockResolvedValueOnce("/out/result.csv");
+    await store.getState().exportResult(id, "csv");
+    expect(files.get("/out/result.csv")).toBe("x\r\n1\r\n");
+  });
+});
+
 describe("query plan", () => {
   it("opens an EXPLAIN of the block beside it and runs only the plan", async () => {
     const id = store.getState().addBlock("query");

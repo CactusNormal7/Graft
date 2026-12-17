@@ -148,6 +148,10 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    vivre dans un **bloc résultat séparé**, relié au bloc source par un lien
    « résultat » et déplaçable librement.
    - La table est triable, paginée, avec des colonnes redimensionnables.
+   - **Copier ou exporter tout le résultat** (menu ⋯ du bloc ou du bloc
+     résultat) : *Copy result as CSV / JSON*, *Export result (.csv / .json)…*.
+     Le CSV s'ouvre dans un tableur ; NULL y devient une cellule vide. Seules les
+     lignes récupérées (5 000 au plus) sont incluses, Graft le signale.
    - **Clic droit sur une cellule** : copier la valeur, la ligne (JSON, TSV,
      INSERT), une clause `WHERE`, un modèle `UPDATE`… et des actions qui
      **créent un bloc** pré-rempli : *Set NULL → new block*, *Duplicate row →
