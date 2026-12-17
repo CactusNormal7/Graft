@@ -304,6 +304,28 @@ describe("database connections", () => {
   });
 });
 
+describe("run history", () => {
+  it("records each run of a block, newest first, without saving it in the file", async () => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "SELECT 1");
+    await store.getState().runBlock(id);
+    store.getState().updateSql(id, "SELECT 'broken'");
+    failingSql = "SELECT 'broken'";
+    await store.getState().runBlock(id);
+
+    const block = store.getState().nodes.find((node) => node.id === id)!;
+    const history = (block.data as { history: { sql: string; status: string; rowCount: number | null }[] }).history;
+    expect(history.map((run) => [run.sql, run.status])).toEqual([
+      ["SELECT 'broken'", "error"],
+      ["SELECT 1", "success"],
+    ]);
+    expect(history[1].rowCount).toBe(1);
+
+    await store.getState().saveProject();
+    expect(JSON.parse(files.get("/p/a.graft")!).pages[0].nodes.some((node: { data: object }) => "history" in node.data)).toBe(false);
+  });
+});
+
 describe("SQL errors", () => {
   const addFailingBlock = (sql: string) => {
     const id = store.getState().addBlock("query");

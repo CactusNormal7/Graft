@@ -1,6 +1,7 @@
 // Core domain types for Graft.
 import type { DbConnection, DbEngine } from "./domain/connections";
 import type { SqlErrorRange } from "./domain/sqlErrorLocation";
+import type { RunRecord } from "./domain/runHistory";
 
 /** The differentiated SQL block kinds Graft targets (see roadmap v1.0). */
 export type BlockType =
@@ -73,6 +74,8 @@ export interface SqlBlockData {
   error: string | null;
   /** Where in `sql` the last error is, when the engine says so. */
   errorRange?: SqlErrorRange | null;
+  /** Runs of this session, newest first (not saved in the file). */
+  history?: RunRecord[];
   resultView?: ResultView;
   /** Plot configuration for the "chart" result view. */
   chartConfig?: ChartConfig;

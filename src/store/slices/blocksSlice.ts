@@ -192,6 +192,8 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
           status: "idle",
           result: null,
           error: null,
+          errorRange: null,
+          history: [],
           linkedResultId: null,
         },
       };

@@ -21,6 +21,7 @@ import {
 } from "../canvasModel";
 import { expandSnippets } from "../../domain/snippets";
 import { locateSqlError } from "../../domain/sqlErrorLocation";
+import { withRunRecord, type RunRecord } from "../../domain/runHistory";
 
 export interface ExecutionSlice {
   /** True while a chain or "Run all" is in progress. */
@@ -108,6 +109,13 @@ function writeOutcome(
   set({ nodes });
 }
 
+/** Add a run to the block's history (kept on the block, not the result block). */
+function recordRun(get: () => GraftState, set: Setter, blockId: string, record: RunRecord) {
+  const block = findSqlBlock(get(), blockId);
+  if (!block) return;
+  set({ nodes: patchNodeData(get().nodes, blockId, { history: withRunRecord(block.data.history, record) }) });
+}
+
 function setStatuses(get: () => GraftState, set: Setter, ids: string[], status: ExecStatus) {
   let nodes = get().nodes;
   for (const id of ids) nodes = patchNodeData(nodes, id, { status });
@@ -160,9 +168,19 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
       }
 
       const sql = expandSnippets(block.data.sql, get().snippets);
+      const ranAt = new Date();
       try {
         const result = await executeSql(connection, sql, MAX_FETCH_ROWS);
         writeOutcome(get, set, id, { status: "success", result, error: null });
+        recordRun(get, set, id, {
+          ranAt: ranAt.toISOString(),
+          sql: block.data.sql,
+          status: "success",
+          elapsedMs: result.elapsed_ms,
+          rowCount: result.columns.length > 0 ? (result.total_rows ?? result.rows.length) : null,
+          rowsAffected: result.columns.length > 0 ? null : result.rows_affected,
+          error: null,
+        });
         if (SCHEMA_CHANGING_STATEMENT.test(block.data.sql)) void get().refreshSchema();
         return true;
       } catch (rejection) {
@@ -171,6 +189,15 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
         // Expanded {{snippets}} shift positions: only locate what the user typed.
         const errorRange = sql === block.data.sql ? locateSqlError(sql, message, position) : null;
         set({ nodes: patchNodeData(get().nodes, id, { errorRange }) });
+        recordRun(get, set, id, {
+          ranAt: ranAt.toISOString(),
+          sql: block.data.sql,
+          status: "error",
+          elapsedMs: Date.now() - ranAt.getTime(),
+          rowCount: null,
+          rowsAffected: null,
+          error: message,
+        });
         return false;
       }
     },

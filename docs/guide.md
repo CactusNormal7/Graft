@@ -121,9 +121,13 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      ouvre un menu pour changer de type ;
    - **double-clic sur le titre** pour le renommer ;
    - le menu **⋯** regroupe toutes les actions : Run, *Run chain from here*,
-     *Run up to here*, Duplicate, Rename, *Save as favorite…*, *Show result in a
-     separate block*, génération d'INSERT, Delete. Le même menu s'ouvre au
-     **clic droit** sur le bloc.
+     *Run up to here*, Duplicate, Rename, *Save as favorite…*, *Run history…*,
+     *Show result in a separate block*, génération d'INSERT, Delete. Le même
+     menu s'ouvre au **clic droit** sur le bloc.
+   - **Run history…** liste les exécutions du bloc depuis l'ouverture du projet
+     (20 dernières) : heure, résultat (lignes, durée ou erreur) et SQL exécuté.
+     *Restore SQL* remet une ancienne version dans le bloc. L'historique n'est
+     pas enregistré dans le fichier.
 5. **Résultats** : sous l'éditeur, avec trois vues au choix (**Table**, **JSON
    tree** pour les données imbriquées, **Chart**). Les résultats peuvent aussi
    vivre dans un **bloc résultat séparé**, relié au bloc source par un lien

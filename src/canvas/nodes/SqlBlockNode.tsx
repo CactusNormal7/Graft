@@ -12,6 +12,7 @@ import {
   MoreHorizontal,
   PanelRight,
   Pencil,
+  History,
   Play,
   Square,
   Star,
@@ -30,6 +31,7 @@ import { ResultTable } from "../results/ResultTable";
 import { useInnerScroll } from "../results/useInnerScroll";
 import { normalizeResultView, type ChartConfig } from "../../types";
 import { BlockConnectors } from "./BlockConnectors";
+import { RunHistoryModal } from "./RunHistoryModal";
 import {
   BLOCK_TYPES,
   BLOCK_TYPE_LABEL,
@@ -75,6 +77,8 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const title = useEditableTitle(data.title, (next) => actions().renameBlock(id, next));
   const [menu, setMenu] = useState<MenuAnchor | null>(null);
   const [isNamingFavorite, setNamingFavorite] = useState(false);
+  const [isHistoryOpen, setHistoryOpen] = useState(false);
+  const history = data.history ?? [];
 
   // Stable identity so the memoized <ResultTable> skips editor keystrokes.
   const handleChartConfig = useCallback(
@@ -111,6 +115,13 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
       onClick: () => actions().toggleCollapse(id),
     },
     { label: "Save as favorite…", icon: <Star size={MENU_ICON_SIZE} />, onClick: () => setNamingFavorite(true) },
+    {
+      label: "Run history…",
+      icon: <History size={MENU_ICON_SIZE} />,
+      hint: history.length === 0 ? "Run the block first" : `${history.length} run(s) this session`,
+      disabled: history.length === 0,
+      onClick: () => setHistoryOpen(true),
+    },
     {
       label: "Copy SQL",
       icon: <ClipboardCopy size={MENU_ICON_SIZE} />,
@@ -288,6 +299,18 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
           y={menu.y}
           actions={menu.kind === "type" ? typeMenu : blockMenu}
           onClose={() => setMenu(null)}
+        />
+      )}
+      {isHistoryOpen && (
+        <RunHistoryModal
+          blockTitle={data.title}
+          currentSql={data.sql}
+          history={history}
+          onRestore={(sql) => {
+            actions().updateSql(id, sql);
+            setHistoryOpen(false);
+          }}
+          onClose={() => setHistoryOpen(false)}
         />
       )}
       {isNamingFavorite && (

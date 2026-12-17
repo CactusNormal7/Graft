@@ -198,6 +198,7 @@ Graft/
 │   │   ├── sqlFormat.ts      # quoteIdent / quoteTableName / sqlLiteral (échappement SQL centralisé)
 │   │   ├── sqlErrorLocation.ts # où une erreur SQL se situe dans le bloc (position PG, messages SQLite/MySQL)
 │   │   ├── schemaTree.ts     # regroupement des tables par schéma pour la sidebar
+│   │   ├── runHistory.ts     # historique des exécutions d'un bloc (20 dernières, session seulement)
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
 │   ├── store/
@@ -245,7 +246,7 @@ Graft/
 │   └── canvas/
 │       ├── GraftCanvas.tsx   # <ReactFlow> : nœuds, liens, menus contextuels, suppression clavier, drag→zone
 │       ├── EmptyCanvas.tsx   # aide sur une page vide
-│       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, BlockConnectors, blockChrome, useEditableTitle
+│       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, BlockConnectors, RunHistoryModal, blockChrome, useEditableTitle
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
 │       └── results/          # ResultTable, JsonTreeView, ChartView, useInnerScroll, clipboard
 └── src-tauri/                # backend Rust (Tauri)
@@ -334,7 +335,8 @@ serveur PostgreSQL/MySQL). Le cycle de vie vit dans `projectSlice.ts` :
   par défaut pour un serveur, qui contient souvent de vraies données. Le
   `.graft` est écrit immédiatement.
 - **Sauvegarder** (`saveProject()`) : écrit dans le `projectPath` courant sans
-  dialogue ; état d'exécution remis à zéro (fichiers diff-friendly) ; écriture
+  dialogue ; état d'exécution remis à zéro, `errorRange` et `history` retirés
+  (fichiers diff-friendly) ; écriture
   **atomique** (`<fichier>.tmp` puis `rename`). Les erreurs arrivent en toast.
 - **Ouvrir** : `openProjectByPath(path)` / `openProjectFromDialog()` ; le JSON
   passe par `deserializeProject` (migration des anciennes versions). Un fichier
