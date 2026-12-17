@@ -145,6 +145,13 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    - **Move to <page>** (quand le projet a plusieurs pages) déplace le bloc, et
      son bloc résultat, vers cette page ; ses liens avec les blocs restés sur
      la page d'origine sont retirés, car un lien relie deux blocs d'une même page.
+   - **Split into one block per statement** découpe un script en un bloc par
+     instruction (les commentaires suivent l'instruction qu'ils précèdent),
+     empilés sous l'original et reliés par des liens d'exécution : *Run chain*
+     les exécute toujours dans l'ordre, et ce qui suivait le bloc suit
+     désormais le dernier morceau. Un trigger ou une routine au corps
+     `BEGIN … END` n'est pas découpé (les `;` internes ne terminent rien) ; un
+     corps PostgreSQL entre `$$` reste entier.
    - **Run history…** liste les exécutions du bloc depuis l'ouverture du projet
      (20 dernières) : heure, résultat (lignes, durée ou erreur) et SQL exécuté.
      *Restore SQL* remet une ancienne version dans le bloc. L'historique n'est

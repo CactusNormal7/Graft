@@ -222,6 +222,7 @@ Graft/
 │   │   ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject
 │   │   ├── orm.ts            # résultat / JSON imbriqué → INSERT multi-tables
 │   │   ├── tableSql.ts       # modèles SELECT / INSERT / UPDATE / DELETE / CREATE TABLE d'une table de l'explorateur
+│   │   ├── scriptSplit.ts    # découpe un script en instructions telles qu'écrites (commentaires, $$, refus BEGIN…END)
 │   │   ├── nodeArrangement.ts # aligner / répartir une sélection (rectangles absolus → coins)
 │   │   ├── diagnostics.ts    # requêtes de santé DBA par moteur (sessions, verrous, tailles, index inutilisés…)
 │   │   ├── rowSql.ts         # SQL des actions par ligne (UPDATE / DELETE / dupliquer / ouvrir)
@@ -910,6 +911,16 @@ CREATE TABLE) sans l'exécuter. `UPDATE`/`DELETE` filtrent sur la clé primaire
 touchent aucune ligne. Le `CREATE TABLE` est reconstruit depuis `TableInfo`
 (types, `NOT NULL`, PK, FK, index hors PK) ; un commentaire en tête rappelle que
 les valeurs par défaut et les `CHECK` ne sont pas introspectés.
+
+**Découper un bloc (`scriptSplit.ts`)** — `splitScript` coupe après chaque
+`;` hors chaînes, identifiants quotés, commentaires et corps `$tag$…$tag$`, en
+gardant le texte d'origine (un commentaire final rejoint la dernière
+instruction). Il refuse une instruction `CREATE TRIGGER/PROCEDURE/FUNCTION/
+EVENT` contenant `BEGIN` (corps MySQL/SQLite que les `;` couperaient) et un
+script d'une seule instruction. `splitBlockIntoStatements` garde la première
+instruction dans le bloc (id, liens entrants, résultat), empile les autres
+dessous (`findClearSpot` hors zone), les chaîne par des liens `flow` et
+reporte les liens `flow` sortants sur le dernier bloc.
 
 **Aligner / répartir (`nodeArrangement.ts`)** — `arrangeSelectedNodes`
 travaille sur les rectangles absolus (`absolutePosition` + `nodeSize`) des

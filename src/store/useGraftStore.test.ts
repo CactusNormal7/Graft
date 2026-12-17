@@ -251,6 +251,26 @@ describe("selecting a block", () => {
   });
 });
 
+describe("splitting a block", () => {
+  it("chains one block per statement and hands the outgoing links to the last one", () => {
+    const script = store.getState().addBlock("migration");
+    const next = store.getState().addBlock("query");
+    store.getState().updateSql(script, "CREATE TABLE t (a INT);\n-- seed\nINSERT INTO t VALUES (1);");
+    store.getState().connectBlocks({ source: script, target: next, sourceHandle: null, targetHandle: null });
+
+    store.getState().splitBlockIntoStatements(script);
+
+    const state = store.getState();
+    const seed = state.nodes.find((node) => node.type === "sqlBlock" && node.data.sql.startsWith("-- seed"))!;
+    const sqlOf = (id: string) => state.nodes.find((node) => node.id === id)!.data.sql;
+    expect(sqlOf(script)).toBe("CREATE TABLE t (a INT);");
+    expect(seed.data).toMatchObject({ blockType: "migration" });
+    const flowLinks = state.edges.map((edge) => [edge.source, edge.target]);
+    expect(flowLinks).toEqual(expect.arrayContaining([[script, seed.id], [seed.id, next]]));
+    expect(flowLinks).not.toContainEqual([script, next]);
+  });
+});
+
 describe("arranging nodes", () => {
   it("aligns the selected nodes and leaves the others alone", () => {
     const first = store.getState().addBlock("query", { x: 100, y: 0 });

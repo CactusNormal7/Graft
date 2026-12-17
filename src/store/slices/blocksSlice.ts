@@ -11,6 +11,7 @@ import { replaceInEditor } from "../../components/editorRegistry";
 import { TABLE_NODE_WIDTH, estimatedTableHeight } from "../../domain/schemaDiagram";
 import { diagnosticQueries } from "../../domain/diagnostics";
 import { arrangeBoxes, type Arrangement } from "../../domain/nodeArrangement";
+import { splitScript } from "../../domain/scriptSplit";
 import { ENGINE_LABEL } from "../../domain/connections";
 import { sqlDialectOf } from "../projectSnapshot";
 import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
@@ -25,6 +26,7 @@ import {
   GROUP_SIZE,
   NOTE_SIZE,
   createId,
+  createLink,
   createSqlNode,
   findClearSpot,
   gridPosition,
@@ -72,6 +74,10 @@ export interface BlocksSlice {
   resizeNode: (id: string, width: number, height: number) => void;
   toggleCollapse: (id: string) => void;
   duplicateBlock: (id: string) => void;
+  /** One block per statement, chained by execution links: the block keeps
+   *  the first statement and its incoming links, the last new block takes
+   *  over its outgoing ones. */
+  splitBlockIntoStatements: (id: string) => void;
   /** Open the block's query plan in a new block beside it and run it.
    *  EXPLAIN only plans: the block's statement is not executed. */
   explainBlock: (id: string) => string | null;
@@ -108,6 +114,8 @@ const TABLE_STATEMENT_BLOCK_TYPE: Record<TableStatement, BlockType> = {
   create: "migration",
 };
 const DUPLICATE_OFFSET = 40;
+/** Vertical space between the blocks a split stacks under the original. */
+const SPLIT_BLOCK_GAP = 60;
 const PLAN_BLOCK_GAP = 60;
 /** Taller than a default block: the plan tree needs room under the EXPLAIN text. */
 const PLAN_BLOCK_SIZE = { width: BLOCK_SIZE.width, height: 560 };
@@ -290,6 +298,39 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       if (canDrawPlan(dialect)) get().setResultView(planId, "plan");
       void get().runBlock(planId);
       return planId;
+    },
+
+    splitBlockIntoStatements: (id) => {
+      const block = get().nodes.find((node) => node.id === id);
+      if (!block || !isSqlNode(block)) return;
+      const split = splitScript(block.data.sql);
+      if (!split.isSplittable) {
+        get().notify("info", "This block can't be split.", split.reason);
+        return;
+      }
+      const [firstStatement, ...otherStatements] = split.statements;
+      const { height } = nodeSize(block);
+      const newBlocks: SqlNode[] = [];
+      for (const [index, sql] of otherStatements.entries()) {
+        const below = { x: block.position.x, y: block.position.y + (index + 1) * (height + SPLIT_BLOCK_GAP) };
+        // Inside a zone, positions are relative to it: stacking is all that fits.
+        const position = block.parentId ? below : findClearSpot(below, BLOCK_SIZE, [...get().nodes, ...newBlocks]);
+        const fields = { title: `${block.data.title} (${index + 2})`, blockType: block.data.blockType, sql };
+        newBlocks.push({ ...createSqlNode(position, fields), parentId: block.parentId });
+      }
+      const chain = [block.id, ...newBlocks.map((newBlock) => newBlock.id)];
+      const lastBlockId = chain[chain.length - 1];
+      // The statements after the first now run last: what ran after the block follows them.
+      const edges = get().edges.map((edge) =>
+        edge.source === id && edge.data?.kind === "flow"
+          ? createLink("flow", lastBlockId, edge.target, edge.data.label)
+          : edge,
+      );
+      const chainLinks = chain.slice(1).map((blockId, index) => createLink("flow", chain[index], blockId));
+      set({
+        nodes: [...patchNodeData(get().nodes, id, { sql: firstStatement }), ...newBlocks],
+        edges: [...edges, ...chainLinks],
+      });
     },
 
     duplicateBlock: (id) => {

@@ -22,6 +22,7 @@ import {
   Trash2,
   WandSparkles,
   Workflow,
+  Scissors,
 } from "lucide-react";
 import { useGraftStore, type SqlNode } from "../../store/useGraftStore";
 import { pagesWithActiveCommitted, sqlDialectOf } from "../../store/projectSnapshot";
@@ -172,6 +173,12 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
     { label: "Rename", icon: <Pencil size={MENU_ICON_SIZE} />, onClick: title.startEditing },
     { label: "Tags…", icon: <Tag size={MENU_ICON_SIZE} />, onClick: () => setTagsOpen(true) },
     { label: "Duplicate", icon: <Copy size={MENU_ICON_SIZE} />, onClick: () => actions().duplicateBlock(id) },
+    {
+      label: "Split into one block per statement",
+      icon: <Scissors size={MENU_ICON_SIZE} />,
+      hint: "Chained by execution links, so Run chain still runs them in order",
+      onClick: () => actions().splitBlockIntoStatements(id),
+    },
     ...moveToPageActions,
     {
       label: isCollapsed ? "Expand" : "Collapse",
