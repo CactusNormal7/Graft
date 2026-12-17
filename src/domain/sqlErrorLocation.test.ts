@@ -9,7 +9,7 @@ function underlined(sql: string, message: string, position: number | null = null
 describe("SQL error location", () => {
   it("uses the position PostgreSQL reports, and underlines the token there", () => {
     const sql = "SELECT 1;\nSELECT * FORM users";
-    expect(underlined(sql, "syntax error at or near \"FORM\"", sql.indexOf("FORM"))).toBe("FORM");
+    expect(underlined(sql, 'syntax error at or near "FORM"', sql.indexOf("FORM"))).toBe("FORM");
   });
 
   it("counts PostgreSQL positions in characters, not UTF-16 units", () => {
