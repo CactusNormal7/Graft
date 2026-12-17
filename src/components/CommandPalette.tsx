@@ -255,7 +255,7 @@ export function CommandPalette() {
 
   useEffect(() => {
     if (!isOpen) return;
-    setQuery("");
+    setQuery(useGraftStore.getState().paletteInitialQuery);
     setActiveIndex(0);
     inputRef.current?.focus();
   }, [isOpen]);

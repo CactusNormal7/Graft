@@ -309,7 +309,9 @@ affiche toute la sidebar.
   `DELETE` (filtrés sur la clé primaire ; tels quels ils ne touchent aucune
   ligne, `= NULL` ne correspondant à rien), et le `CREATE TABLE` reconstruit
   depuis le schéma (colonnes, clés, index ; sans valeurs par défaut ni `CHECK`).
-  Chacun s'ouvre dans un nouveau bloc, sans être exécuté.
+  Chacun s'ouvre dans un nouveau bloc, sans être exécuté. *Find blocks using
+  it* ouvre la palette déjà filtrée sur le nom de la table, pour retrouver
+  tous les blocs, de toutes les pages, qui la mentionnent.
 - **Favorites** : les blocs enregistrés comme favoris (voir plus bas).
 - **Blocks** : la liste des blocs de la page. Un clic centre la vue sur le bloc.
   Quand des blocs ont des **tags**, ils s'affichent au-dessus de la liste : un

@@ -100,6 +100,11 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
       onClick: () => openStatement(statement),
     })),
     { separator: true },
+    {
+      label: "Find blocks using it",
+      icon: <Search size={ICON_SIZE} />,
+      onClick: () => useGraftStore.getState().setPaletteOpen(true, nameWithinSchema(table)),
+    },
     { label: "Draw on the canvas", icon: <SquarePlus size={ICON_SIZE} />, onClick: drawOnCanvas },
   ];
 

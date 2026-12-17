@@ -17,7 +17,10 @@ export interface UiSlice {
   dismissToast: (id: number) => void;
 
   isPaletteOpen: boolean;
-  setPaletteOpen: (isOpen: boolean) => void;
+  /** Open (with `query` already typed) or close the command palette. */
+  setPaletteOpen: (isOpen: boolean, query?: string) => void;
+  /** What the palette's search field starts with when it opens. */
+  paletteInitialQuery: string;
 
   isProjectSettingsOpen: boolean;
   setProjectSettingsOpen: (isOpen: boolean) => void;
@@ -96,7 +99,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   dismissToast: (id) => set({ toasts: get().toasts.filter((toast) => toast.id !== id) }),
 
   isPaletteOpen: false,
-  setPaletteOpen: (isOpen) => set({ isPaletteOpen: isOpen }),
+  setPaletteOpen: (isOpen, query = "") => set({ isPaletteOpen: isOpen, paletteInitialQuery: query }),
+  paletteInitialQuery: "",
 
   isProjectSettingsOpen: false,
   setProjectSettingsOpen: (isOpen) => set({ isProjectSettingsOpen: isOpen }),
