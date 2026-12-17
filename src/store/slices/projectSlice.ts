@@ -32,6 +32,7 @@ import {
   type SavedConnection,
 } from "../savedConnections";
 import { buildSampleCanvas } from "../sampleCanvas";
+import { describeSchemaChanges, diffSchemas, hasSchemaChanges, summarizeSchemaChanges } from "../../domain/schemaChanges";
 import {
   confirmDiscardChanges,
   markProjectSaved,
@@ -106,8 +107,9 @@ export interface ProjectSlice {
   /** Start a fresh database session for the blocks (see `src-tauri/src/db/session.rs`). */
   resetDatabaseSession: () => Promise<void>;
   /** Re-read the database structure. Only project creation may create the
-   *  SQLite file; otherwise a missing file is reported as `missing`. */
-  refreshSchema: (options?: { mayCreateDatabase?: boolean }) => Promise<void>;
+   *  SQLite file; otherwise a missing file is reported as `missing`. With
+   *  `reportChangesSince`, a toast tells what changed since that schema. */
+  refreshSchema: (options?: { mayCreateDatabase?: boolean; reportChangesSince?: DbSchema }) => Promise<void>;
   saveProject: () => Promise<void>;
 }
 
@@ -161,6 +163,13 @@ async function writeProjectFile(state: GraftState, projectPath: string) {
     path: projectPath,
     contents: JSON.stringify(serializeProject(snapshotProject(state)), null, 2),
   });
+}
+
+/** Tell what a run changed in the database structure, if anything. */
+function reportSchemaChanges(get: () => GraftState, before: DbSchema, after: DbSchema) {
+  const changes = diffSchemas(before, after);
+  if (!hasSchemaChanges(changes)) return;
+  get().notify("info", `Schema changed: ${summarizeSchemaChanges(changes)}`, describeSchemaChanges(changes));
 }
 
 export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
@@ -356,6 +365,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
         // The connection may have changed while the server was answering.
         if (get().connection !== connection) return;
         set({ dbSchema: tables, dbRoutines: routines, schema: flattenSchema(tables), dbStatus: "ok" });
+        if (options?.reportChangesSince) reportSchemaChanges(get, options.reportChangesSince, tables);
         if (isServerConnection(connection)) {
           set({ savedConnections: withSavedConnection(get().savedConnections, connection) });
         }

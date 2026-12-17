@@ -232,6 +232,7 @@ Graft/
 │   │   ├── tableSql.ts       # modèles SELECT / INSERT / UPDATE / DELETE / CREATE TABLE d'une table de l'explorateur
 │   │   ├── resultDiff.ts     # écart entre un résultat de référence et le dernier (par clé primaire ou ligne entière)
 │   │   ├── migrationStatus.ts # état d'une migration (pending / applied / edited / applied elsewhere), empreinte du SQL
+│   │   ├── schemaChanges.ts  # écart entre deux lectures du schéma (tables, colonnes, index, triggers) et son résumé
 │   │   ├── relativeTime.ts   # « 5 min ago », « yesterday » (accueil, migrations)
 │   │   ├── scriptSplit.ts    # découpe un script en instructions telles qu'écrites (commentaires, $$, refus BEGIN…END)
 │   │   ├── nodeArrangement.ts # aligner / répartir une sélection (rectangles absolus → coins)
@@ -948,6 +949,16 @@ confirmation production. `setMigrationApplied` marque à la main (migration
 passée par un autre outil) ou oublie la marque. Dupliquer, copier ou coller
 un bloc ne reprend pas la marque ; elle fait partie des données vivantes de
 `canvasHistory` (une exécution ne crée pas d'étape d'annulation).
+
+**Changements de schéma (`schemaChanges.ts`)** — un bloc dont le SQL
+correspond à `SCHEMA_CHANGING_STATEMENT` relance `refreshSchema({
+reportChangesSince })` avec le schéma d'avant l'exécution ; `diffSchemas`
+compare par nom (tables, colonnes avec type et `NOT NULL`, index, triggers) et
+`reportSchemaChanges` affiche un toast (`summarizeSchemaChanges`, détail
+`describeSchemaChanges`) s'il y a un écart. Pendant une chaîne
+(`isRunningBatch`), les blocs ne relisent pas le schéma : `runSequence` le fait
+une seule fois à la fin, depuis le schéma d'avant la chaîne, y compris après
+un échec (le bloc fautif a pu changer le schéma avant son erreur).
 
 **Copier / coller (`store/canvasClipboard.ts`)** — `copyNodes` prend la
 sélection (une zone emmène ses enfants, les blocs résultat restent),

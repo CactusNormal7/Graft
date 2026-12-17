@@ -156,6 +156,10 @@ function quotedList(titles: string[]): string {
   return hiddenCount > 0 ? `${shown.join(", ")} and ${hiddenCount} more block(s)` : shown.join(", ");
 }
 
+function mayChangeSchema(block: SqlNode | undefined): boolean {
+  return block !== undefined && SCHEMA_CHANGING_STATEMENT.test(block.data.sql);
+}
+
 /** Remember that the whole migration ran, on which database, and its SQL then. */
 function recordMigrationApplied(get: () => GraftState, set: Setter, blockId: string, ranAt: Date) {
   const block = findSqlBlock(get(), blockId);
@@ -194,6 +198,7 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
     const selectionStart = selection?.from ?? 0;
     const sql = expandSnippets(typedSql, get().snippets);
     const ranAt = new Date();
+    const schemaBeforeRun = get().dbSchema;
     try {
       const result = await executeSql(connection, sql, MAX_FETCH_ROWS);
       writeOutcome(get, set, id, { status: "success", result, error: null });
@@ -208,7 +213,10 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
         error: null,
       });
       if (block.data.blockType === "migration" && !selection) recordMigrationApplied(get, set, id, ranAt);
-      if (SCHEMA_CHANGING_STATEMENT.test(typedSql)) void get().refreshSchema();
+      if (SCHEMA_CHANGING_STATEMENT.test(typedSql) && !get().isRunningBatch) {
+        // A chain refreshes and reports once, at its end.
+        void get().refreshSchema({ reportChangesSince: schemaBeforeRun });
+      }
       return true;
     } catch (rejection) {
       const { message, position } = readSqlError(rejection);
@@ -266,9 +274,12 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
   const runSequence = async (ids: string[]) => {
     if (get().isRunningBatch || ids.length === 0) return;
     set({ isRunningBatch: true });
+    const schemaBeforeBatch = get().dbSchema;
+    const ranIds: string[] = [];
     setStatuses(get, set, ids, "queued");
     try {
       for (const [index, id] of ids.entries()) {
+        ranIds.push(id);
         const succeeded = await executeBlock(id);
         if (succeeded) continue;
         const skipped = ids.slice(index + 1);
@@ -280,6 +291,10 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
       }
     } finally {
       set({ isRunningBatch: false });
+      // Even a failing block may have changed the schema before its error.
+      if (ranIds.some((id) => mayChangeSchema(findSqlBlock(get(), id)))) {
+        void get().refreshSchema({ reportChangesSince: schemaBeforeBatch });
+      }
     }
   };
 

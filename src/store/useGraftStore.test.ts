@@ -13,6 +13,7 @@ let failingSql: string | null = null;
 let failure: unknown = new Error("boom");
 let sessionResets = 0;
 let isInTransaction: boolean | null = false;
+let introspectedTables: unknown[] = [];
 
 const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
   switch (command) {
@@ -25,7 +26,7 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
     case "path_exists":
       return existingDatabases.has(args!.path as string);
     case "introspect_schema":
-      return { tables: [], routines: [] };
+      return { tables: introspectedTables, routines: [] };
     case "create_project_paths":
       return { projectPath: `${args!.dir}/${args!.name}.graft`, dbPath: `${args!.dir}/${args!.name}.db` };
     case "cancel_query":
@@ -85,6 +86,7 @@ beforeEach(async () => {
   keychain.clear();
   failingSql = null;
   failure = new Error("boom");
+  introspectedTables = [];
   writeProject("/p/a.graft", "a");
   writeProject("/p/b.graft", "b");
   // Leave whatever the previous test did without being asked to confirm.
@@ -377,6 +379,23 @@ describe("migrations", () => {
 
     await store.getState().runPendingMigrations();
     expect(executedSql).toEqual(["CREATE TABLE b (id INTEGER, name TEXT);", "CREATE TABLE c (id INTEGER);"]);
+  });
+});
+
+describe("schema changes", () => {
+  it("tells once, at the end of a chain, what it changed in the schema", async () => {
+    const first = store.getState().addBlock("migration", { x: 0, y: 0 });
+    const second = store.getState().addBlock("migration", { x: 600, y: 0 });
+    store.getState().updateSql(first, "CREATE TABLE a (id INTEGER);");
+    store.getState().updateSql(second, "CREATE TABLE b (id INTEGER);");
+    introspectedTables = ["a", "b"].map((name) => ({ name, kind: "table", columns: [], foreign_keys: [] }));
+    const toastCountBefore = store.getState().toasts.length;
+
+    await store.getState().runPendingMigrations();
+    await vi.waitFor(() => expect(store.getState().dbSchema).toHaveLength(2));
+
+    const newToasts = store.getState().toasts.slice(toastCountBefore);
+    expect(newToasts.map((toast) => toast.message)).toEqual(["Schema changed: +2 tables"]);
   });
 });
 

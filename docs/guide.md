@@ -134,7 +134,10 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    (l'historique la marque « selection », sans bouton Restaurer). Le statut s'affiche dans l'en-tête : *Ready*, *Queued*, *Running*,
    *Done*, *Error*. Un `SELECT` affiche ses lignes, une autre instruction le
    nombre de lignes affectées. Les instructions qui modifient le schéma
-   rafraîchissent automatiquement l'explorateur.
+   rafraîchissent automatiquement l'explorateur, et une notification résume
+   ce qui a changé (« Schema changed: +1 table, 1 altered », avec le détail :
+   tables créées ou supprimées, colonnes ajoutées, supprimées ou retypées,
+   index et triggers). Une chaîne ou *Run all* ne le fait qu'une fois, à la fin.
 4. **En-tête du bloc** :
    - le chevron replie ou déplie le bloc ;
    - le **badge de type** (Query, Migration, Procedure, Trigger, View, Script)
