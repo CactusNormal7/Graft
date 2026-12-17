@@ -324,7 +324,8 @@ affiche toute la sidebar.
 
 ### Barre de menus
 Graft a une vraie barre de menus native : en haut de l'écran sur macOS, en haut
-de la fenêtre sur Windows.
+de la fenêtre sur Windows. Sur l'écran d'accueil, seuls *New Project…* et
+*Open…* sont actifs ; le reste est grisé jusqu'à l'ouverture d'un projet.
 
 - **File** : New Project…, Open…, Save, Import .sql or .json…, Export Page as
   SQL… / as Markdown…, Project Settings…, Close Project (et Quit sous Windows).

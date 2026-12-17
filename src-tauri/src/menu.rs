@@ -6,7 +6,7 @@
 //! frontend runs the matching action (see `src/menuCommands.ts`). The system
 //! items (copy, minimize, quit…) are handled by the OS.
 
-use tauri::menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder, SubmenuBuilder};
+use tauri::menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder, MenuItemKind, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Runtime};
 
 /// Event the frontend listens to; its payload is the item id.
@@ -83,6 +83,39 @@ const SCHEMA_DIAGRAM: Command = command("block.schema_diagram", "Draw Schema Dia
 const RESET_SESSION: Command = command("block.reset_session", "Reset Database Session", None);
 const CANCEL_QUERY: Command = command("block.cancel_query", "Cancel Running Query", None);
 const RUN_ALL: Command = command("block.run_all", "Run All Blocks", Some("CmdOrCtrl+Shift+R"));
+
+/// Commands that work without an open project; every other Graft item acts
+/// on the canvas and is greyed out on the home screen.
+const ALWAYS_AVAILABLE: [&str; 2] = [NEW_PROJECT.id, OPEN_PROJECT.id];
+
+/// Grey out (or enable again) the items that need an open project. System
+/// items (copy, minimize, quit…) are never touched.
+#[tauri::command]
+pub fn set_project_commands_enabled<R: Runtime>(
+    app: AppHandle<R>,
+    enabled: bool,
+) -> Result<(), String> {
+    let Some(menu_bar) = app.menu() else {
+        return Ok(());
+    };
+    for top_level in menu_bar.items().map_err(|error| error.to_string())? {
+        let MenuItemKind::Submenu(submenu) = top_level else {
+            continue;
+        };
+        for entry in submenu.items().map_err(|error| error.to_string())? {
+            let MenuItemKind::MenuItem(graft_item) = entry else {
+                continue;
+            };
+            if ALWAYS_AVAILABLE.contains(&graft_item.id().as_ref()) {
+                continue;
+            }
+            graft_item
+                .set_enabled(enabled)
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
 
 fn item<R: Runtime>(app: &AppHandle<R>, command: &Command) -> tauri::Result<MenuItem<R>> {
     let builder = MenuItemBuilder::with_id(command.id, command.label);

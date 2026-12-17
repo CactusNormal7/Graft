@@ -92,6 +92,7 @@ pub fn run() {
             dialogs::pick_export_file,
             dialogs::confirm_dialog,
             set_unsaved_changes,
+            menu::set_project_commands_enabled,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

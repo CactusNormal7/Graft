@@ -8,13 +8,16 @@ import { listen } from "@tauri-apps/api/event";
 import { useReactFlow } from "@xyflow/react";
 import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
 import { useNewBlockPosition } from "../canvas/useNewBlockPosition";
-import { useGraftStore } from "../store/useGraftStore";
+import { useGraftStore, type GraftState } from "../store/useGraftStore";
+import { setProjectCommandsEnabled } from "../native";
 
 const MENU_COMMAND_EVENT = "menu-command";
 const ZOOM_DURATION_MS = 150;
 const FIT_DURATION_MS = 250;
 
 type MenuCommandHandlers = Record<string, () => void>;
+
+const isCanvasShown = (state: GraftState) => state.view === "canvas" && state.projectPath !== null;
 
 /** Commands that only make sense while a project's canvas is shown. */
 const CANVAS_ONLY_PREFIXES = ["view.", "block.", "edit."];
@@ -23,6 +26,14 @@ export function MenuCommandBridge() {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
   const openSchemaDiagram = useOpenSchemaDiagram();
   const newBlockPosition = useNewBlockPosition();
+  const isProjectOpen = useGraftStore(isCanvasShown);
+
+  // Grey out what cannot run on the home screen, as native apps do.
+  useEffect(() => {
+    setProjectCommandsEnabled(isProjectOpen).catch((error) =>
+      useGraftStore.getState().notify("error", "Could not update the menu bar.", String(error)),
+    );
+  }, [isProjectOpen]);
 
   const handlersRef = useRef<MenuCommandHandlers>({});
   const store = useGraftStore.getState;
@@ -56,10 +67,8 @@ export function MenuCommandBridge() {
 
   useEffect(() => {
     const runCommand = (commandId: string) => {
-      const { view, projectPath } = useGraftStore.getState();
-      const isCanvasShown = view === "canvas" && projectPath !== null;
       const needsCanvas = CANVAS_ONLY_PREFIXES.some((prefix) => commandId.startsWith(prefix));
-      if (needsCanvas && !isCanvasShown) return;
+      if (needsCanvas && !isCanvasShown(useGraftStore.getState())) return;
       handlersRef.current[commandId]?.();
     };
 

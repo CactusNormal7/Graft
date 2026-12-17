@@ -37,3 +37,7 @@ export const confirmDialog = (title: string, message: string, okLabel: string) =
  *  close / app quit. */
 export const setUnsavedChanges = (dirty: boolean) =>
   invoke<void>("set_unsaved_changes", { dirty });
+
+/** Grey out the menu bar items that need an open project, or enable them. */
+export const setProjectCommandsEnabled = (enabled: boolean) =>
+  invoke<void>("set_project_commands_enabled", { enabled });

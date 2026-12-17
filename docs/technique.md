@@ -147,7 +147,10 @@ Graft cible une **application desktop classique**, pas un canvas plein écran :
   fenêtre). Chaque élément Graft a un identifiant (`file.save_project`,
   `view.zoom_in`, `block.run_all`…) : le choisir, ou taper son raccourci, émet
   l'évènement `menu-command`, que `MenuCommandBridge.tsx` traduit en action du
-  store ou du canvas. Les commandes de canvas sont ignorées sur l'accueil. Les
+  store ou du canvas. Sur l'accueil, `MenuCommandBridge` appelle
+  `set_project_commands_enabled(false)` : tous les éléments Graft sauf *New
+  Project* et *Open…* sont **grisés**, comme dans une app native (les éléments
+  système ne sont pas touchés) ; ils se réactivent à l'ouverture d'un projet. Les
   éléments système (copier/coller, réduire, quitter) sont pris en charge par
   l'OS ; sur macOS, Annuler/Couper/Copier/Coller/Tout sélectionner sont
   indispensables pour que ces raccourcis fonctionnent dans WKWebView, alors que
@@ -570,6 +573,7 @@ la base.
 | `pick_export_file` | `(title, default_name, filter_name, extension: String) -> Result<Option<String>, String>` | dialogue d'export (`.sql`, `.md`) ; **accorde l'écriture** du chemin choisi |
 | `confirm_dialog` | `(title, message, ok_label) -> Result<bool, String>` | confirmation native OK/Annuler |
 | `set_unsaved_changes` | `(dirty: bool)` | reflète l'état « non sauvegardé » pour la garde fermeture/quit |
+| `set_project_commands_enabled` | `(enabled: bool)` | grise (ou réactive) les éléments de menu qui demandent un projet ouvert |
 | `default_project_dir` | `() -> Result<String, String>` | dossier projet par défaut `<Documents\|Home>/Graft` (créé) |
 | `create_project_paths` | `(dir, name) -> Result<{projectPath, dbPath}, String>` | valide le nom, refuse un projet existant, dérive `.graft`/`.db` (join cross-platform) |
 | `path_exists` | `(path: String) -> bool` | indique seulement si un **fichier** existe (jamais son contenu) : base déplacée/supprimée, projet récent disparu |
@@ -1120,5 +1124,3 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   paramètres ne s'éditent pas encore dans un gestionnaire dédié.
 - Les liens ont désormais une sémantique d'exécution (`flow`, chaînes) ; la
   granularité des blocs reste une question ouverte.
-- Les éléments de la barre de menus ne sont pas encore grisés selon le contexte
-  (ex. *Save* sur l'accueil) : la commande est simplement sans effet.
