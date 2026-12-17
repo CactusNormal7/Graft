@@ -214,6 +214,29 @@ describe("running a zone", () => {
   });
 });
 
+describe("moving a block to another page", () => {
+  it("takes the block and its result block, and drops links to blocks left behind", async () => {
+    const firstPageId = store.getState().activePageId;
+    store.getState().addPage();
+    const secondPageId = store.getState().activePageId;
+    store.getState().switchPage(firstPageId);
+    const staying = store.getState().addBlock("query");
+    const moving = store.getState().addBlock("query");
+    store.getState().connectBlocks({ source: staying, target: moving, sourceHandle: null, targetHandle: null });
+    store.getState().setResultInSeparateBlock(moving, true);
+    await store.getState().runBlock(moving);
+
+    store.getState().moveBlockToPage(moving, secondPageId);
+
+    const state = store.getState();
+    expect(state.nodes.map((node) => node.id)).toEqual([staying]);
+    expect(state.edges).toEqual([]);
+    const secondPage = state.pages.find((page) => page.id === secondPageId)!;
+    expect(secondPage.nodes.map((node) => node.type).sort()).toEqual(["resultBlock", "sqlBlock"]);
+    expect(secondPage.edges.map((edge) => edge.data?.kind)).toEqual(["result"]);
+  });
+});
+
 describe("placing new nodes", () => {
   it("never drops a new block or note on top of another", () => {
     const spot = { x: 400, y: 300 };

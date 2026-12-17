@@ -6,7 +6,17 @@
 import { makeLinkId } from "../../domain/links";
 import { TABLE_NODE_WIDTH, layoutSchemaDiagram } from "../../domain/schemaDiagram";
 import type { SliceCreator } from "../graftState";
-import { createId, isResultNode, isSqlNode, type AnyNode, type Page, type TableNode } from "../canvasModel";
+import {
+  absolutePosition,
+  createId,
+  findClearSpot,
+  isResultNode,
+  isSqlNode,
+  nodeSize,
+  type AnyNode,
+  type Page,
+  type TableNode,
+} from "../canvasModel";
 import { pagesWithActiveCommitted } from "../projectSnapshot";
 import { countMatches, replaceMatches, type TextQuery } from "../../domain/textReplace";
 
@@ -20,6 +30,9 @@ export interface PagesSlice {
   switchPage: (id: string) => void;
   /** A new page drawing every table of the database, joined by its foreign keys. */
   openSchemaDiagram: () => void;
+  /** Move a block of the active page, with its result block, to another page.
+   *  Its links to blocks left behind are removed: links stay within a page. */
+  moveBlockToPage: (blockId: string, pageId: string) => void;
   /** Replace `query` in the SQL of every block of every page. */
   replaceInAllBlocks: (query: TextQuery, replacement: string) => BlockMatchCount;
 }
@@ -134,6 +147,51 @@ export const createPagesSlice: SliceCreator<PagesSlice> = (set, get) => {
       const pages = pagesWithActiveCommitted(state);
       const target = pages.find((page) => page.id === id);
       if (target) openPage(pages, target);
+    },
+
+    moveBlockToPage: (blockId, pageId) => {
+      const state = get();
+      const block = state.nodes.find((node) => node.id === blockId);
+      const targetPage = state.pages.find((page) => page.id === pageId);
+      if (!block || !isSqlNode(block) || !targetPage || pageId === state.activePageId) return;
+
+      const resultBlock = state.nodes.find((node) => node.id === block.data.linkedResultId);
+      const movingIds = new Set([block.id, ...(resultBlock ? [resultBlock.id] : [])]);
+      const blockPosition = absolutePosition(block, state.nodes);
+      const landing = findClearSpot(blockPosition, nodeSize(block), targetPage.nodes);
+      const shift = { x: landing.x - blockPosition.x, y: landing.y - blockPosition.y };
+      // Zones stay on their page: moved nodes become top-level, at the same place.
+      const movedNodes = state.nodes
+        .filter((node) => movingIds.has(node.id))
+        .map((node) => {
+          const position = absolutePosition(node, state.nodes);
+          return {
+            ...node,
+            parentId: undefined,
+            selected: false,
+            position: { x: position.x + shift.x, y: position.y + shift.y },
+          } as AnyNode;
+        });
+      const isInternalLink = (edge: { source: string; target: string }) =>
+        movingIds.has(edge.source) && movingIds.has(edge.target);
+      const touchesMovedNode = (edge: { source: string; target: string }) =>
+        movingIds.has(edge.source) || movingIds.has(edge.target);
+
+      set({
+        nodes: state.nodes.filter((node) => !movingIds.has(node.id)),
+        edges: state.edges.filter((edge) => !touchesMovedNode(edge)),
+        focusedBlockId: state.focusedBlockId && movingIds.has(state.focusedBlockId) ? null : state.focusedBlockId,
+        pages: state.pages.map((page) =>
+          page.id === pageId
+            ? {
+                ...page,
+                nodes: [...page.nodes, ...movedNodes],
+                edges: [...page.edges, ...state.edges.filter(isInternalLink)],
+              }
+            : page,
+        ),
+      });
+      state.notify("success", `Moved "${block.data.title}" to ${targetPage.name}.`);
     },
 
     replaceInAllBlocks: (query, replacement) => {

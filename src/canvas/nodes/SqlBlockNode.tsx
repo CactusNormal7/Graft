@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { NodeResizer, useReactFlow, type NodeProps } from "@xyflow/react";
 import {
+  FileOutput,
   ArrowDownToLine,
   ChevronDown,
   ChevronRight,
@@ -113,6 +114,15 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const runFromEditor = (selection?: TextRange) => void actions().runBlock(id, selection);
   const runChain = () => void actions().runChain(id);
 
+  // Read when the menu renders (opening it re-renders): pages rarely change.
+  const otherPages = actions().pages.filter((page) => page.id !== actions().activePageId);
+  const moveToPageActions: MenuAction[] = otherPages.map((page) => ({
+    label: `Move to ${page.name}`,
+    icon: <FileOutput size={MENU_ICON_SIZE} />,
+    hint: "Links to blocks on this page are removed",
+    onClick: () => actions().moveBlockToPage(id, page.id),
+  }));
+
   const blockMenu: MenuAction[] = [
     { label: "Run", icon: <Play size={MENU_ICON_SIZE} />, shortcut: shortcutLabel("Mod+Enter"), onClick: run },
     {
@@ -146,6 +156,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
     { label: "Rename", icon: <Pencil size={MENU_ICON_SIZE} />, onClick: title.startEditing },
     { label: "Tags…", icon: <Tag size={MENU_ICON_SIZE} />, onClick: () => setTagsOpen(true) },
     { label: "Duplicate", icon: <Copy size={MENU_ICON_SIZE} />, onClick: () => actions().duplicateBlock(id) },
+    ...moveToPageActions,
     {
       label: isCollapsed ? "Expand" : "Collapse",
       icon: isCollapsed ? <ChevronDown size={MENU_ICON_SIZE} /> : <ChevronRight size={MENU_ICON_SIZE} />,

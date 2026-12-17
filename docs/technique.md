@@ -924,6 +924,15 @@ lien d'exécution vers une table).
   reçoit les tables comme sources). Un lien partant d'une table ne propose pas
   *Turn into an execution link*, et un lien `reference` n'a pas de menu.
 
+### Déplacer un bloc vers une autre page
+
+`pagesSlice.moveBlockToPage(blockId, pageId)` (menu du bloc → *Move to
+<page>*) retire le bloc et son bloc résultat lié de la page active et les ajoute
+à la page cible, en position absolue (ils quittent leur zone, qui reste sur sa
+page), décalés par `findClearSpot` pour ne rien recouvrir. Le lien `result`
+entre eux suit ; les autres liens qui les touchent sont supprimés, un lien ne
+traversant jamais deux pages.
+
 ### Notes (`note`)
 
 Un nœud `note` (`NoteNode.tsx`, data `NoteBlockData { text }`, 280 × 180 par

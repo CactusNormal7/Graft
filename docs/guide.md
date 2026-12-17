@@ -135,6 +135,9 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      *Explain plan*, *Format SQL*, *Tags…*,
      *Show result in a separate block*, génération d'INSERT, Delete. Le même
      menu s'ouvre au **clic droit** sur le bloc.
+   - **Move to <page>** (quand le projet a plusieurs pages) déplace le bloc, et
+     son bloc résultat, vers cette page ; ses liens avec les blocs restés sur
+     la page d'origine sont retirés, car un lien relie deux blocs d'une même page.
    - **Run history…** liste les exécutions du bloc depuis l'ouverture du projet
      (20 dernières) : heure, résultat (lignes, durée ou erreur) et SQL exécuté.
      *Restore SQL* remet une ancienne version dans le bloc. L'historique n'est
