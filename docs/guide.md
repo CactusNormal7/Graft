@@ -184,8 +184,10 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      lignes récupérées (5 000 au plus) sont incluses, Graft le signale.
    - **Clic droit sur une cellule** : copier la valeur, la ligne (JSON, TSV,
      INSERT), une clause `WHERE`, un modèle `UPDATE`… et des actions qui
-     **créent un bloc** pré-rempli : *Set NULL → new block*, *Duplicate row →
-     new block*, *Delete row → new block*.
+     **créent un bloc** pré-rempli : *Edit value → new block* (la cellule
+     devient un champ ; Entrée ouvre l'`UPDATE` correspondant, Échap annule),
+     *Set NULL → new block*, *Duplicate row → new block*, *Delete row → new
+     block*.
 
      Ces actions de modification ne s'activent que si le résultat correspond
      **sans ambiguïté à une seule table** et **contient sa clé primaire**

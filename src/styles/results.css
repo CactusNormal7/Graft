@@ -90,6 +90,20 @@
 .result-table td.is-number { color: var(--data-number-text); }
 .result-table td.is-null em { color: var(--data-null-text); font-style: italic; }
 
+/* A cell being edited: the field takes the cell's place without resizing the row. */
+.result-table td.result-table__editing { padding: 0; }
+.result-table__cell-input {
+  width: 100%;
+  min-width: 120px;
+  padding: 3px 5px;
+  font: inherit;
+  color: var(--text);
+  background: var(--editor-bg);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
 .result-table th.result-table__rownum,
 .result-table td.result-table__rownum {
   color: var(--muted-2);

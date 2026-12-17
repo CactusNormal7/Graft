@@ -113,6 +113,13 @@ export function updateCellSql(
   );
 }
 
+/** The value typed in a result cell: a number stays a number when the text
+ *  still reads as one, anything else is text (the database converts it). */
+export function editedCellValue(text: string, original: Cell): Cell {
+  const isNumeric = text.trim() !== "" && Number.isFinite(Number(text));
+  return typeof original === "number" && isNumeric ? Number(text) : text;
+}
+
 export function deleteRowSql(target: RowTarget, row: Cell[], columns: string[]): string {
   return (
     REVIEW +

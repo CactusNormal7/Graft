@@ -930,11 +930,14 @@ vues système (`pg_stat_activity`, `pg_blocking_pids`, `pg_stat_user_*`,
 — activé dans le SQLite embarqué de `libsqlite3-sys`). Vérifiées sur
 PostgreSQL 16, MariaDB 10.11 et SQLite.
 
-**Actions par ligne (`rowSql.ts`)** — les entrées « Set NULL / Open row /
-Duplicate row / Delete row » du menu contextuel **génèrent du SQL dans un
+**Actions par ligne (`rowSql.ts`)** — les entrées « Edit value / Set NULL /
+Open row / Duplicate row / Delete row » du menu contextuel **génèrent du SQL dans un
 nouveau bloc `script`** (`store.openSqlBlock`) au lieu de modifier la base
 directement : pour une audience DBA, une écriture se relit avant d'être
-exécutée. `resolveRowTarget(columns, dbSchema)` n'accepte une cible que si
+exécutée. *Edit value* remplace la cellule par un champ (`CellEditor`, état
+`editedCell` de `ResultTable`, effacé quand les colonnes changent) ;
+`editedCellValue` garde un nombre en nombre si le texte en est un, sinon le
+littéral est une chaîne échappée (`sqlLiteral`) que la base convertit. `resolveRowTarget(columns, dbSchema)` n'accepte une cible que si
 elle est sûre : pas de nom de colonne dupliqué, **toutes** les colonnes du
 résultat appartiennent à une seule table (vues exclues ; à égalité, la table
 ayant exactement ces colonnes, sinon refus « ambiguë »), table avec clé

@@ -29,6 +29,7 @@ import {
 import {
   deleteRowSql,
   duplicateRowSql,
+  editedCellValue,
   isKeyColumn,
   resolveRowTarget,
   rowKeyCondition,
@@ -67,6 +68,14 @@ interface ActionEnv {
   target: RowTargetResult;
   /** Open generated SQL in a new block. */
   openSql: (title: string, sql: string) => void;
+  /** Turn the cell into a field; submitting it opens the UPDATE in a new block. */
+  editCell: (ctx: CellCtx) => void;
+}
+
+/** The result cell being edited, by its place in the displayed rows. */
+interface EditedCell {
+  rowIndex: number;
+  colIndex: number;
 }
 
 /** Default rows (or JSON items) shown per page. */
@@ -94,10 +103,20 @@ export const ResultTable = memo(function ResultTable({
     () => resolveRowTarget(result.columns, dbSchema, dialect),
     [result.columns, dbSchema, dialect],
   );
+  const [editedCell, setEditedCell] = useState<CellCtx | null>(null);
   const env: ActionEnv = {
     dialect,
     target,
     openSql: (title, sql) => openSqlBlock({ title, sql, blockType: "script" }),
+    editCell: setEditedCell,
+  };
+
+  const submitCellEdit = (text: string) => {
+    if (!editedCell || !target.ok) return;
+    const { row, columns, colIndex, col, value } = editedCell;
+    setEditedCell(null);
+    const sql = updateCellSql(target.target, row, columns, colIndex, editedCellValue(text, value));
+    env.openSql(`Edit ${col} — ${target.target.table}`, sql);
   };
 
   const [page, setPage] = useState(0);
@@ -110,6 +129,7 @@ export const ResultTable = memo(function ResultTable({
   useEffect(() => {
     setSort(null);
     setFilterText("");
+    setEditedCell(null);
   }, [columnsKey]);
 
   // Detect + group once per result. This keeps row *references* only — no
@@ -199,6 +219,9 @@ export const ResultTable = memo(function ResultTable({
         onSortColumn={(columnIndex) => setSort((current) => nextSort(current, columnIndex))}
         onCellContextMenu={openCellMenu}
         onRowContextMenu={openRowMenu}
+        editedCell={editedCell}
+        onSubmitCellEdit={submitCellEdit}
+        onCancelCellEdit={() => setEditedCell(null)}
       />
     );
   })();
@@ -295,6 +318,9 @@ function TableView({
   onSortColumn,
   onCellContextMenu,
   onRowContextMenu,
+  editedCell,
+  onSubmitCellEdit,
+  onCancelCellEdit,
 }: {
   result: QueryResult;
   rowOffset: number;
@@ -302,6 +328,9 @@ function TableView({
   onSortColumn: (columnIndex: number) => void;
   onCellContextMenu: (e: React.MouseEvent, ctx: CellCtx) => void;
   onRowContextMenu: (e: React.MouseEvent, ctx: RowCtx) => void;
+  editedCell: EditedCell | null;
+  onSubmitCellEdit: (text: string) => void;
+  onCancelCellEdit: () => void;
 }) {
   return (
     <table className="result-table">
@@ -345,22 +374,26 @@ function TableView({
               >
                 {abs + 1}
               </td>
-              {row.map((cell, j) => (
-                <CellTd
-                  key={j}
-                  value={cell}
-                  onContextMenu={(e) =>
-                    onCellContextMenu(e, {
-                      col: result.columns[j],
-                      colIndex: j,
-                      value: cell,
-                      rowIndex: abs,
-                      row,
-                      columns: result.columns,
-                    })
-                  }
-                />
-              ))}
+              {row.map((cell, j) =>
+                editedCell?.rowIndex === abs && editedCell.colIndex === j ? (
+                  <CellEditor key={j} value={cell} onSubmit={onSubmitCellEdit} onCancel={onCancelCellEdit} />
+                ) : (
+                  <CellTd
+                    key={j}
+                    value={cell}
+                    onContextMenu={(e) =>
+                      onCellContextMenu(e, {
+                        col: result.columns[j],
+                        colIndex: j,
+                        value: cell,
+                        rowIndex: abs,
+                        row,
+                        columns: result.columns,
+                      })
+                    }
+                  />
+                ),
+              )}
             </tr>
           );
         })}
@@ -393,6 +426,42 @@ function CellTd({
       onDoubleClick={() => copy(text)}
     >
       {text}
+    </td>
+  );
+}
+
+/** Enter opens the UPDATE in a new block; Escape or leaving the field
+ *  changes nothing. */
+function CellEditor({
+  value,
+  onSubmit,
+  onCancel,
+}: {
+  value: Cell;
+  onSubmit: (text: string) => void;
+  onCancel: () => void;
+}) {
+  const [text, setText] = useState(value === null ? "" : String(value));
+  return (
+    <td className="result-table__editing">
+      <input
+        autoFocus
+        className="result-table__cell-input nodrag"
+        value={text}
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => setText(event.target.value)}
+        onBlur={onCancel}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            onSubmit(text);
+          }
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            onCancel();
+          }
+        }}
+      />
     </td>
   );
 }
@@ -455,6 +524,19 @@ function rowAction(
   };
 }
 
+const EDIT_CELL_LABEL = "Edit value → new block";
+
+/** Edit the cell in place; the change is an UPDATE to review, never applied directly. */
+function editCellAction(ctx: CellCtx, env: ActionEnv, isKey: boolean): MenuAction {
+  if (!env.target.ok) return { label: EDIT_CELL_LABEL, disabled: true, hint: env.target.reason };
+  if (isKey) return { label: EDIT_CELL_LABEL, disabled: true, hint: "A primary-key column can't be edited here." };
+  return {
+    label: EDIT_CELL_LABEL,
+    hint: "Generates the UPDATE in a new block, to review and run",
+    onClick: () => env.editCell(ctx),
+  };
+}
+
 function cellActions(ctx: CellCtx, env: ActionEnv): MenuAction[] {
   const { col, colIndex, value, row, columns } = ctx;
   const where = sqlEquals(col, value, env.dialect);
@@ -496,6 +578,7 @@ function cellActions(ctx: CellCtx, env: ActionEnv): MenuAction[] {
           title: `Set ${col} NULL — ${t.table}`,
           sql: updateCellSql(t, row, columns, colIndex, null),
         })),
+    editCellAction(ctx, env, isKey),
     rowAction(env, "Open row in new block", (t) => ({
       title: `Row — ${t.table}`,
       sql: selectRowSql(t, row, columns),

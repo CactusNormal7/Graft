@@ -5,6 +5,7 @@ import {
   resolveRowTarget,
   selectRowSql,
   updateCellSql,
+  editedCellValue,
   type RowTarget,
 } from "./rowSql";
 import { col, table, usersReviews } from "../test/schema";
@@ -94,5 +95,15 @@ describe("row statements", () => {
 
   it("matches a NULL key with IS NULL", () => {
     expect(selectRowSql(t, [null, "x"], columns)).toBe(`SELECT * FROM "users" WHERE "id" IS NULL;`);
+  });
+});
+
+describe("editedCellValue", () => {
+  it("keeps a number a number, and everything else text", () => {
+    expect(editedCellValue("42.5", 7)).toBe(42.5);
+    expect(editedCellValue("n/a", 7)).toBe("n/a");
+    expect(editedCellValue("", 7)).toBe("");
+    expect(editedCellValue("42", "old text")).toBe("42");
+    expect(editedCellValue("Ada", null)).toBe("Ada");
   });
 });
