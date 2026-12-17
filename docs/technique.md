@@ -59,8 +59,15 @@ l'utilisateur, `detachCredentialIfRetargeted` retire le `credentialId` : un
 nouveau mot de passe ne peut pas écraser celui des autres projets. Oublier une
 entrée (✕) ne supprime pas son mot de passe, que des projets utilisent encore.
 
-Reste à faire pour l'ambition « complète » : les schémas PostgreSQL hors
-`search_path`.
+**Schémas PostgreSQL** : l'introspection couvre **tous les schémas
+utilisateur** (hors `pg_catalog`, `information_schema`, `pg_toast*`,
+`pg_temp_*`). `TableInfo.name` est le nom à écrire en SQL : nu si le
+`search_path` trouve la relation (`pg_table_is_visible`), `schema.table`
+sinon ; `TableInfo.schema` donne son schéma. Le SQL généré passe par
+`quoteTableName(name, dialect)` (`sqlFormat.ts`), qui cite chaque partie
+(`"archive"."orders"`) sur PostgreSQL uniquement : SQLite et MySQL ne listent
+que des noms nus, un point y fait partie du nom. Limite assumée : un schéma
+PostgreSQL dont le nom contient un point serait mal cité.
 
 **Session partagée** (`db/session.rs`) : les blocs d'un projet s'exécutent sur
 **une seule connexion gardée ouverte**, comme une console SQL. Un `SET`, une
@@ -442,8 +449,11 @@ la base.
   commande `introspect_schema`. Rafraîchi à la **création/ouverture** d'un projet
   et après un statement **DDL** réussi (`CREATE`/`ALTER`/`DROP`). Passé tel quel à
   `@codemirror/lang-sql` comme `schema` **et** rendu dans la sidebar
-  (`Sidebar.tsx`) : arbre tables → colonnes, recherche (filtre sur noms de
-  tables + colonnes), bouton **↻** de rafraîchissement manuel.
+  (`Sidebar.tsx`) : arbre (schémas →) tables → colonnes et index, recherche
+  (filtre sur noms de tables + colonnes), bouton **↻** de rafraîchissement
+  manuel. Le regroupement par schéma (`src/domain/schemaTree.ts`) n'apparaît
+  que s'il y a plus d'un schéma ; ceux du `search_path` viennent en premier et
+  sont dépliés, les autres repliés.
 - Le nœud (`SqlBlockNode`) expose aussi **titre éditable** (double-clic),
   **dupliquer** (⧉), **supprimer** (✕) et **▶ Run** — le run est aussi
   déclenché par `Mod-Enter`.
@@ -453,7 +463,7 @@ la base.
 | Commande | Signature | Rôle |
 |----------|-----------|------|
 | `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, String>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) |
-| `introspect_schema` | `(connection: ConnectionConfig) -> Result<Vec<TableInfo>, String>` | tables/vues, colonnes (type, notnull, pk, `generated`) et **clés étrangères** ; PostgreSQL : schémas du `search_path` ; MySQL : `DATABASE()` |
+| `introspect_schema` | `(connection: ConnectionConfig) -> Result<Vec<TableInfo>, String>` | tables/vues, colonnes (type, notnull, pk, `generated`), **clés étrangères** et **index** (colonnes ou expression, unique, primaire) ; PostgreSQL : tous les schémas utilisateur, `schema` renseigné ; MySQL : `DATABASE()` |
 | `reset_session` | `() -> Result<(), String>` | ferme la session partagée par les blocs (transaction en cours annulée) |
 | `test_connection` | `(connection: ConnectionConfig, password: Option<String>) -> Result<String, String>` | vérifie une connexion avant de l'enregistrer ; renvoie la version du serveur |
 | `save_password` / `delete_password` / `has_password` | `(credential_id, …)` | mot de passe d'une connexion dans le trousseau du système (jamais relu par le webview) |
@@ -907,8 +917,9 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   tables/colonnes, double-clic pour insérer au curseur), actions par bloc
   (renommer, dupliquer, supprimer), table de résultats numérotée avec copie
   cellule au double-clic.
-- **SQLite, PostgreSQL et MySQL** sont branchés. PostgreSQL : seuls les schémas
-  du `search_path` sont introspectés (noms de tables non qualifiés).
+- **SQLite, PostgreSQL et MySQL** sont branchés. PostgreSQL : tous les schémas
+  utilisateur sont introspectés (tables hors `search_path` qualifiées). Les
+  routines (fonctions, procédures) et triggers ne sont pas encore listés.
 - Une seule session à la fois, exécutions sérialisées : pas encore d'annulation
   d'une requête longue en cours.
 - Pas encore de **gestionnaire de connexions** nommées partagées entre projets :

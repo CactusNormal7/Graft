@@ -140,12 +140,28 @@ export interface ForeignKey {
   to_column: string;
 }
 
+/** An index; `columns` holds column names, or an expression as the engine
+ *  prints it ("(expression)" when it does not). */
+export interface IndexInfo {
+  name: string;
+  columns: string[];
+  unique: boolean;
+  /** Backs the primary key. */
+  primary: boolean;
+}
+
 /** A table or view with the metadata the relation-aware features need. */
 export interface TableInfo {
+  /** The name to write in SQL: bare, or `schema.table` for a PostgreSQL
+   *  relation outside the search_path. */
   name: string;
+  /** PostgreSQL schema holding it; absent for SQLite and MySQL. */
+  schema?: string;
   kind: string;
   columns: ColumnInfo[];
   foreign_keys: ForeignKey[];
+  /** Absent from schemas cached before indexes were introspected. */
+  indexes?: IndexInfo[];
 }
 
 /**

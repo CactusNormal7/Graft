@@ -11,7 +11,7 @@
  */
 import type { DbSchema, ForeignKey, QueryResult, TableInfo } from "../types";
 import type { DbEngine } from "./connections";
-import { insertSql, quoteIdent, sqlLiteral, type SqlValue } from "./sqlFormat";
+import { insertSql, quoteIdent, quoteTableName, sqlLiteral, type SqlValue } from "./sqlFormat";
 import { buildNestedGroups, detectNestedShape } from "./resultShape";
 
 export interface InsertScript {
@@ -114,7 +114,7 @@ function insertStatement(
  * there the key itself gives the insertion order (serial / AUTO_INCREMENT).
  */
 function lastInsertedKey(table: string, column: string | null, dialect: DbEngine): RawValue {
-  const tableName = quoteIdent(table, dialect);
+  const tableName = quoteTableName(table, dialect);
   if (dialect === "sqlite") {
     const col = column ? quoteIdent(column, dialect) : "rowid";
     return raw(`(SELECT ${col} FROM ${tableName} ORDER BY rowid DESC LIMIT 1)`);

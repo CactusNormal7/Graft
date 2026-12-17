@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import type { ChartConfig, QueryResult, ResultView } from "../../types";
 import type { DbEngine } from "../../domain/connections";
-import { quoteIdent, sqlEquals, sqlLiteral } from "../../domain/sqlFormat";
+import { quoteIdent, quoteTableName, sqlEquals, sqlLiteral } from "../../domain/sqlFormat";
 import { sqlDialectOf } from "../../store/projectSnapshot";
 import { useGraftStore } from "../../store/useGraftStore";
 import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
@@ -368,7 +368,7 @@ function rowAsInsert(row: Cell[], columns: string[], table: string, dialect: DbE
 
 /** Quoted target table name, or a placeholder to fill in by hand. */
 function tableOrPlaceholder(env: ActionEnv): string {
-  return env.target.ok ? quoteIdent(env.target.target.table, env.dialect) : "«table»";
+  return env.target.ok ? quoteTableName(env.target.target.table, env.dialect) : "«table»";
 }
 
 /** A "→ new block" row action, disabled (with the reason) without a target. */

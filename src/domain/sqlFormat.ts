@@ -12,6 +12,16 @@ export function quoteIdent(name: string, dialect: DbEngine): string {
   return `"${name.replace(/"/g, '""')}"`;
 }
 
+/** Quote a table name as introspected. On PostgreSQL a relation outside the
+ *  search_path is named `schema.table`: each part is quoted on its own. */
+export function quoteTableName(name: string, dialect: DbEngine): string {
+  const schemaSeparator = name.indexOf(".");
+  if (dialect !== "postgres" || schemaSeparator < 0) return quoteIdent(name, dialect);
+  const schema = name.slice(0, schemaSeparator);
+  const table = name.slice(schemaSeparator + 1);
+  return `${quoteIdent(schema, dialect)}.${quoteIdent(table, dialect)}`;
+}
+
 /** Render a value as a SQL literal. Single quotes are doubled everywhere;
  *  MySQL also treats backslashes as escapes inside strings by default. */
 export function sqlLiteral(value: SqlValue, dialect: DbEngine): string {
@@ -37,17 +47,10 @@ export function sqlEquals(ident: string, value: SqlValue, dialect: DbEngine): st
 /** `INSERT INTO table (columns) VALUES (values);` where `values` are already
  *  rendered SQL. With no column, inserts a row of defaults; MySQL has no
  *  `DEFAULT VALUES` clause and spells it `() VALUES ()`. */
-export function insertSql(
-  table: string,
-  columns: string[],
-  renderedValues: string[],
-  dialect: DbEngine,
-): string {
-  const target = quoteIdent(table, dialect);
+export function insertSql(table: string, columns: string[], renderedValues: string[], dialect: DbEngine): string {
+  const target = quoteTableName(table, dialect);
   if (columns.length === 0) {
-    return dialect === "mysql"
-      ? `INSERT INTO ${target} () VALUES ();`
-      : `INSERT INTO ${target} DEFAULT VALUES;`;
+    return dialect === "mysql" ? `INSERT INTO ${target} () VALUES ();` : `INSERT INTO ${target} DEFAULT VALUES;`;
   }
   const columnList = columns.map((column) => quoteIdent(column, dialect)).join(", ");
   return `INSERT INTO ${target} (${columnList}) VALUES (${renderedValues.join(", ")});`;

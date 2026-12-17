@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { insertSql, quoteIdent, sqlEquals, sqlLiteral } from "./sqlFormat";
+import { insertSql, quoteIdent, quoteTableName, sqlEquals, sqlLiteral } from "./sqlFormat";
 import { basename } from "./paths";
 
 describe("sqlFormat", () => {
@@ -27,6 +27,13 @@ describe("sqlFormat", () => {
     expect(sqlLiteral("C:\\tmp", "postgres")).toBe("'C:\\tmp'");
     expect(insertSql("t", ["a"], ["1"], "postgres")).toBe('INSERT INTO "t" ("a") VALUES (1);');
     expect(insertSql("t", [], [], "postgres")).toBe('INSERT INTO "t" DEFAULT VALUES;');
+  });
+
+  it("quotes each part of a PostgreSQL table outside the search_path", () => {
+    expect(quoteTableName("archive.orders", "postgres")).toBe('"archive"."orders"');
+    expect(insertSql("archive.orders", [], [], "postgres")).toBe('INSERT INTO "archive"."orders" DEFAULT VALUES;');
+    // SQLite and MySQL list only bare names: a dot is part of the name.
+    expect(quoteTableName("odd.name", "sqlite")).toBe('"odd.name"');
   });
 });
 

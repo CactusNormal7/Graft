@@ -1,6 +1,20 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { ChevronDown, ChevronRight, Eye, KeyRound, Link, RefreshCw, Search, Star, Table2, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Eye,
+  KeyRound,
+  Layers,
+  Link,
+  ListTree,
+  RefreshCw,
+  Search,
+  Star,
+  Table2,
+  Trash2,
+} from "lucide-react";
+import { describeIndexKind, groupTablesBySchema, shortTableName, type SchemaGroup } from "../domain/schemaTree";
 import { useGraftStore, type SqlNode } from "../store/useGraftStore";
 import { isSqlNode } from "../store/canvasModel";
 import { confirmDialog } from "../native";
@@ -52,7 +66,7 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
       >
         {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         <Icon size={ICON_SIZE} className="schema-table__icon" />
-        <span className="schema-table__name">{table.name}</span>
+        <span className="schema-table__name">{shortTableName(table)}</span>
         <span className="schema-table__count">{table.columns.length}</span>
       </div>
       {isExpanded && (
@@ -79,8 +93,36 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
               <span className="schema-column__type">{column.data_type.toLowerCase()}</span>
             </li>
           ))}
+          {table.indexes?.map((index) => (
+            <li
+              key={index.name}
+              className="schema-column schema-index"
+              title={`${index.name} (${describeIndexKind(index)})`}
+            >
+              <span className="schema-column__marker">
+                <ListTree size={11} />
+              </span>
+              <span className="schema-column__name">{index.columns.join(", ")}</span>
+              <span className="schema-column__type">{describeIndexKind(index)}</span>
+            </li>
+          ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+function SchemaHeader({ group, isOpen, onToggle }: { group: SchemaGroup; isOpen: boolean; onToggle: () => void }) {
+  return (
+    <div
+      className="schema-table__row schema-group"
+      onClick={onToggle}
+      title={group.isOnSearchPath ? "On the search_path: tables are written without the schema" : undefined}
+    >
+      {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+      <Layers size={ICON_SIZE} className="schema-group__icon" />
+      <span className="schema-table__name">{group.schema}</span>
+      <span className="schema-table__count">{group.tables.length}</span>
     </div>
   );
 }
@@ -97,21 +139,25 @@ export function Sidebar() {
 
   const [query, setQuery] = useState("");
   const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({});
+  const [openSchemas, setOpenSchemas] = useState<Record<string, boolean>>({});
   const blocks = useMemo(() => nodes.filter(isSqlNode), [nodes]);
 
   const normalizedQuery = query.trim().toLowerCase();
   const visibleTables = useMemo(
     () =>
-      [...dbSchema]
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .filter(
-          (table) =>
-            !normalizedQuery ||
-            table.name.toLowerCase().includes(normalizedQuery) ||
-            table.columns.some((column) => column.name.toLowerCase().includes(normalizedQuery)),
-        ),
+      dbSchema.filter(
+        (table) =>
+          !normalizedQuery ||
+          table.name.toLowerCase().includes(normalizedQuery) ||
+          table.columns.some((column) => column.name.toLowerCase().includes(normalizedQuery)),
+      ),
     [dbSchema, normalizedQuery],
   );
+  const schemaGroups = useMemo(() => groupTablesBySchema(visibleTables), [visibleTables]);
+  // A single schema (or none, on SQLite and MySQL) needs no header.
+  const hasSchemaHeaders = schemaGroups.length > 1;
+  const isSchemaOpen = (group: SchemaGroup) =>
+    normalizedQuery !== "" || (openSchemas[group.schema ?? ""] ?? group.isOnSearchPath);
   const isTableExpanded = (table: TableInfo) =>
     expandedTables[table.name] ??
     (normalizedQuery !== "" && table.columns.some((column) => column.name.toLowerCase().includes(normalizedQuery)));
@@ -156,13 +202,32 @@ export function Sidebar() {
           {dbSchema.length > 0 && visibleTables.length === 0 && (
             <p className="sidebar__empty">No match for “{query}”.</p>
           )}
-          {visibleTables.map((table) => (
-            <TableRow
-              key={table.name}
-              table={table}
-              isExpanded={isTableExpanded(table)}
-              onToggle={() => setExpandedTables((current) => ({ ...current, [table.name]: !isTableExpanded(table) }))}
-            />
+          {schemaGroups.map((group) => (
+            <div key={group.schema ?? ""}>
+              {hasSchemaHeaders && (
+                <SchemaHeader
+                  group={group}
+                  isOpen={isSchemaOpen(group)}
+                  onToggle={() =>
+                    setOpenSchemas((current) => ({ ...current, [group.schema ?? ""]: !isSchemaOpen(group) }))
+                  }
+                />
+              )}
+              {(!hasSchemaHeaders || isSchemaOpen(group)) && (
+                <div className={hasSchemaHeaders ? "schema-group__tables" : undefined}>
+                  {group.tables.map((table) => (
+                    <TableRow
+                      key={table.name}
+                      table={table}
+                      isExpanded={isTableExpanded(table)}
+                      onToggle={() =>
+                        setExpandedTables((current) => ({ ...current, [table.name]: !isTableExpanded(table) }))
+                      }
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
           ))}
         </SidebarSection>
 
@@ -176,7 +241,9 @@ export function Sidebar() {
               className="sidebar-item"
               title={focusedBlockId ? "Double-click to insert the reference" : "Double-click to open as a block"}
               onDoubleClick={() =>
-                focusedBlockId ? actions().insertSnippetReference(snippet.id) : actions().addBlockFromSnippet(snippet.id)
+                focusedBlockId
+                  ? actions().insertSnippetReference(snippet.id)
+                  : actions().addBlockFromSnippet(snippet.id)
               }
             >
               <Star size={12} className="sidebar-item__icon is-favorite" />

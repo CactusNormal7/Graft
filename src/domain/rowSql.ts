@@ -12,7 +12,7 @@
  */
 import type { DbSchema, TableInfo } from "../types";
 import type { DbEngine } from "./connections";
-import { insertSql, quoteIdent, sqlEquals, sqlLiteral } from "./sqlFormat";
+import { insertSql, quoteIdent, quoteTableName, sqlEquals, sqlLiteral } from "./sqlFormat";
 import type { Cell } from "./resultShape";
 
 /** The table a result's rows can be written back to. */
@@ -95,7 +95,7 @@ export function isKeyColumn(target: RowTarget, columnIndex: number): boolean {
 const REVIEW = "-- Generated from a result row: review before running.\n";
 
 export function selectRowSql(target: RowTarget, row: Cell[], columns: string[]): string {
-  return `SELECT * FROM ${quoteIdent(target.table, target.dialect)} WHERE ${rowKeyCondition(target, row, columns)};`;
+  return `SELECT * FROM ${quoteTableName(target.table, target.dialect)} WHERE ${rowKeyCondition(target, row, columns)};`;
 }
 
 export function updateCellSql(
@@ -107,7 +107,7 @@ export function updateCellSql(
 ): string {
   return (
     REVIEW +
-    `UPDATE ${quoteIdent(target.table, target.dialect)} ` +
+    `UPDATE ${quoteTableName(target.table, target.dialect)} ` +
     `SET ${quoteIdent(columns[columnIndex], target.dialect)} = ${sqlLiteral(value, target.dialect)}` +
     ` WHERE ${rowKeyCondition(target, row, columns)};\n`
   );
@@ -116,7 +116,7 @@ export function updateCellSql(
 export function deleteRowSql(target: RowTarget, row: Cell[], columns: string[]): string {
   return (
     REVIEW +
-    `DELETE FROM ${quoteIdent(target.table, target.dialect)} WHERE ${rowKeyCondition(target, row, columns)};\n`
+    `DELETE FROM ${quoteTableName(target.table, target.dialect)} WHERE ${rowKeyCondition(target, row, columns)};\n`
   );
 }
 

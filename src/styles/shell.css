@@ -328,6 +328,18 @@
   font-size: var(--text-xs);
 }
 
+.schema-group__icon {
+  color: var(--muted);
+}
+
+.schema-group__tables {
+  margin-left: 12px;
+}
+
+.schema-index {
+  color: var(--muted);
+}
+
 /* ---- Page tabs ------------------------------------------------------------- */
 
 .page-tabs {

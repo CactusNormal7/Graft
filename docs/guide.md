@@ -198,8 +198,12 @@ Les liens donnent un **sens** au canvas : ils décrivent l'ordre d'exécution.
 Les sections de la sidebar se replient individuellement ; ⌘B / Ctrl+B masque ou
 affiche toute la sidebar.
 
-- **Schema** : les tables de la base, avec leurs colonnes, leur type et des
-  icônes pour les clés primaires et étrangères. Le champ de recherche filtre les
+- **Schema** : les tables de la base, avec leurs colonnes, leur type, des
+  icônes pour les clés primaires et étrangères, puis leurs **index** (colonnes
+  ou expression, *primary key* / *unique* / *index*). Sur PostgreSQL, s'il y a
+  plusieurs schémas, les tables sont rangées par schéma : ceux du
+  `search_path` (souvent `public`) d'abord et dépliés, les autres repliés. Une
+  table hors `search_path` s'écrit `schema.table`, et c'est ce que Graft génère. Le champ de recherche filtre les
   tables et les colonnes (les tables dont une colonne correspond se déplient).
   Le bouton de rafraîchissement relance l'introspection.
   **Double-clic sur une table** crée un bloc `SELECT * FROM <table> LIMIT 100;`
@@ -317,10 +321,9 @@ Génère l'exécutable/installeur dans `src-tauri/target/release/` (et le bundle
 
 ## 6. Limites actuelles (v0.1)
 
-- PostgreSQL : seules les tables des schémas du `search_path` (souvent `public`)
-  apparaissent dans l'explorateur.
+- Les fonctions, procédures et triggers n'apparaissent pas encore dans
+  l'explorateur.
 - Une requête longue ne peut pas encore être annulée.
-- Pas encore de connexions nommées réutilisables entre projets.
 - Pas encore de LSP (`sql-language-server`) ni de diagnostics en ligne :
   l'autocomplétion vient du schéma en cache.
 - La détection des dépendances lit le SQL avec des règles simples (pas un vrai
