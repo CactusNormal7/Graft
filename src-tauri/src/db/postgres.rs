@@ -279,9 +279,11 @@ async fn read_routines(connection: &mut PgConnection) -> Result<Vec<RoutineInfo>
 }
 
 async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
-    let relations: Vec<(String, String, String)> = sqlx::query_as(&format!(
+    // reltuples is -1 until the table is first analyzed (PostgreSQL 14+).
+    let relations: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(&format!(
         "SELECT {RELATION_NAME}, n.nspname::text, \
-                CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END \
+                CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END, \
+                CASE WHEN c.relkind IN ('r', 'p') AND c.reltuples >= 0 THEN c.reltuples::bigint END \
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
          WHERE {USER_SCHEMAS} AND {RELATION_KINDS} \
          ORDER BY n.nspname, c.relname"
@@ -356,7 +358,8 @@ async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
 
     Ok(relations
         .into_iter()
-        .map(|(name, schema, kind)| TableInfo {
+        .map(|(name, schema, kind, estimated_rows)| TableInfo {
+            estimated_rows,
             triggers: triggers
                 .iter()
                 .filter(|trigger| trigger.0 == name)
@@ -508,6 +511,9 @@ mod tests {
         let error = run(&server, password, "SELECT * FROM graft_missing_table", 10).await;
         assert!(error.unwrap_err().contains("graft_missing_table"));
 
+        run(&server, password, "ANALYZE graft_customers", 1)
+            .await
+            .unwrap();
         let introspected = introspect(&server, password).await.unwrap();
         let schema = &introspected.tables;
         let orders = schema
@@ -523,6 +529,7 @@ mod tests {
             .find(|table| table.name == "graft_customers")
             .unwrap();
         assert!(customers.columns[0].generated, "serial is generated");
+        assert_eq!(customers.estimated_rows, Some(2), "analyzed: reltuples");
         let primary = orders.indexes.iter().find(|index| index.primary).unwrap();
         assert_eq!(primary.columns, vec!["id"]);
         assert!(orders

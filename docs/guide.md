@@ -123,7 +123,10 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    est **soulignée en orange** dès la frappe (faute de frappe probable), de même
    qu'une colonne qualifiée absente de sa table (`o.totl` pour `orders o`) ; le
    survol dit pourquoi, et rien n'empêche d'exécuter. **Survoler le nom d'une
-   table** affiche ses colonnes, leurs types et ses clés (PK, FK → cible).
+   table** affiche ses colonnes, leurs types, ses clés (PK, FK → cible) et,
+   sur PostgreSQL et MySQL, une estimation de son nombre de lignes
+   (`≈ 1.2K rows`, tirée des statistiques du serveur ; aussi au survol de la
+   table dans l'explorateur).
    **⌘-clic / Ctrl-clic** sur un nom de table centre la vue sur le bloc de la
    page qui la crée (`CREATE TABLE`), comme « aller à la définition ».
 3. **Exécuter** : le bouton rond ▶ du bloc, ou **⌘↵ / Ctrl+Enter** dans

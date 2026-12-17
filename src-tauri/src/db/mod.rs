@@ -173,6 +173,10 @@ pub struct TableInfo {
     pub foreign_keys: Vec<ForeignKey>,
     pub indexes: Vec<IndexInfo>,
     pub triggers: Vec<TriggerInfo>,
+    /// The server's row-count estimate from its statistics (PostgreSQL,
+    /// MySQL); absent for views, never-analyzed tables and SQLite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimated_rows: Option<i64>,
 }
 
 /// A trigger on a table or view.

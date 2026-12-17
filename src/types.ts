@@ -198,6 +198,9 @@ export interface TableInfo {
   indexes?: IndexInfo[];
   /** Absent from schemas cached before triggers were introspected. */
   triggers?: TriggerInfo[];
+  /** The server's row-count estimate (PostgreSQL, MySQL); absent for views,
+   *  never-analyzed tables and SQLite. */
+  estimated_rows?: number;
 }
 
 export interface TriggerInfo {

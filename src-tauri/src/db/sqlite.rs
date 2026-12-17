@@ -362,6 +362,7 @@ async fn read_schema(db_path: &str) -> Result<DatabaseSchema, sqlx::Error> {
         let foreign_keys = table_foreign_keys(&mut conn, &name).await?;
         let indexes = table_indexes(&mut conn, &name).await?;
         schema.push(TableInfo {
+            estimated_rows: None,
             triggers: triggers_by_table.remove(&name).unwrap_or_default(),
             name,
             schema: None,

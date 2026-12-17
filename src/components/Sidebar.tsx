@@ -35,6 +35,7 @@ import type { BlockType, RoutineInfo, TableInfo } from "../types";
 import { insertIntoEditor } from "./editorRegistry";
 import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 import { TABLE_STATEMENT_LABEL, type TableStatement } from "../domain/tableSql";
+import { rowEstimateLabel } from "../domain/tableHover";
 import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
 
 const ICON_SIZE = 13;
@@ -118,7 +119,9 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
           event.preventDefault();
           setMenuPosition({ x: event.clientX, y: event.clientY });
         }}
-        title="Double-click to preview its rows · right-click for SQL templates"
+        title={[rowEstimateLabel(table), "Double-click to preview its rows · right-click for SQL templates"]
+          .filter(Boolean)
+          .join(" · ")}
       >
         {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         <Icon size={ICON_SIZE} className="schema-table__icon" />

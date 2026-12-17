@@ -64,6 +64,14 @@ l'utilisateur, `detachCredentialIfRetargeted` retire le `credentialId` : un
 nouveau mot de passe ne peut pas écraser celui des autres projets. Oublier une
 entrée (✕) ne supprime pas son mot de passe, que des projets utilisent encore.
 
+**Estimation du nombre de lignes** : `TableInfo.estimated_rows` reprend la
+statistique du serveur, sans compter : `pg_class.reltuples` (tables et tables
+partitionnées ; absent tant que la table n'a jamais été analysée, `-1`
+depuis PostgreSQL 14) et `information_schema.TABLES.TABLE_ROWS` (approximatif
+en InnoDB). Absent pour les vues et pour SQLite, où il faudrait un
+`COUNT(*)` par table. Affiché par `rowEstimateLabel` (`≈ 1.2K rows`) dans la
+carte de survol et l'infobulle de l'explorateur.
+
 **Schémas PostgreSQL** : l'introspection couvre **tous les schémas
 utilisateur** (hors `pg_catalog`, `information_schema`, `pg_toast*`,
 `pg_temp_*`). `TableInfo.name` est le nom à écrire en SQL : nu si le
@@ -543,8 +551,9 @@ la base.
   pas « LSP » sans serveur ; `sql-language-server` reste prévu.
 - **Survol d'une table** : `tableHoverTooltip` (`hoverTooltip` de
   CodeMirror) affiche les colonnes, types, clé primaire et clés étrangères de
-  la table survolée (`domain/tableHover.ts` : `wordAt`, `findHoveredTable`,
-  `summarizeTable`, 12 colonnes au plus). Les tables viennent de `dbSchema` via
+  la table survolée, et l'estimation de son nombre de lignes quand le serveur
+  en a une (`domain/tableHover.ts` : `wordAt`, `findHoveredTable`,
+  `summarizeTable`, `rowEstimateLabel`, 12 colonnes au plus). Les tables viennent de `dbSchema` via
   `schemaTablesFacet`. Infobulles et complétion sont rendues dans `<body>`
   (`tooltips({ parent: document.body })`) : un bloc rogne son contenu.
 - **Aller à la définition** : ⌘/Ctrl-clic dans l'éditeur (`mousedown` de

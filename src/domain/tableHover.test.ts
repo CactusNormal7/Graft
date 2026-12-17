@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TableInfo } from "../types";
-import { findHoveredTable, summarizeTable, wordAt } from "./tableHover";
+import { findHoveredTable, rowEstimateLabel, summarizeTable, wordAt } from "./tableHover";
 
 const orders: TableInfo = {
   name: "orders",
@@ -34,5 +34,14 @@ describe("table hover", () => {
       ],
       hiddenColumnCount: 0,
     });
+  });
+});
+
+describe("rowEstimateLabel", () => {
+  it("shortens the server's estimate, and says nothing without one", () => {
+    expect(rowEstimateLabel({ ...orders, estimated_rows: 1234567 })).toBe("≈ 1.2M rows");
+    expect(rowEstimateLabel({ ...orders, estimated_rows: 1 })).toBe("≈ 1 row");
+    expect(rowEstimateLabel(orders)).toBeNull();
+    expect(summarizeTable({ ...orders, estimated_rows: 1500 }).title).toBe("orders · table, 2 column(s), ≈ 1.5K rows");
   });
 });

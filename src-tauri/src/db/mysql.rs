@@ -286,8 +286,10 @@ const MYSQL_PRIMARY_INDEX: &str = "PRIMARY";
 
 async fn read_tables(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
     let mut triggers_by_table = read_triggers(connection).await?;
-    let tables: Vec<(String, String)> = sqlx::query_as(
-        "SELECT CAST(TABLE_NAME AS CHAR), IF(TABLE_TYPE = 'VIEW', 'view', 'table') \
+    // TABLE_ROWS is an estimate for InnoDB and NULL for a view.
+    let tables: Vec<(String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT CAST(TABLE_NAME AS CHAR), IF(TABLE_TYPE = 'VIEW', 'view', 'table'), \
+                CAST(TABLE_ROWS AS SIGNED) \
          FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() \
          ORDER BY TABLE_NAME",
     )
@@ -339,7 +341,8 @@ async fn read_tables(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>,
 
     Ok(tables
         .into_iter()
-        .map(|(name, kind)| TableInfo {
+        .map(|(name, kind, estimated_rows)| TableInfo {
+            estimated_rows,
             indexes: indexes_by_table.remove(&name).unwrap_or_default(),
             triggers: triggers_by_table.remove(&name).unwrap_or_default(),
             schema: None,
@@ -447,6 +450,7 @@ mod tests {
             .find(|table| table.name == "graft_orders")
             .unwrap();
         assert!(orders.columns[0].pk && orders.columns[0].generated);
+        assert!(orders.estimated_rows.is_some(), "TABLE_ROWS estimate");
         assert_eq!(orders.foreign_keys[0].to_table, "graft_customers");
         assert_eq!(orders.foreign_keys[0].to_column, "id");
         let trigger = &orders.triggers[0];

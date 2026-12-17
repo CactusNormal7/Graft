@@ -48,6 +48,15 @@ export function findHoveredTable(word: string, tables: TableInfo[]): TableInfo |
   return tables.find((table) => normalizeObjectName(table.name) === name);
 }
 
+const COMPACT_NUMBER = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+/** `≈ 1.2K rows`: the server's estimate, kept short; null without one. */
+export function rowEstimateLabel(table: TableInfo): string | null {
+  if (table.estimated_rows === undefined) return null;
+  const rows = table.estimated_rows;
+  return `≈ ${COMPACT_NUMBER.format(rows)} ${rows === 1 ? "row" : "rows"}`;
+}
+
 export function summarizeTable(table: TableInfo): TableSummary {
   const referenceOf = new Map(
     table.foreign_keys.map((foreignKey) => [foreignKey.column, `${foreignKey.to_table}.${foreignKey.to_column}`]),
@@ -59,8 +68,9 @@ export function summarizeTable(table: TableInfo): TableSummary {
     references: referenceOf.get(column.name) ?? null,
   }));
   const kind = table.kind === "view" ? "view" : "table";
+  const rowEstimate = rowEstimateLabel(table);
   return {
-    title: `${table.name} · ${kind}, ${table.columns.length} column(s)`,
+    title: `${table.name} · ${kind}, ${table.columns.length} column(s)${rowEstimate ? `, ${rowEstimate}` : ""}`,
     columns,
     hiddenColumnCount: table.columns.length - columns.length,
   };
