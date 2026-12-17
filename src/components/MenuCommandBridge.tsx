@@ -32,6 +32,8 @@ export function MenuCommandBridge() {
     "file.open_project": () => void store().openProjectFromDialog(),
     "file.save_project": () => void store().saveProject(),
     "file.import": () => void store().importDataFile(),
+    "file.export_page_sql": () => void store().exportActivePage("sql"),
+    "file.export_page_markdown": () => void store().exportActivePage("markdown"),
     "file.project_settings": () => store().setProjectSettingsOpen(true),
     "file.close_project": () => void store().closeProject(),
     "edit.command_palette": () => store().setPaletteOpen(!store().isPaletteOpen),

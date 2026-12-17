@@ -1,15 +1,19 @@
 /**
- * Moving data in and out of SQL: INSERT scripts generated from a result, and
- * `.json` / `.sql` files imported as reviewable script blocks. Nothing here
- * executes SQL: generated scripts always land in a block for review first.
+ * Moving data in and out of SQL: INSERT scripts generated from a result,
+ * `.json` / `.sql` files imported as reviewable script blocks, and a page
+ * exported as a SQL script or a Markdown document. Nothing here executes SQL:
+ * generated scripts always land in a block for review first.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { generateInserts, jsonToInserts, warningsHeader } from "../../domain/orm";
 import { basename } from "../../domain/paths";
-import { pickExportFile, pickImportFile } from "../../native";
+import { orderForExecution } from "../../domain/links";
+import { expandSnippets } from "../../domain/snippets";
+import { PAGE_EXPORT_EXTENSION, exportPage, type PageExportFormat } from "../../domain/pageExport";
+import { pickExportFile, pickImportFile, type ExportFileKind } from "../../native";
 import type { QueryResult } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
-import { isResultNode, isSqlNode } from "../canvasModel";
+import { absolutePosition, isNoteNode, isResultNode, isSqlNode, sqlBlocksInReadingOrder } from "../canvasModel";
 import { sqlDialectOf } from "../projectSnapshot";
 
 export interface DataTransferSlice {
@@ -19,6 +23,25 @@ export interface DataTransferSlice {
   exportInserts: (blockId: string) => Promise<void>;
   /** Import a nested `.json` (→ multi-table INSERTs) or a `.sql` file. */
   importDataFile: () => Promise<void>;
+  /** Write the active page to a file: its notes, then its blocks in execution order. */
+  exportActivePage: (format: PageExportFormat) => Promise<void>;
+}
+
+const INSERTS_FILE: ExportFileKind = { title: "Export INSERTs", filterName: "SQL", extension: "sql" };
+const PAGE_FILE: Record<PageExportFormat, ExportFileKind> = {
+  sql: { title: "Export page as SQL", filterName: "SQL", extension: PAGE_EXPORT_EXTENSION.sql },
+  markdown: { title: "Export page as Markdown", filterName: "Markdown", extension: PAGE_EXPORT_EXTENSION.markdown },
+};
+const CHARACTERS_NOT_IN_FILE_NAMES = /[\\/:*?"<>|]/g;
+
+/** Notes of the page, top to bottom then left to right. */
+function notesInReadingOrder(state: GraftState): string[] {
+  return state.nodes
+    .filter(isNoteNode)
+    .filter((note) => note.data.text.trim() !== "")
+    .map((note) => ({ text: note.data.text, position: absolutePosition(note, state.nodes) }))
+    .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
+    .map((note) => note.text);
 }
 
 /** The result displayed for a block: its own, or its result block's. */
@@ -53,6 +76,17 @@ export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, g
   const openScript = (title: string, sql: string) =>
     get().openSqlBlock({ title, blockType: "script", sql });
 
+  const writeExport = async (defaultName: string, kind: ExportFileKind, contents: string) => {
+    const path = await pickExportFile(defaultName.replace(CHARACTERS_NOT_IN_FILE_NAMES, "-"), kind);
+    if (!path) return;
+    try {
+      await invoke("write_text_file", { path, contents });
+      get().notify("success", `Exported to ${basename(path)}.`);
+    } catch (error) {
+      get().notify("error", "Could not write the file.", String(error));
+    }
+  };
+
   return {
     generateInserts: (blockId) => {
       const script = buildInsertScript(blockId);
@@ -69,14 +103,31 @@ export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, g
     exportInserts: async (blockId) => {
       const script = buildInsertScript(blockId);
       if (!script) return;
-      const path = await pickExportFile(`${script.title}.sql`);
-      if (!path) return;
-      try {
-        await invoke("write_text_file", { path, contents: script.sql });
-        get().notify("success", `Exported to ${basename(path)}.`);
-      } catch (error) {
-        get().notify("error", "Could not write the file.", String(error));
+      await writeExport(`${script.title}.sql`, INSERTS_FILE, script.sql);
+    },
+
+    exportActivePage: async (format) => {
+      const state = get();
+      const blocksById = new Map(state.nodes.filter(isSqlNode).map((block) => [block.id, block]));
+      const readingOrder = sqlBlocksInReadingOrder(state.nodes).map((block) => block.id);
+      const flowLinks = state.edges.map((edge) => ({
+        source: edge.source,
+        target: edge.target,
+        kind: edge.data?.kind ?? "flow",
+      }));
+      const blocks = orderForExecution(readingOrder, flowLinks).map((id) => {
+        const { title, blockType, sql, tags } = blocksById.get(id)!.data;
+        return { title, blockType, tags, sql: expandSnippets(sql, state.snippets) };
+      });
+      const notes = notesInReadingOrder(state);
+      if (blocks.length === 0 && notes.length === 0) {
+        get().notify("info", "This page has no blocks or notes to export.");
+        return;
       }
+      const pageName = state.pages.find((page) => page.id === state.activePageId)?.name ?? "Page";
+      const projectName = state.projectName ?? "untitled";
+      const contents = exportPage({ projectName, pageName, blocks, notes }, format);
+      await writeExport(`${projectName} - ${pageName}.${PAGE_EXPORT_EXTENSION[format]}`, PAGE_FILE[format], contents);
     },
 
     importDataFile: async () => {

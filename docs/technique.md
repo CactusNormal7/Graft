@@ -202,6 +202,7 @@ Graft/
 │   │   ├── textSearch.ts     # recherche par mots (palette) et extrait autour de la correspondance
 │   │   ├── explainPlan.ts    # instruction EXPLAIN par moteur et plan d'exécution remis en arbre
 │   │   ├── blockTags.ts      # tags des blocs : normalisation, saisie, liste du projet, texte de recherche
+│   │   ├── pageExport.ts     # export d'une page en script SQL ou en Markdown
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
 │   ├── store/
@@ -516,7 +517,7 @@ la base.
 | `pick_sqlite_file` | `() -> Result<Option<String>, String>` | dialogue « choisir une base SQLite » |
 | `pick_directory` | `() -> Result<Option<String>, String>` | dialogue « choisir un dossier » (emplacement projet) |
 | `pick_import_file` | `() -> Result<Option<String>, String>` | dialogue import `.json`/`.sql` ; **accorde la lecture** du chemin choisi |
-| `pick_export_file` | `(default_name: String) -> Result<Option<String>, String>` | dialogue export `.sql` ; **accorde l'écriture** du chemin choisi |
+| `pick_export_file` | `(title, default_name, filter_name, extension: String) -> Result<Option<String>, String>` | dialogue d'export (`.sql`, `.md`) ; **accorde l'écriture** du chemin choisi |
 | `confirm_dialog` | `(title, message, ok_label) -> Result<bool, String>` | confirmation native OK/Annuler |
 | `set_unsaved_changes` | `(dirty: bool)` | reflète l'état « non sauvegardé » pour la garde fermeture/quit |
 | `default_project_dir` | `() -> Result<String, String>` | dossier projet par défaut `<Documents\|Home>/Graft` (créé) |
@@ -695,6 +696,15 @@ la toolbar (`.json` imbriqué → INSERT multi-tables, `.sql` → chargé tel qu
 dans un bloc `script`). E/S fichier via les commandes `write_text_file` /
 `read_text_file`. Le formatage SQL (`quoteIdent`/`sqlLiteral`) est centralisé
 dans `src/sqlFormat.ts`.
+
+**Export d'une page** — `dataTransferSlice.exportActivePage(format)` (menu
+*File*, palette) rassemble les notes non vides (de haut en bas) et les blocs SQL
+dans l'ordre de *Run all* (`orderForExecution` sur l'ordre de lecture), avec les
+`{{favoris}}` développés (`expandSnippets`). `domain/pageExport.ts` les met en
+forme : script `.sql` (notes en commentaires `--`, jamais `/* */` qu'une note
+pourrait fermer ; un titre par bloc avec type et tags) ou document `.md` (une
+section par bloc, clôture de code plus longue que toute suite de backticks du
+SQL). L'écriture passe par `pick_export_file` puis `write_text_file`.
 
 **Pages en mémoire** — le store garde `pages: Page[]` + `activePageId`, et
 `nodes`/`edges` (top-level) = **copie de travail de la page active** (les

@@ -274,8 +274,8 @@ affiche toute la sidebar.
 Graft a une vraie barre de menus native : en haut de l'écran sur macOS, en haut
 de la fenêtre sur Windows.
 
-- **File** : New Project…, Open…, Save, Import .sql or .json…, Project
-  Settings…, Close Project (et Quit sous Windows).
+- **File** : New Project…, Open…, Save, Import .sql or .json…, Export Page as
+  SQL… / as Markdown…, Project Settings…, Close Project (et Quit sous Windows).
 - **Edit** : Annuler, Couper, Copier, Coller (macOS) et la palette de commandes.
 - **View** : zoom, ajuster à l'écran, afficher / masquer la sidebar et les
   dépendances détectées.
@@ -314,6 +314,15 @@ pour valider, Échap pour fermer.
   ouvrir le favori comme nouveau bloc.
 - **⌘K / Ctrl+K** : la section *Favorites* de la palette insère la référence
   dans le bloc focalisé (ou crée un bloc si aucun n'est focalisé).
+
+### Exporter une page
+**File → Export Page as SQL…** (ou la palette) écrit la page active dans un
+fichier `.sql` prêt à exécuter ou à committer comme migration : les notes en
+commentaires en tête, puis chaque bloc sous un titre (nom, type, tags), **dans
+l'ordre d'exécution** (les liens d'abord, puis de haut en bas). Les références
+`{{favori}}` sont remplacées par leur SQL. **Export Page as Markdown…** produit
+le même contenu en document (`.md`) avec un bloc de code SQL par bloc, pratique
+pour une revue de code ou un wiki.
 
 ### Données imbriquées ↔ INSERT multi-tables (ORM)
 Une requête avec jointures donne une vue imbriquée (*JSON tree*), et cette vue est une

@@ -92,19 +92,23 @@ pub async fn pick_import_file<R: Runtime>(
     Ok(picked.map(to_string))
 }
 
-/// Choose where to export a generated `.sql` script; grants write access to it.
+/// Choose where to write an export (a `.sql` script, a `.md` document);
+/// grants write access to it.
 #[tauri::command]
 pub async fn pick_export_file<R: Runtime>(
     app: AppHandle<R>,
     scope: State<'_, FileScope>,
+    title: String,
     default_name: String,
+    filter_name: String,
+    extension: String,
 ) -> Result<Option<String>, String> {
     let builder = app
         .dialog()
         .file()
-        .set_title("Export INSERTs")
+        .set_title(title)
         .set_file_name(default_name)
-        .add_filter("SQL", &["sql"]);
+        .add_filter(filter_name, &[extension.as_str()]);
     let picked = pick(builder, Pick::Save).await?;
     if let Some(path) = &picked {
         scope.grant(Access::Write, path);

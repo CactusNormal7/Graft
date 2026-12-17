@@ -17,6 +17,7 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
     case "load_notebook":
       return files.get(args!.path as string);
     case "save_notebook":
+    case "write_text_file":
       files.set(args!.path as string, args!.contents as string);
       return null;
     case "path_exists":
@@ -49,9 +50,10 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 const confirmDialog = vi.fn(async () => false);
+const pickExportFile = vi.fn(async (): Promise<string | null> => "/out/export.sql");
 vi.mock("../native", () => ({
   confirmDialog,
-  pickExportFile: vi.fn(),
+  pickExportFile,
   pickImportFile: vi.fn(),
   pickProjectFile: vi.fn(),
   pickSqliteFile: vi.fn(),
@@ -363,6 +365,33 @@ describe("notes", () => {
     const reopened = store.getState().nodes.find((node) => node.id === id)!;
     expect(reopened.type).toBe("note");
     expect(reopened.data.text).toBe("Run the backfill before v2.3");
+  });
+});
+
+describe("page export", () => {
+  it("writes the notes, then the blocks in execution order with favorites expanded", async () => {
+    store.setState({ nodes: [], edges: [] });
+    const second = store.getState().openSqlBlock({ title: "Second", blockType: "query", sql: "SELECT 2;" }, { x: 0, y: 0 });
+    const first = store
+      .getState()
+      .openSqlBlock({ title: "First", blockType: "migration", sql: "SELECT {{one}};" }, { x: 0, y: 500 });
+    store.getState().connectBlocks({ source: first, target: second, sourceHandle: null, targetHandle: null });
+    store.setState({ snippets: [{ id: "s1", name: "one", sql: "SELECT 1", blockType: "query" }] });
+    store.getState().updateNoteText(store.getState().addNote({ x: 900, y: 0 }), "Context first.");
+
+    await store.getState().exportActivePage("sql");
+
+    const script = files.get("/out/export.sql")!;
+    expect(script).toContain("-- Context first.");
+    expect(script.indexOf("-- First  [migration]")).toBeLessThan(script.indexOf("-- Second  [query]"));
+    expect(script).toContain("SELECT (SELECT 1);");
+  });
+
+  it("tells the user when the page is empty instead of writing a file", async () => {
+    store.setState({ nodes: [], edges: [] });
+    pickExportFile.mockClear();
+    await store.getState().exportActivePage("markdown");
+    expect(pickExportFile).not.toHaveBeenCalled();
   });
 });
 
