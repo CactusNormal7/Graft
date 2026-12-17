@@ -1,8 +1,22 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { Boxes, Command, FileInput, House, Link2, PanelLeft, Play, RotateCcw, Save, Settings, Square, Star } from "lucide-react";
+import {
+  Boxes,
+  Command,
+  FileInput,
+  House,
+  Link2,
+  PanelLeft,
+  Play,
+  RotateCcw,
+  Save,
+  Settings,
+  Square,
+  Star,
+  StickyNote,
+} from "lucide-react";
 import { useGraftStore } from "../store/useGraftStore";
-import { isSqlNode } from "../store/canvasModel";
+import { isNoteNode, isSqlNode } from "../store/canvasModel";
 import { pagesWithActiveCommitted } from "../store/projectSnapshot";
 import { containsAllWords, excerptAround, searchWords } from "../domain/textSearch";
 import { tagsSearchText } from "../domain/blockTags";
@@ -11,7 +25,7 @@ import { shortcutLabel } from "./shortcuts";
 
 interface PaletteEntry {
   id: string;
-  section: "Commands" | "Blocks" | "Favorites";
+  section: "Commands" | "Blocks" | "Notes" | "Favorites";
   label: string;
   detail?: string;
   /** Searched but not shown in full: a block's whole SQL. */
@@ -27,6 +41,10 @@ interface PaletteEntry {
 const MAX_SQL_PREVIEW = 70;
 const PAGE_SWITCH_SETTLE_MS = 60;
 const ICON_SIZE = 14;
+
+function firstLine(text: string): string {
+  return text.trim().split("\n")[0].slice(0, MAX_SQL_PREVIEW);
+}
 
 function sqlPreview(sql: string): string {
   return sql.replace(/\s+/g, " ").trim().slice(0, MAX_SQL_PREVIEW);
@@ -54,6 +72,7 @@ function usePaletteEntries(): PaletteEntry[] {
         run: () => void actions().addBlock(blockType),
       })),
       { id: "new-zone", section: "Commands", label: "New zone", icon: <Boxes size={ICON_SIZE} />, run: () => actions().addGroup() },
+      { id: "new-note", section: "Commands", label: "New note", icon: <StickyNote size={ICON_SIZE} />, run: () => void actions().addNote() },
       { id: "run-all", section: "Commands", label: "Run all blocks", detail: shortcutLabel("Shift+Mod+R"), icon: <Play size={ICON_SIZE} />, run: () => void actions().runAll() },
       {
         id: "toggle-dependencies",
@@ -99,9 +118,21 @@ function usePaletteEntries(): PaletteEntry[] {
       { id: "home", section: "Commands", label: "Go to projects", icon: <House size={ICON_SIZE} />, run: () => actions().goHome() },
     ];
 
-    // Blocks of every page; picking one on another page opens that page first.
+    // Picking a block or a note on another page opens that page first.
+    const showOnPage = (pageId: string, nodeId: string, onShown?: () => void) => {
+      const show = () => {
+        onShown?.();
+        void fitView({ nodes: [{ id: nodeId }], duration: 300, maxZoom: 1.1, padding: 0.4 });
+      };
+      if (pageId === actions().activePageId) return show();
+      actions().switchPage(pageId);
+      // React Flow measures the page's nodes on the next frames.
+      window.setTimeout(show, PAGE_SWITCH_SETTLE_MS);
+    };
+
     const hasSeveralPages = pages.length > 1;
-    const blocks: PaletteEntry[] = pagesWithActiveCommitted(actions()).flatMap((page) =>
+    const committedPages = pagesWithActiveCommitted(actions());
+    const blocks: PaletteEntry[] = committedPages.flatMap((page) =>
       page.nodes.filter(isSqlNode).map((block) => ({
         id: `block-${block.id}`,
         section: "Blocks" as const,
@@ -111,17 +142,23 @@ function usePaletteEntries(): PaletteEntry[] {
         searchText: block.data.sql,
         tags: tagsSearchText(block.data.tags),
         icon: <span className={`type-dot type-dot--${block.data.blockType}`} />,
-        run: () => {
-          const showBlock = () => {
-            actions().setFocusedBlock(block.id);
-            void fitView({ nodes: [{ id: block.id }], duration: 300, maxZoom: 1.1, padding: 0.4 });
-          };
-          if (page.id === actions().activePageId) return showBlock();
-          actions().switchPage(page.id);
-          // React Flow measures the page's nodes on the next frames.
-          window.setTimeout(showBlock, PAGE_SWITCH_SETTLE_MS);
-        },
+        run: () => showOnPage(page.id, block.id, () => actions().setFocusedBlock(block.id)),
       })),
+    );
+
+    const notes: PaletteEntry[] = committedPages.flatMap((page) =>
+      page.nodes
+        .filter(isNoteNode)
+        .filter((note) => note.data.text.trim() !== "")
+        .map((note) => ({
+          id: `note-${note.id}`,
+          section: "Notes" as const,
+          label: firstLine(note.data.text),
+          context: hasSeveralPages ? page.name : undefined,
+          searchText: note.data.text,
+          icon: <StickyNote size={ICON_SIZE} />,
+          run: () => showOnPage(page.id, note.id),
+        })),
     );
 
     const favorites: PaletteEntry[] = snippets.map((snippet) => ({
@@ -134,7 +171,7 @@ function usePaletteEntries(): PaletteEntry[] {
         focusedBlockId ? actions().insertSnippetReference(snippet.id) : actions().addBlockFromSnippet(snippet.id),
     }));
 
-    return [...commands, ...blocks, ...favorites];
+    return [...commands, ...blocks, ...notes, ...favorites];
   }, [nodes, pages, activePageId, snippets, focusedBlockId, fitView, actions]);
 }
 
@@ -186,7 +223,7 @@ export function CommandPalette() {
           <Command size={15} />
           <input
             ref={inputRef}
-            placeholder="Type a command, or search the SQL of every block…"
+            placeholder="Type a command, or search every block and note…"
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);

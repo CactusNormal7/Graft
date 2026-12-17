@@ -16,7 +16,7 @@ import { createUiSlice } from "./slices/uiSlice";
 import { hasUnsavedChanges, isProjectTracked } from "./unsavedChanges";
 
 export type { GraftState } from "./graftState";
-export type { AnyNode, GroupNode, LinkEdge, Page, ResultNode, SqlNode } from "./canvasModel";
+export type { AnyNode, GroupNode, LinkEdge, NoteNode, Page, ResultNode, SqlNode } from "./canvasModel";
 export { hasUnsavedChanges } from "./unsavedChanges";
 
 export const useGraftStore = create<GraftState>()((...storeApi) => ({

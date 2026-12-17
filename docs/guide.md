@@ -259,6 +259,12 @@ affiche toute la sidebar.
   ses blocs. Sors un bloc du cadre pour le détacher. Double-clic sur le titre
   pour renommer, pastille pour changer la couleur. Supprimer une zone conserve
   ses blocs (ils sont seulement détachés).
+- **Notes** : **Note** dans la barre (ou clic droit sur le fond, ou la palette)
+  pose un post-it de texte libre sur le canvas, pour expliquer les blocs autour :
+  pourquoi une migration existe, ce qu'il reste à vérifier. Le texte s'écrit
+  directement dedans ; l'en-tête sert à la déplacer, et elle se range dans une
+  zone comme un bloc. Les notes sont enregistrées dans le projet et la palette
+  cherche dans leur texte.
 - **Pages** : la barre sous le canvas liste les pages, chacune avec son propre
   canvas. **Clic** pour changer de page, **double-clic** pour renommer, **clic
   droit** pour **dupliquer** ou supprimer, **+** pour en ajouter. Toutes les
@@ -273,7 +279,7 @@ de la fenêtre sur Windows.
 - **Edit** : Annuler, Couper, Copier, Coller (macOS) et la palette de commandes.
 - **View** : zoom, ajuster à l'écran, afficher / masquer la sidebar et les
   dépendances détectées.
-- **Block** : nouveau bloc requête, nouvelle zone, exécuter tous les blocs,
+- **Block** : nouveau bloc requête, nouvelle zone, nouvelle note, exécuter tous les blocs,
   annuler la requête en cours, repartir d'une session neuve.
 - **Window** : réduire, agrandir, plein écran (macOS).
 

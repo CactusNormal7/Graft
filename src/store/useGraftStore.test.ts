@@ -349,6 +349,23 @@ describe("block tags", () => {
   });
 });
 
+describe("notes", () => {
+  it("saves a note's text with the page and opens it again as a note", async () => {
+    const id = store.getState().addNote({ x: 10, y: 20 });
+    store.getState().updateNoteText(id, "Run the backfill before v2.3");
+    await store.getState().saveProject();
+
+    const savedNote = JSON.parse(files.get("/p/a.graft")!).pages[0].nodes.find((node: { id: string }) => node.id === id);
+    expect(savedNote.type).toBe("note");
+    expect(savedNote.data).toEqual({ text: "Run the backfill before v2.3", width: 280, height: 180 });
+
+    await store.getState().openProjectByPath("/p/a.graft");
+    const reopened = store.getState().nodes.find((node) => node.id === id)!;
+    expect(reopened.type).toBe("note");
+    expect(reopened.data.text).toBe("Run the backfill before v2.3");
+  });
+});
+
 describe("query plan", () => {
   it("opens an EXPLAIN of the block beside it and runs only the plan", async () => {
     const id = store.getState().addBlock("query");

@@ -131,6 +131,16 @@ export interface GroupBlockData {
   [key: string]: unknown;
 }
 
+/** Data carried by a "note" node: free text written beside the blocks
+ *  (context, a checklist, why a migration exists). Never executed. */
+export interface NoteBlockData {
+  text: string;
+  /** Persisted dimensions (set by NodeResizer). */
+  width?: number;
+  height?: number;
+  [key: string]: unknown;
+}
+
 /** One column of a table/view, as introspected from the database. */
 export interface ColumnInfo {
   name: string;
@@ -223,11 +233,11 @@ export interface Snippet {
 export interface NotebookNode {
   id: string;
   /** Absent in v1 files (all nodes were sqlBlock). */
-  type?: "sqlBlock" | "resultBlock" | "group";
+  type?: "sqlBlock" | "resultBlock" | "group" | "note";
   position: { x: number; y: number };
   /** Set on a block that lives inside a group container (v3+). */
   parentId?: string;
-  data: SqlBlockData | ResultBlockData | GroupBlockData;
+  data: SqlBlockData | ResultBlockData | GroupBlockData | NoteBlockData;
 }
 
 /** A serialized link between two blocks. Dependency links are derived from

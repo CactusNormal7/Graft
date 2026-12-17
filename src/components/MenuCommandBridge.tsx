@@ -42,6 +42,7 @@ export function MenuCommandBridge() {
     "view.toggle_dependencies": () => store().toggleDependencyLinks(),
     "block.new_query": () => void store().addBlock("query", newBlockPosition()),
     "block.new_zone": () => void store().addGroup(newBlockPosition()),
+    "block.new_note": () => void store().addNote(newBlockPosition()),
     "block.run_all": () => void store().runAll(),
     "block.reset_session": () => void store().resetDatabaseSession(),
     "block.cancel_query": () => void store().cancelRunningQuery(),

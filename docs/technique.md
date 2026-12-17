@@ -249,7 +249,7 @@ Graft/
 │   └── canvas/
 │       ├── GraftCanvas.tsx   # <ReactFlow> : nœuds, liens, menus contextuels, suppression clavier, drag→zone
 │       ├── EmptyCanvas.tsx   # aide sur une page vide
-│       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, BlockConnectors, RunHistoryModal, BlockTagsModal, blockChrome, useEditableTitle
+│       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, NoteNode, BlockConnectors, RunHistoryModal, BlockTagsModal, blockChrome, useEditableTitle
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
 │       └── results/          # ResultTable, JsonTreeView, ChartView, PlanView/usePlan, useInnerScroll, clipboard
 └── src-tauri/                # backend Rust (Tauri)
@@ -593,7 +593,7 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
   "pages": [{ "id": "page-...", "name": "Page 1", "nodes": [
     {
       "id": "block-...",
-      "type": "sqlBlock",                  // sqlBlock | resultBlock | group
+      "type": "sqlBlock",                  // sqlBlock | resultBlock | group | note
       "position": { "x": 80, "y": 80 },
       "data": {
         "title": "Query 1",
@@ -811,6 +811,18 @@ pied du bloc source mais spawne (première fois) ou met à jour un
 `resultBlock` positionné à droite et relié par une arête. Le
 `resultBlock` est en lecture seule, expose le même sélecteur de vue, et
 sa suppression déclenche automatiquement l'unlink côté source.
+
+### Notes (`note`)
+
+Un nœud `note` (`NoteNode.tsx`, data `NoteBlockData { text }`, 280 × 180 par
+défaut) est un texte libre posé sur le canvas : contexte d'une migration, étapes
+à suivre. Il n'est jamais exécuté et n'entre ni dans les liens ni dans la
+détection de dépendances. Le texte s'édite en place (`updateNoteText`) ; la note
+se déplace par son en-tête, se redimensionne, et peut être rangée dans une zone
+comme un bloc. Création : bouton **Note** de la barre, clic droit sur le fond,
+palette, menu natif *Block → New Note* (`blocksSlice.addNote`). La sérialisation
+garde `data` tel quel (pas d'état d'exécution à retirer). La palette liste les
+notes non vides dans une section *Notes* et cherche dans tout leur texte.
 
 ### Groupes conteneurs (`group`)
 

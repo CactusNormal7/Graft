@@ -9,12 +9,13 @@ import {
   type FinalConnectionState,
   type OnBeforeDelete,
 } from "@xyflow/react";
-import { ArrowLeftRight, Boxes, Link2, Maximize, Pencil, Trash2, Workflow, X } from "lucide-react";
+import { ArrowLeftRight, Boxes, Link2, Maximize, Pencil, StickyNote, Trash2, Workflow, X } from "lucide-react";
 import { useGraftStore, type AnyNode, type LinkEdge as LinkEdgeType } from "../store/useGraftStore";
 import { ContextMenu, type MenuAction } from "../components/ui/ContextMenu";
 import { SqlBlockNode } from "./nodes/SqlBlockNode";
 import { ResultBlockNode } from "./nodes/ResultBlockNode";
 import { GroupNode } from "./nodes/GroupNode";
+import { NoteNode } from "./nodes/NoteNode";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "./nodes/blockChrome";
 import { LinkEdge } from "./links/LinkEdge";
 import { LinkMarkers } from "./links/LinkMarkers";
@@ -22,7 +23,7 @@ import { ConnectionPreview } from "./links/ConnectionPreview";
 import { useDependencyLinks } from "./links/useCanvasLinks";
 import { EmptyCanvas } from "./EmptyCanvas";
 
-const NODE_TYPES = { sqlBlock: SqlBlockNode, resultBlock: ResultBlockNode, group: GroupNode };
+const NODE_TYPES = { sqlBlock: SqlBlockNode, resultBlock: ResultBlockNode, group: GroupNode, note: NoteNode };
 const EDGE_TYPES = { link: LinkEdge };
 const DELETE_KEYS = ["Backspace", "Delete"];
 const MENU_ICON_SIZE = 14;
@@ -136,6 +137,7 @@ export function GraftCanvas() {
         })),
         { separator: true as const },
         { label: "New zone", icon: <Boxes size={MENU_ICON_SIZE} />, onClick: () => actions().addGroup(position) },
+        { label: "New note", icon: <StickyNote size={MENU_ICON_SIZE} />, onClick: () => actions().addNote(position) },
         {
           label: "Show detected dependencies",
           icon: <Link2 size={MENU_ICON_SIZE} />,

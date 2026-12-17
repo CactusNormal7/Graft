@@ -15,6 +15,7 @@ import {
   Save,
   Search,
   Server,
+  StickyNote,
   TriangleAlert,
 } from "lucide-react";
 import { useGraftStore } from "../store/useGraftStore";
@@ -99,6 +100,9 @@ export function Toolbar() {
         </button>
         <button className="button" title="Add a coloured zone to group blocks" onClick={() => actions().addGroup(viewportCentre())}>
           <Boxes size={ICON_SIZE} /> Zone
+        </button>
+        <button className="button" title="Add a note to explain the blocks around it" onClick={() => actions().addNote(viewportCentre())}>
+          <StickyNote size={ICON_SIZE} /> Note
         </button>
         {isRunningBatch ? (
           <button

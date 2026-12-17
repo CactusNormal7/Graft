@@ -5,12 +5,13 @@
 import type { Edge, Node } from "@xyflow/react";
 import type { LinkData, LinkKind } from "../domain/links";
 import { makeLinkId } from "../domain/links";
-import type { BlockType, GroupBlockData, ResultBlockData, SqlBlockData } from "../types";
+import type { BlockType, GroupBlockData, NoteBlockData, ResultBlockData, SqlBlockData } from "../types";
 
 export type SqlNode = Node<SqlBlockData, "sqlBlock">;
 export type ResultNode = Node<ResultBlockData, "resultBlock">;
 export type GroupNode = Node<GroupBlockData, "group">;
-export type AnyNode = SqlNode | ResultNode | GroupNode;
+export type NoteNode = Node<NoteBlockData, "note">;
+export type AnyNode = SqlNode | ResultNode | GroupNode | NoteNode;
 
 export type LinkEdge = Edge<LinkData, "link">;
 
@@ -25,12 +26,14 @@ export interface Page {
 export const isSqlNode = (node: AnyNode): node is SqlNode => node.type === "sqlBlock";
 export const isResultNode = (node: AnyNode): node is ResultNode => node.type === "resultBlock";
 export const isGroupNode = (node: AnyNode): node is GroupNode => node.type === "group";
+export const isNoteNode = (node: AnyNode): node is NoteNode => node.type === "note";
 
 /** Explicit default sizes, so a wide result or a long script scrolls inside
  *  its block instead of stretching it across the canvas. */
 export const BLOCK_SIZE = { width: 520, height: 300 } as const;
 export const RESULT_BLOCK_SIZE = { width: 640, height: 360 } as const;
 export const GROUP_SIZE = { width: 480, height: 340 } as const;
+export const NOTE_SIZE = { width: 280, height: 180 } as const;
 
 /** Horizontal gap between a SQL block and its spawned result block. */
 export const RESULT_BLOCK_OFFSET = 60;

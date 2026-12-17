@@ -10,6 +10,7 @@ import type {
   NotebookEdge,
   NotebookFile,
   NotebookNode,
+  NoteBlockData,
   ResultBlockData,
   Snippet,
   SqlBlockData,
@@ -17,9 +18,12 @@ import type {
 import {
   BLOCK_SIZE,
   GROUP_SIZE,
+  NOTE_SIZE,
   RESULT_BLOCK_SIZE,
   createId,
   createLink,
+  isResultNode,
+  isSqlNode,
   sortGroupsFirst,
   type AnyNode,
   type LinkEdge,
@@ -49,7 +53,7 @@ function serializeNodes(nodes: AnyNode[]): NotebookNode[] {
     type: node.type,
     position: node.position,
     ...(node.parentId ? { parentId: node.parentId } : {}),
-    data: node.type === "group" ? node.data : withoutExecutionState(node.data),
+    data: isSqlNode(node) || isResultNode(node) ? withoutExecutionState(node.data) : node.data,
   })) as NotebookNode[];
 }
 
@@ -83,6 +87,7 @@ export function serializeProject(project: ProjectSnapshot): NotebookFile {
 
 function defaultSizeFor(kind: AnyNode["type"]): { width: number; height: number } {
   if (kind === "group") return GROUP_SIZE;
+  if (kind === "note") return NOTE_SIZE;
   if (kind === "resultBlock") return RESULT_BLOCK_SIZE;
   return BLOCK_SIZE;
 }
@@ -91,7 +96,7 @@ function deserializeNodes(rawNodes: NotebookNode[] | undefined): AnyNode[] {
   return sortGroupsFirst(
     (rawNodes ?? []).map((raw) => {
       const kind = raw.type ?? "sqlBlock";
-      const data = raw.data as SqlBlockData & ResultBlockData & GroupBlockData;
+      const data = raw.data as SqlBlockData & ResultBlockData & GroupBlockData & NoteBlockData;
       const fallback = defaultSizeFor(kind);
       // A collapsed block must stay header-sized: never force a height on it.
       const isCollapsed = data.collapsed === true;

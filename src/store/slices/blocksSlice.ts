@@ -15,6 +15,7 @@ import {
   nodeSize,
   GROUP_COLORS,
   GROUP_SIZE,
+  NOTE_SIZE,
   createId,
   createSqlNode,
   findClearSpot,
@@ -27,6 +28,7 @@ import {
   sortGroupsFirst,
   type AnyNode,
   type GroupNode,
+  type NoteNode,
   type SqlNode,
 } from "../canvasModel";
 
@@ -65,6 +67,9 @@ export interface BlocksSlice {
   setFocusedBlock: (id: string | null) => void;
 
   addGroup: (position?: Position) => void;
+  /** A free-text note on the canvas, to explain the blocks around it. */
+  addNote: (position?: Position) => string;
+  updateNoteText: (id: string, text: string) => void;
   renameGroup: (id: string, title: string) => void;
   setGroupColor: (id: string, color: string) => void;
   /** Attach a block to a group (or detach it with `parentId` null). */
@@ -277,6 +282,21 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       };
       set({ nodes: sortGroupsFirst([...get().nodes, group]) });
     },
+
+    addNote: (position) => {
+      const note: NoteNode = {
+        id: createId("note"),
+        type: "note",
+        position: placeNewNode(position),
+        width: NOTE_SIZE.width,
+        height: NOTE_SIZE.height,
+        data: { text: "", width: NOTE_SIZE.width, height: NOTE_SIZE.height },
+      };
+      set({ nodes: [...get().nodes, note] });
+      return note.id;
+    },
+
+    updateNoteText: (id, text) => set({ nodes: patchNodeData(get().nodes, id, { text }) }),
 
     renameGroup: (id, title) => {
       const trimmed = title.trim();
