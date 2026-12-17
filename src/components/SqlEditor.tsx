@@ -26,6 +26,7 @@ import type { SqlErrorRange } from "../domain/sqlErrorLocation";
 import type { TextRange } from "../types";
 import { registerEditor, unregisterEditor } from "./editorRegistry";
 import { showSqlError, sqlErrorHighlight } from "./sqlErrorHighlight";
+import { knownTablesFacet, unknownTableHighlight } from "./unknownTableHighlight";
 
 const CODEMIRROR_DIALECT = { sqlite: SQLite, postgres: PostgreSQL, mysql: MySQL } as const;
 
@@ -36,6 +37,8 @@ interface SqlEditorProps {
   schema: Record<string, string[]>;
   /** Engine of the project database: drives keywords and highlighting. */
   engine: DbEngine;
+  /** Table names the page knows; others are underlined as unknown. */
+  knownTables: ReadonlySet<string>;
   /** Where the last run failed, underlined until the next edit. */
   errorRange?: SqlErrorRange | null;
   onChange: (value: string) => void;
@@ -59,6 +62,7 @@ export function SqlEditor({
   value,
   schema,
   engine,
+  knownTables,
   errorRange = null,
   onChange,
   onRun,
@@ -118,6 +122,8 @@ export function SqlEditor({
         ],
       }),
       sqlErrorHighlight,
+      knownTablesFacet.of(knownTables),
+      unknownTableHighlight,
       closeBrackets(),
       bracketMatching(),
       indentOnInput(),
@@ -195,6 +201,11 @@ export function SqlEditor({
             textUnderlineOffset: "3px",
           },
           ".cm-sql-error-line": { backgroundColor: "var(--error-dim)" },
+          ".cm-sql-unknown-table": {
+            textDecoration: "underline wavy var(--warning)",
+            textDecorationSkipInk: "none",
+            textUnderlineOffset: "3px",
+          },
           ".cm-selectionBackground, ::selection": {
             backgroundColor: "var(--accent-dim)",
           },
@@ -214,7 +225,7 @@ export function SqlEditor({
         { dark: true },
       ),
     ];
-  }, [schema, engine]);
+  }, [schema, engine, knownTables]);
 
   // Keep the module-level registry (used by the sidebar and the command
   // palette to insert into the focused block) free of destroyed views.

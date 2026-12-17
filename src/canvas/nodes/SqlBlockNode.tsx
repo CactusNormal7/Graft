@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { NodeResizer, useReactFlow, type NodeProps } from "@xyflow/react";
 import {
   FileOutput,
@@ -28,6 +28,7 @@ import { pagesWithActiveCommitted, sqlDialectOf } from "../../store/projectSnaps
 import { isSqlNode } from "../../store/canvasModel";
 import { collectTags } from "../../domain/blockTags";
 import { activeBlockTag } from "../../store/activeBlockTag";
+import { knownTablesKey } from "../../store/knownTables";
 import { SqlEditor } from "../../components/SqlEditor";
 import { revealInEditor } from "../../components/editorRegistry";
 import { lineNumberAt, type SqlErrorRange } from "../../domain/sqlErrorLocation";
@@ -66,6 +67,11 @@ function anchorBelow(event: React.MouseEvent): { x: number; y: number } {
 /** A SQL block: header (type, title, status, run), editor, and inline result. */
 export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const schema = useGraftStore((s) => s.schema);
+  const knownTablesText = useGraftStore(knownTablesKey);
+  const knownTables = useMemo(
+    () => new Set(knownTablesText === "" ? [] : knownTablesText.split("\n")),
+    [knownTablesText],
+  );
   const engine = useGraftStore(sqlDialectOf);
   const isRunningBatch = useGraftStore((s) => s.isRunningBatch);
   const hasLinksAfter = useGraftStore((s) =>
@@ -322,6 +328,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
             value={data.sql}
             schema={schema}
             engine={engine}
+            knownTables={knownTables}
             errorRange={data.errorRange}
             onChange={(sql) => actions().updateSql(id, sql)}
             onRun={runFromEditor}

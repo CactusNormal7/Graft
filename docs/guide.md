@@ -118,7 +118,10 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    sur le fond** du canvas (crée une requête à cet endroit), ou **clic droit sur
    le fond** → *New query / migration / …*.
 2. **Écrire du SQL** dans l'éditeur du bloc (coloration et autocomplétion des
-   tables et colonnes du schéma).
+   tables et colonnes du schéma, alias compris : `o.` propose les colonnes de
+   `orders o`). Une table qui n'existe ni dans la base ni dans un bloc de la page
+   est **soulignée en orange** dès la frappe (faute de frappe probable) ; le
+   survol dit pourquoi, et rien n'empêche d'exécuter.
 3. **Exécuter** : le bouton rond ▶ du bloc, ou **⌘↵ / Ctrl+Enter** dans
    l'éditeur. Avec du texte **sélectionné**, ⌘↵ n'exécute que la sélection
    (l'historique la marque « selection », sans bouton Restaurer). Le statut s'affiche dans l'en-tête : *Ready*, *Queued*, *Running*,
@@ -454,7 +457,8 @@ Génère l'exécutable/installeur dans `src-tauri/target/release/` (et le bundle
 ## 6. Limites actuelles (v0.1)
 
 - Pas encore de LSP (`sql-language-server`) : l'autocomplétion vient du schéma
-  en cache, et les erreurs ne sont signalées qu'après exécution.
+  en cache ; avant exécution, seules les tables inconnues sont signalées, les
+  autres erreurs le sont après.
 - La détection des dépendances lit le SQL avec des règles simples (pas un vrai
   parseur) : elle peut manquer un cas exotique, d'où la possibilité de dessiner
   les liens d'exécution à la main.

@@ -228,6 +228,7 @@ Graft/
 │   │   ├── schemaTree.ts     # regroupement des tables par schéma pour la sidebar
 │   │   ├── runHistory.ts     # historique des exécutions d'un bloc (20 dernières, session seulement)
 │   │   ├── textSearch.ts     # recherche par mots (palette) et extrait autour de la correspondance
+│   │   ├── unknownTables.ts  # tables nommées par un bloc mais inconnues (soulignées à la frappe)
 │   │   ├── textReplace.ts    # chercher / remplacer du texte littéral (casse, mots entiers)
 │   │   ├── sqlStatements.ts  # découpage d'un script en instructions, détection des écritures (garde production)
 │   │   ├── explainPlan.ts    # instruction EXPLAIN par moteur et plan d'exécution remis en arbre
@@ -510,6 +511,19 @@ la base.
   (`activateOnTyping: true`, sources combinées `schemaCompletionSource` +
   `keywordCompletionSource`) et raccourci **`Mod-Enter` (Ctrl/Cmd+Entrée)** pour
   exécuter le bloc focalisé (keymap en `Prec.highest`).
+- **Tables inconnues, avant exécution** : `unknownTableHighlight`
+  (`src/components/unknownTableHighlight.ts`, un `ViewPlugin`) souligne en
+  orange, à la frappe, les tables nommées après `FROM` / `JOIN` / `INTO` /
+  `UPDATE` que ni la base ni la page ne connaissent (`findUnknownTables`,
+  `src/domain/unknownTables.ts`). Les noms connus viennent de
+  `knownTablesKey` (`src/store/knownTables.ts`) : tables du schéma + tables
+  créées par les blocs de la page, en une chaîne triée mise en cache sur
+  `nodes`/`dbSchema`, pour que les blocs ne se re-rendent que si l'ensemble
+  change. Faute de vrai parseur, la règle se tait dès qu'elle doute : CTE,
+  argument de fonction (`EXTRACT(year FROM d)`), fonction-table, catalogues
+  système (`information_schema`, `pg_*`, `sqlite_*`), clauses `FOR UPDATE` /
+  `ON DUPLICATE KEY UPDATE`. Désactivée tant que le schéma n'est pas lu. Premier
+  pas « LSP » sans serveur ; `sql-language-server` reste prévu.
 - **Erreurs situées** : quand une exécution échoue, `executionSlice` lit
   l'erreur (`readSqlError`) et calcule `data.errorRange` avec
   `locateSqlError` (`src/domain/sqlErrorLocation.ts`) : position renvoyée par
