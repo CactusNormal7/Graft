@@ -10,7 +10,10 @@ use futures_util::TryStreamExt;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow};
 use sqlx::{Column, ConnectOptions, Connection, Executor, Row, Statement};
 
-use super::{strip_leading_comments, ColumnInfo, ForeignKey, QueryResult, TableInfo};
+use super::{
+    group_index_columns, strip_leading_comments, ColumnInfo, ForeignKey, IndexColumnRow, IndexInfo,
+    QueryResult, TableInfo, EXPRESSION_PLACEHOLDER,
+};
 
 /// Open a single connection to the database file. A pool would be overkill:
 /// each command runs one unit of work and closes the connection afterwards.
@@ -215,6 +218,35 @@ async fn table_foreign_keys(
         .collect())
 }
 
+async fn table_indexes(
+    conn: &mut SqliteConnection,
+    table: &str,
+) -> Result<Vec<IndexInfo>, sqlx::Error> {
+    // An expression index has no column name: show a placeholder instead.
+    let rows: Vec<(String, bool, bool, Option<String>)> = sqlx::query_as(
+        "SELECT list.name, list.\"unique\", list.origin = 'pk', info.name \
+         FROM pragma_index_list(?) AS list JOIN pragma_index_info(list.name) AS info \
+         ORDER BY list.name, info.seqno",
+    )
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let index_columns = rows
+        .into_iter()
+        .map(|(index, unique, primary, column)| IndexColumnRow {
+            table: table.to_owned(),
+            index,
+            unique,
+            primary,
+            column: column.unwrap_or_else(|| EXPRESSION_PLACEHOLDER.to_owned()),
+        })
+        .collect();
+    Ok(group_index_columns(index_columns)
+        .remove(table)
+        .unwrap_or_default())
+}
+
 async fn read_schema(db_path: &str) -> Result<Vec<TableInfo>, sqlx::Error> {
     let mut conn = connect(db_path).await?;
 
@@ -230,11 +262,14 @@ async fn read_schema(db_path: &str) -> Result<Vec<TableInfo>, sqlx::Error> {
     for (name, kind) in entries {
         let columns = table_columns(&mut conn, &name).await?;
         let foreign_keys = table_foreign_keys(&mut conn, &name).await?;
+        let indexes = table_indexes(&mut conn, &name).await?;
         schema.push(TableInfo {
             name,
+            schema: None,
             kind,
             columns,
             foreign_keys,
+            indexes,
         });
     }
 
@@ -274,7 +309,9 @@ mod tests {
 
         run(
             &db,
-            "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)",
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT); \
+             CREATE UNIQUE INDEX uq_t_name ON t (name); \
+             CREATE INDEX idx_t_lower_name ON t (lower(name))",
             10,
         )
         .await
@@ -304,6 +341,12 @@ mod tests {
             schema[0].columns[0].generated,
             "INTEGER PRIMARY KEY aliases the rowid"
         );
+        let indexes = &schema[0].indexes;
+        assert_eq!(indexes.len(), 2);
+        assert_eq!(indexes[0].name, "idx_t_lower_name");
+        assert_eq!(indexes[0].columns, vec![EXPRESSION_PLACEHOLDER]);
+        assert!(indexes[1].unique && !indexes[1].primary);
+        assert_eq!(indexes[1].columns, vec!["name"]);
 
         std::fs::remove_dir_all(&dir).ok();
     }

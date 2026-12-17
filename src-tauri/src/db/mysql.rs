@@ -15,7 +15,8 @@ use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, 
 
 use super::results::{text_cell_to_json, ResultCollector};
 use super::{
-    connect_with_timeout, ColumnInfo, ForeignKey, QueryResult, ServerConnection, SslMode, TableInfo,
+    connect_with_timeout, group_index_columns, ColumnInfo, ForeignKey, IndexColumnRow, QueryResult,
+    ServerConnection, SslMode, TableInfo, EXPRESSION_PLACEHOLDER,
 };
 
 pub(super) async fn connect(
@@ -141,6 +142,9 @@ pub async fn introspect(
     Ok(schema)
 }
 
+/// MySQL always names the primary key's index `PRIMARY`.
+const MYSQL_PRIMARY_INDEX: &str = "PRIMARY";
+
 async fn read_schema(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
     let tables: Vec<(String, String)> = sqlx::query_as(
         "SELECT CAST(TABLE_NAME AS CHAR), IF(TABLE_TYPE = 'VIEW', 'view', 'table') \
@@ -170,9 +174,34 @@ async fn read_schema(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>,
     .fetch_all(&mut *connection)
     .await?;
 
+    // COLUMN_NAME is NULL for a functional index; MariaDB has no EXPRESSION
+    // column to print it, so both engines show a placeholder.
+    let index_rows: Vec<(String, String, i64, Option<String>)> = sqlx::query_as(
+        "SELECT CAST(TABLE_NAME AS CHAR), CAST(INDEX_NAME AS CHAR), CAST(NON_UNIQUE AS SIGNED), \
+                CAST(COLUMN_NAME AS CHAR) \
+         FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() \
+         ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut indexes_by_table = group_index_columns(
+        index_rows
+            .into_iter()
+            .map(|(table, index, non_unique, column)| IndexColumnRow {
+                table,
+                primary: index == MYSQL_PRIMARY_INDEX,
+                index,
+                unique: non_unique == 0,
+                column: column.unwrap_or_else(|| EXPRESSION_PLACEHOLDER.to_owned()),
+            })
+            .collect(),
+    );
+
     Ok(tables
         .into_iter()
         .map(|(name, kind)| TableInfo {
+            indexes: indexes_by_table.remove(&name).unwrap_or_default(),
+            schema: None,
             columns: columns
                 .iter()
                 .filter(|column| column.0 == name)
@@ -274,6 +303,15 @@ mod tests {
         assert!(orders.columns[0].pk && orders.columns[0].generated);
         assert_eq!(orders.foreign_keys[0].to_table, "graft_customers");
         assert_eq!(orders.foreign_keys[0].to_column, "id");
+        let primary = orders.indexes.iter().find(|index| index.primary).unwrap();
+        assert_eq!(primary.columns, vec!["id"]);
+        assert!(
+            orders
+                .indexes
+                .iter()
+                .any(|index| !index.unique && index.columns == vec!["customer_id"]),
+            "the foreign key gets its own index"
+        );
         let customers = schema
             .iter()
             .find(|table| table.name == "graft_customers")

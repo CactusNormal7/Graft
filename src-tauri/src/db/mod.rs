@@ -18,6 +18,7 @@ mod sqlite;
 #[cfg(test)]
 mod test_support;
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -126,14 +127,63 @@ pub struct ForeignKey {
     pub to_column: String,
 }
 
+/// An index of a table. `columns` holds column names, or the expression of
+/// an expression index as the engine prints it.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct IndexInfo {
+    pub name: String,
+    pub columns: Vec<String>,
+    pub unique: bool,
+    /// True for the index backing the primary key.
+    pub primary: bool,
+}
+
 /// A table or view, with everything the relation-aware features need.
 #[derive(Serialize, Debug)]
 pub struct TableInfo {
+    /// The name to write in SQL: bare, or `schema.table` for a PostgreSQL
+    /// relation outside the `search_path`.
     pub name: String,
+    /// PostgreSQL schema (namespace) holding it; absent for SQLite and MySQL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
     /// "table" or "view".
     pub kind: String,
     pub columns: Vec<ColumnInfo>,
     pub foreign_keys: Vec<ForeignKey>,
+    pub indexes: Vec<IndexInfo>,
+}
+
+/// Stands for an index part that is an expression when the engine does not
+/// print it (SQLite, MariaDB).
+const EXPRESSION_PLACEHOLDER: &str = "(expression)";
+
+/// One column of one index, as SQLite and MySQL list them: one row per column.
+struct IndexColumnRow {
+    table: String,
+    index: String,
+    unique: bool,
+    primary: bool,
+    column: String,
+}
+
+/// Fold index-column rows (ordered by table, index, then column position)
+/// into one `IndexInfo` per index, grouped by table name.
+fn group_index_columns(rows: Vec<IndexColumnRow>) -> HashMap<String, Vec<IndexInfo>> {
+    let mut indexes_by_table: HashMap<String, Vec<IndexInfo>> = HashMap::new();
+    for row in rows {
+        let indexes = indexes_by_table.entry(row.table).or_default();
+        match indexes.last_mut() {
+            Some(index) if index.name == row.index => index.columns.push(row.column),
+            _ => indexes.push(IndexInfo {
+                name: row.index,
+                columns: vec![row.column],
+                unique: row.unique,
+                primary: row.primary,
+            }),
+        }
+    }
+    indexes_by_table
 }
 
 /// Execute a block's SQL on the project's session. `max_rows` caps how many
@@ -244,6 +294,31 @@ fn strip_leading_comments(sql: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn index_column(table: &str, index: &str, column: &str) -> IndexColumnRow {
+        IndexColumnRow {
+            table: table.into(),
+            index: index.into(),
+            unique: index.starts_with("uq"),
+            primary: false,
+            column: column.into(),
+        }
+    }
+
+    #[test]
+    fn groups_index_columns_per_table_and_index() {
+        let grouped = group_index_columns(vec![
+            index_column("orders", "idx_orders_customer", "customer_id"),
+            index_column("orders", "uq_orders_number", "year"),
+            index_column("orders", "uq_orders_number", "number"),
+            index_column("users", "uq_users_email", "email"),
+        ]);
+        let orders = &grouped["orders"];
+        assert_eq!(orders.len(), 2);
+        assert_eq!(orders[1].columns, vec!["year", "number"]);
+        assert!(orders[1].unique);
+        assert_eq!(grouped["users"][0].name, "uq_users_email");
+    }
 
     #[test]
     fn parses_connection_configs_from_the_frontend() {

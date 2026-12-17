@@ -16,7 +16,8 @@ use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, 
 
 use super::results::{text_cell_to_json, ResultCollector};
 use super::{
-    connect_with_timeout, ColumnInfo, ForeignKey, QueryResult, ServerConnection, SslMode, TableInfo,
+    connect_with_timeout, ColumnInfo, ForeignKey, IndexInfo, QueryResult, ServerConnection,
+    SslMode, TableInfo,
 };
 
 pub(super) async fn connect(
@@ -118,8 +119,16 @@ pub async fn server_version(
     Ok(format!("PostgreSQL {version}"))
 }
 
-const VISIBLE_RELATIONS: &str = "n.nspname = ANY (current_schemas(false)) \
+/// Relations of every user schema: system schemas and the temporary schemas
+/// of other sessions are left out.
+const USER_RELATIONS: &str = "n.nspname NOT IN ('pg_catalog', 'information_schema') \
+     AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp\\_%' \
      AND c.relkind IN ('r', 'p', 'v', 'm', 'f')";
+
+/// How SQL refers to relation `c` of schema `n`: bare when the `search_path`
+/// finds it, `schema.table` otherwise.
+const RELATION_NAME: &str = "CASE WHEN pg_table_is_visible(c.oid) THEN c.relname::text \
+     ELSE n.nspname || '.' || c.relname END";
 
 pub async fn introspect(
     server: &ServerConnection,
@@ -137,18 +146,18 @@ pub async fn introspect(
 }
 
 async fn read_schema(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
-    let relations: Vec<(String, String)> = sqlx::query_as(&format!(
-        "SELECT c.relname::text, \
+    let relations: Vec<(String, String, String)> = sqlx::query_as(&format!(
+        "SELECT {RELATION_NAME}, n.nspname::text, \
                 CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END \
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
-         WHERE {VISIBLE_RELATIONS} \
-         ORDER BY c.relname"
+         WHERE {USER_RELATIONS} \
+         ORDER BY n.nspname, c.relname"
     ))
     .fetch_all(&mut *connection)
     .await?;
 
     let columns: Vec<(String, String, String, bool, bool, bool)> = sqlx::query_as(&format!(
-        "SELECT c.relname::text, a.attname::text, format_type(a.atttypid, a.atttypmod), \
+        "SELECT {RELATION_NAME}, a.attname::text, format_type(a.atttypid, a.atttypmod), \
                 a.attnotnull, \
                 COALESCE(a.attnum = ANY (pk.indkey), false), \
                 a.attidentity <> '' OR COALESCE(pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%', false) \
@@ -157,31 +166,53 @@ async fn read_schema(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
          JOIN pg_namespace n ON n.oid = c.relnamespace \
          LEFT JOIN pg_index pk ON pk.indrelid = c.oid AND pk.indisprimary \
          LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
-         WHERE {VISIBLE_RELATIONS} AND a.attnum > 0 AND NOT a.attisdropped \
-         ORDER BY c.relname, a.attnum"
+         WHERE {USER_RELATIONS} AND a.attnum > 0 AND NOT a.attisdropped \
+         ORDER BY c.oid, a.attnum"
     ))
     .fetch_all(&mut *connection)
     .await?;
 
+    // The target is named like any relation: bare if the search_path finds it.
     let foreign_keys: Vec<(String, String, String, String)> = sqlx::query_as(&format!(
-        "SELECT c.relname::text, a.attname::text, target.relname::text, target_column.attname::text \
+        "SELECT {RELATION_NAME}, a.attname::text, \
+                CASE WHEN pg_table_is_visible(target.oid) THEN target.relname::text \
+                     ELSE target_namespace.nspname || '.' || target.relname END, \
+                target_column.attname::text \
          FROM pg_constraint fk \
          JOIN pg_class c ON c.oid = fk.conrelid \
          JOIN pg_namespace n ON n.oid = c.relnamespace \
          JOIN pg_class target ON target.oid = fk.confrelid \
+         JOIN pg_namespace target_namespace ON target_namespace.oid = target.relnamespace \
          CROSS JOIN LATERAL unnest(fk.conkey, fk.confkey) AS pair(column_number, target_number) \
          JOIN pg_attribute a ON a.attrelid = fk.conrelid AND a.attnum = pair.column_number \
          JOIN pg_attribute target_column \
               ON target_column.attrelid = fk.confrelid AND target_column.attnum = pair.target_number \
-         WHERE fk.contype = 'f' AND {VISIBLE_RELATIONS} \
-         ORDER BY c.relname, fk.conname"
+         WHERE fk.contype = 'f' AND {USER_RELATIONS} \
+         ORDER BY c.oid, fk.conname"
+    ))
+    .fetch_all(&mut *connection)
+    .await?;
+
+    // pg_get_indexdef(index, n, true) prints the n-th key column, or its
+    // expression for an expression index; INCLUDE columns are left out.
+    let indexes: Vec<(String, String, Vec<String>, bool, bool)> = sqlx::query_as(&format!(
+        "SELECT {RELATION_NAME}, index_class.relname::text, \
+                ARRAY(SELECT pg_get_indexdef(ix.indexrelid, key_number, true) \
+                      FROM generate_series(1, ix.indnkeyatts) AS key_number ORDER BY key_number), \
+                ix.indisunique, ix.indisprimary \
+         FROM pg_index ix \
+         JOIN pg_class index_class ON index_class.oid = ix.indexrelid \
+         JOIN pg_class c ON c.oid = ix.indrelid \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE {USER_RELATIONS} \
+         ORDER BY c.oid, index_class.relname"
     ))
     .fetch_all(&mut *connection)
     .await?;
 
     Ok(relations
         .into_iter()
-        .map(|(name, kind)| TableInfo {
+        .map(|(name, schema, kind)| TableInfo {
             columns: columns
                 .iter()
                 .filter(|column| column.0 == name)
@@ -204,6 +235,17 @@ async fn read_schema(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
                     to_column: to_column.clone(),
                 })
                 .collect(),
+            indexes: indexes
+                .iter()
+                .filter(|index| index.0 == name)
+                .map(|(_, index, columns, unique, primary)| IndexInfo {
+                    name: index.clone(),
+                    columns: columns.clone(),
+                    unique: *unique,
+                    primary: *primary,
+                })
+                .collect(),
+            schema: Some(schema),
             name,
             kind,
         })
@@ -226,7 +268,7 @@ mod tests {
         run(
             &server,
             password,
-            "DROP TABLE IF EXISTS graft_orders, graft_customers",
+            "DROP TABLE IF EXISTS graft_orders, graft_customers; DROP SCHEMA IF EXISTS graft_archive CASCADE",
             10,
         )
         .await
@@ -237,7 +279,11 @@ mod tests {
             "CREATE TABLE graft_customers (id serial PRIMARY KEY, name text NOT NULL, vip boolean);\n\
              CREATE TABLE graft_orders (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, \
                customer_id int REFERENCES graft_customers(id), total numeric(10,2), placed_on date);\n\
-             INSERT INTO graft_customers (name, vip) VALUES ('Ada', true), ('Linus', false);",
+             INSERT INTO graft_customers (name, vip) VALUES ('Ada', true), ('Linus', false);\n\
+             CREATE INDEX graft_orders_double_total ON graft_orders ((total * 2));\n\
+             CREATE SCHEMA graft_archive;\n\
+             CREATE TABLE graft_archive.graft_orders (id int PRIMARY KEY, \
+               customer_id int REFERENCES graft_customers(id));",
             10,
         )
         .await
@@ -288,6 +334,19 @@ mod tests {
             .find(|table| table.name == "graft_customers")
             .unwrap();
         assert!(customers.columns[0].generated, "serial is generated");
+        let primary = orders.indexes.iter().find(|index| index.primary).unwrap();
+        assert_eq!(primary.columns, vec!["id"]);
+        assert!(orders
+            .indexes
+            .iter()
+            .any(|index| index.columns == vec!["(total * 2::numeric)"]));
+
+        let archived = schema
+            .iter()
+            .find(|table| table.name == "graft_archive.graft_orders")
+            .expect("a schema outside the search_path is listed, qualified");
+        assert_eq!(archived.schema.as_deref(), Some("graft_archive"));
+        assert_eq!(archived.foreign_keys[0].to_table, "graft_customers");
         assert!(customers.columns[1].notnull);
 
         assert!(server_version(&server, password)
@@ -297,7 +356,7 @@ mod tests {
         run(
             &server,
             password,
-            "DROP TABLE graft_orders, graft_customers",
+            "DROP SCHEMA graft_archive CASCADE; DROP TABLE graft_orders, graft_customers",
             10,
         )
         .await
