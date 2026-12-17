@@ -55,6 +55,7 @@ pub fn run() {
         .menu(menu::build)
         .on_menu_event(|app, event| menu::forward_to_frontend(app, event.id().as_ref()))
         .manage(FileScope::default())
+        .manage(db::SessionStore::default())
         .manage(UnsavedChanges::default())
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -71,6 +72,7 @@ pub fn run() {
             db::execute_sql,
             db::introspect_schema,
             db::test_connection,
+            db::reset_session,
             credentials::save_password,
             credentials::delete_password,
             credentials::has_password,

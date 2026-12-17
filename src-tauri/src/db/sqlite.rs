@@ -16,7 +16,7 @@ use super::{strip_leading_comments, ColumnInfo, ForeignKey, QueryResult, TableIn
 /// each command runs one unit of work and closes the connection afterwards.
 /// `filename()` (rather than URL parsing) keeps Windows paths and paths
 /// containing `?` or `#` intact.
-async fn connect(db_path: &str) -> Result<SqliteConnection, sqlx::Error> {
+pub(super) async fn connect(db_path: &str) -> Result<SqliteConnection, sqlx::Error> {
     SqliteConnectOptions::new()
         .filename(db_path)
         .create_if_missing(true)
@@ -95,19 +95,26 @@ async fn fetch_rows(
     // so the UI can show headers. Best effort — some scripts can't be prepared.
     if columns.is_empty() {
         if let Ok(stmt) = conn.prepare(sql).await {
-            columns = stmt.columns().iter().map(|c| c.name().to_string()).collect();
+            columns = stmt
+                .columns()
+                .iter()
+                .map(|c| c.name().to_string())
+                .collect();
         }
     }
 
     Ok((columns, rows, total_rows))
 }
 
-async fn run_sql(db_path: &str, sql: &str, max_rows: usize) -> Result<QueryResult, sqlx::Error> {
-    let mut conn = connect(db_path).await?;
-
+/// Run a block's SQL on an open connection (a session kept between blocks).
+pub(super) async fn run_on(
+    conn: &mut SqliteConnection,
+    sql: &str,
+    max_rows: usize,
+) -> Result<QueryResult, sqlx::Error> {
     let started = Instant::now();
     let result = if returns_rows(sql) {
-        let (columns, rows, total_rows) = fetch_rows(&mut conn, sql, max_rows).await?;
+        let (columns, rows, total_rows) = fetch_rows(conn, sql, max_rows).await?;
         QueryResult {
             columns,
             truncated: total_rows > rows.len(),
@@ -117,7 +124,7 @@ async fn run_sql(db_path: &str, sql: &str, max_rows: usize) -> Result<QueryResul
             total_rows,
         }
     } else {
-        let outcome = sqlx::query(sql).execute(&mut conn).await?;
+        let outcome = sqlx::query(sql).execute(&mut *conn).await?;
         QueryResult {
             columns: vec![],
             rows: vec![],
@@ -127,8 +134,6 @@ async fn run_sql(db_path: &str, sql: &str, max_rows: usize) -> Result<QueryResul
             truncated: false,
         }
     };
-
-    conn.close().await?;
     Ok(result)
 }
 
@@ -136,14 +141,22 @@ fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-pub async fn run(db_path: &str, sql: &str, max_rows: usize) -> Result<QueryResult, String> {
-    run_sql(db_path, sql, max_rows).await.map_err(|error| error.to_string())
+#[cfg(test)]
+async fn run(db_path: &str, sql: &str, max_rows: usize) -> Result<QueryResult, String> {
+    let mut conn = connect(db_path).await.map_err(|error| error.to_string())?;
+    let result = run_on(&mut conn, sql, max_rows)
+        .await
+        .map_err(|error| error.to_string())?;
+    conn.close().await.map_err(|error| error.to_string())?;
+    Ok(result)
 }
 
 pub async fn server_version(db_path: &str) -> Result<String, String> {
     let read_version = async {
         let mut conn = connect(db_path).await?;
-        let version: String = sqlx::query_scalar("SELECT sqlite_version()").fetch_one(&mut conn).await?;
+        let version: String = sqlx::query_scalar("SELECT sqlite_version()")
+            .fetch_one(&mut conn)
+            .await?;
         conn.close().await?;
         Ok::<_, sqlx::Error>(version)
     };
@@ -157,12 +170,11 @@ async fn table_columns(
 ) -> Result<Vec<ColumnInfo>, sqlx::Error> {
     // Table-valued pragma functions take the name as a bound parameter, so no
     // identifier escaping is needed.
-    let rows: Vec<(String, Option<String>, i64, i64)> = sqlx::query_as(
-        "SELECT name, type, \"notnull\", pk FROM pragma_table_info(?) ORDER BY cid",
-    )
-    .bind(table)
-    .fetch_all(&mut *conn)
-    .await?;
+    let rows: Vec<(String, Option<String>, i64, i64)> =
+        sqlx::query_as("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?) ORDER BY cid")
+            .bind(table)
+            .fetch_all(&mut *conn)
+            .await?;
 
     Ok(rows
         .into_iter()
@@ -231,7 +243,9 @@ async fn read_schema(db_path: &str) -> Result<Vec<TableInfo>, sqlx::Error> {
 }
 
 pub async fn introspect(db_path: &str) -> Result<Vec<TableInfo>, String> {
-    read_schema(db_path).await.map_err(|error| error.to_string())
+    read_schema(db_path)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -258,9 +272,13 @@ mod tests {
         let db = dir.join("t.db");
         let db = db.to_string_lossy();
 
-        run(&db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)", 10)
-            .await
-            .unwrap();
+        run(
+            &db,
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)",
+            10,
+        )
+        .await
+        .unwrap();
         let inserted = run(&db, "INSERT INTO t (name) VALUES ('a'), ('b'), ('c')", 10)
             .await
             .unwrap();
@@ -272,7 +290,9 @@ mod tests {
         assert_eq!(capped.total_rows, 3);
         assert!(capped.truncated);
 
-        let empty = run(&db, "SELECT id, name FROM t WHERE 0", 10).await.unwrap();
+        let empty = run(&db, "SELECT id, name FROM t WHERE 0", 10)
+            .await
+            .unwrap();
         assert_eq!(empty.columns, vec!["id", "name"]);
         assert!(empty.rows.is_empty());
 
@@ -280,7 +300,10 @@ mod tests {
         assert_eq!(schema.len(), 1);
         assert_eq!(schema[0].columns.len(), 2);
         assert!(schema[0].columns[0].pk);
-        assert!(schema[0].columns[0].generated, "INTEGER PRIMARY KEY aliases the rowid");
+        assert!(
+            schema[0].columns[0].generated,
+            "INTEGER PRIMARY KEY aliases the rowid"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }

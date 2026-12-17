@@ -6,19 +6,26 @@
 //! the work, and answers with the same [`QueryResult`] / [`TableInfo`] shapes,
 //! so the canvas never has to know which engine it talks to.
 //!
-//! Every command opens its own connection and closes it afterwards: a block run
-//! is one unit of work, and it keeps engine-side session state predictable.
+//! Block runs share one session per project (see `session.rs`), so settings,
+//! temporary tables and transactions carry over from one block to the next.
+//! Introspection and connection tests use short-lived connections of their own.
 
 mod mysql;
 mod postgres;
 mod results;
+mod session;
 mod sqlite;
+#[cfg(test)]
+mod test_support;
 
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tauri::State;
 
 use crate::credentials;
+
+pub use session::SessionStore;
 
 /// Default cap on how many rows are converted to JSON and shipped to the
 /// frontend. The UI paginates anyway, and serializing a very large result over
@@ -129,26 +136,34 @@ pub struct TableInfo {
     pub foreign_keys: Vec<ForeignKey>,
 }
 
-/// Execute a block's SQL. `max_rows` caps how many rows are returned
-/// (defaults to `DEFAULT_MAX_ROWS`). Errors come back as display strings.
+/// Execute a block's SQL on the project's session. `max_rows` caps how many
+/// rows are returned (defaults to `DEFAULT_MAX_ROWS`). Errors come back as
+/// display strings.
 #[tauri::command]
 pub async fn execute_sql(
+    sessions: State<'_, SessionStore>,
     connection: ConnectionConfig,
     sql: String,
     max_rows: Option<usize>,
 ) -> Result<QueryResult, String> {
     let max_rows = max_rows.unwrap_or(DEFAULT_MAX_ROWS).max(1);
-    match connection {
-        ConnectionConfig::Sqlite { path } => sqlite::run(&path, &sql, max_rows).await,
-        ConnectionConfig::Postgres(server) => {
-            let password = server.resolve_password(None)?;
-            postgres::run(&server, password.as_deref(), &sql, max_rows).await
+    let resolve_password = || match &connection {
+        ConnectionConfig::Sqlite { .. } => Ok(None),
+        ConnectionConfig::Postgres(server) | ConnectionConfig::Mysql(server) => {
+            server.resolve_password(None)
         }
-        ConnectionConfig::Mysql(server) => {
-            let password = server.resolve_password(None)?;
-            mysql::run(&server, password.as_deref(), &sql, max_rows).await
-        }
-    }
+    };
+    sessions
+        .run(&connection, resolve_password, &sql, max_rows)
+        .await
+}
+
+/// Close the session: discards temporary tables and settings, and rolls back
+/// a transaction left open. The next run starts a fresh session.
+#[tauri::command]
+pub async fn reset_session(sessions: State<'_, SessionStore>) -> Result<(), String> {
+    sessions.reset().await;
+    Ok(())
 }
 
 /// Read the database structure: tables/views with their columns and foreign
@@ -211,9 +226,15 @@ fn strip_leading_comments(sql: &str) -> &str {
     let mut rest = sql.trim_start();
     loop {
         if let Some(after) = rest.strip_prefix("--") {
-            rest = after.find('\n').map_or("", |i| &after[i + 1..]).trim_start();
+            rest = after
+                .find('\n')
+                .map_or("", |i| &after[i + 1..])
+                .trim_start();
         } else if let Some(after) = rest.strip_prefix("/*") {
-            rest = after.find("*/").map_or("", |i| &after[i + 2..]).trim_start();
+            rest = after
+                .find("*/")
+                .map_or("", |i| &after[i + 2..])
+                .trim_start();
         } else {
             return rest;
         }
@@ -261,7 +282,13 @@ mod tests {
             ssl_mode: SslMode::Prefer,
             credential_id: None,
         };
-        assert_eq!(server.resolve_password(Some("typed".into())).unwrap().as_deref(), Some("typed"));
+        assert_eq!(
+            server
+                .resolve_password(Some("typed".into()))
+                .unwrap()
+                .as_deref(),
+            Some("typed")
+        );
         assert_eq!(server.resolve_password(None).unwrap(), None);
     }
 }

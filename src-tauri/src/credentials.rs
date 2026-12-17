@@ -18,7 +18,9 @@ pub fn read_password(credential_id: &str) -> Result<Option<String>, String> {
     match entry(credential_id)?.get_password() {
         Ok(password) => Ok(Some(password)),
         Err(keyring::Error::NoEntry) => Ok(None),
-        Err(error) => Err(format!("could not read the password from the keychain: {error}")),
+        Err(error) => Err(format!(
+            "could not read the password from the keychain: {error}"
+        )),
     }
 }
 
@@ -35,7 +37,9 @@ pub fn save_password(credential_id: String, password: String) -> Result<(), Stri
 pub fn delete_password(credential_id: String) -> Result<(), String> {
     match entry(&credential_id)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(error) => Err(format!("could not remove the password from the keychain: {error}")),
+        Err(error) => Err(format!(
+            "could not remove the password from the keychain: {error}"
+        )),
     }
 }
 

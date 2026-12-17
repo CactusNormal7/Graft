@@ -14,9 +14,14 @@ use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
 use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, ValueRef};
 
 use super::results::{text_cell_to_json, ResultCollector};
-use super::{connect_with_timeout, ColumnInfo, ForeignKey, QueryResult, ServerConnection, SslMode, TableInfo};
+use super::{
+    connect_with_timeout, ColumnInfo, ForeignKey, QueryResult, ServerConnection, SslMode, TableInfo,
+};
 
-async fn connect(server: &ServerConnection, password: Option<&str>) -> Result<MySqlConnection, String> {
+pub(super) async fn connect(
+    server: &ServerConnection,
+    password: Option<&str>,
+) -> Result<MySqlConnection, String> {
     let mut options = MySqlConnectOptions::new()
         .host(&server.host)
         .port(server.port)
@@ -52,48 +57,87 @@ fn cell_to_json(row: &MySqlRow, index: usize) -> Value {
 }
 
 fn column_names(row: &MySqlRow) -> Vec<String> {
-    row.columns().iter().map(|column| column.name().to_string()).collect()
+    row.columns()
+        .iter()
+        .map(|column| column.name().to_string())
+        .collect()
 }
 
-pub async fn run(
+/// Run a block's SQL on an open connection (a session kept between blocks).
+pub(super) async fn run_on(
+    connection: &mut MySqlConnection,
+    sql: &str,
+    max_rows: usize,
+) -> Result<QueryResult, sqlx::Error> {
+    let mut collector = ResultCollector::new(max_rows);
+    let mut outcomes = connection.fetch_many(sql);
+    while let Some(outcome) = outcomes.try_next().await? {
+        match outcome {
+            Either::Left(statement) => collector.end_statement(statement.rows_affected()),
+            Either::Right(row) => collector.add_row(
+                || column_names(&row),
+                || {
+                    (0..row.len())
+                        .map(|index| cell_to_json(&row, index))
+                        .collect()
+                },
+            ),
+        }
+    }
+    Ok(collector.finish())
+}
+
+#[cfg(test)]
+async fn run(
     server: &ServerConnection,
     password: Option<&str>,
     sql: &str,
     max_rows: usize,
 ) -> Result<QueryResult, String> {
     let mut connection = connect(server, password).await?;
-    let mut collector = ResultCollector::new(max_rows);
-    {
-        let mut outcomes = connection.fetch_many(sql);
-        while let Some(outcome) = outcomes.try_next().await.map_err(|error| error.to_string())? {
-            match outcome {
-                Either::Left(statement) => collector.end_statement(statement.rows_affected()),
-                Either::Right(row) => collector.add_row(
-                    || column_names(&row),
-                    || (0..row.len()).map(|index| cell_to_json(&row, index)).collect(),
-                ),
-            }
-        }
-    }
-    connection.close().await.map_err(|error| error.to_string())?;
-    Ok(collector.finish())
+    let result = run_on(&mut connection, sql, max_rows)
+        .await
+        .map_err(|error| error.to_string())?;
+    connection
+        .close()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(result)
 }
 
-pub async fn server_version(server: &ServerConnection, password: Option<&str>) -> Result<String, String> {
+pub async fn server_version(
+    server: &ServerConnection,
+    password: Option<&str>,
+) -> Result<String, String> {
     let mut connection = connect(server, password).await?;
     let version: String = sqlx::query_scalar("SELECT CAST(VERSION() AS CHAR)")
         .fetch_one(&mut connection)
         .await
         .map_err(|error| error.to_string())?;
-    connection.close().await.map_err(|error| error.to_string())?;
-    let engine = if version.to_ascii_lowercase().contains("mariadb") { "MariaDB" } else { "MySQL" };
+    connection
+        .close()
+        .await
+        .map_err(|error| error.to_string())?;
+    let engine = if version.to_ascii_lowercase().contains("mariadb") {
+        "MariaDB"
+    } else {
+        "MySQL"
+    };
     Ok(format!("{engine} {version}"))
 }
 
-pub async fn introspect(server: &ServerConnection, password: Option<&str>) -> Result<Vec<TableInfo>, String> {
+pub async fn introspect(
+    server: &ServerConnection,
+    password: Option<&str>,
+) -> Result<Vec<TableInfo>, String> {
     let mut connection = connect(server, password).await?;
-    let schema = read_schema(&mut connection).await.map_err(|error| error.to_string())?;
-    connection.close().await.map_err(|error| error.to_string())?;
+    let schema = read_schema(&mut connection)
+        .await
+        .map_err(|error| error.to_string())?;
+    connection
+        .close()
+        .await
+        .map_err(|error| error.to_string())?;
     Ok(schema)
 }
 
@@ -132,13 +176,15 @@ async fn read_schema(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>,
             columns: columns
                 .iter()
                 .filter(|column| column.0 == name)
-                .map(|(_, column, data_type, notnull, pk, generated)| ColumnInfo {
-                    name: column.clone(),
-                    data_type: data_type.clone(),
-                    notnull: *notnull != 0,
-                    pk: *pk != 0,
-                    generated: *generated != 0,
-                })
+                .map(
+                    |(_, column, data_type, notnull, pk, generated)| ColumnInfo {
+                        name: column.clone(),
+                        data_type: data_type.clone(),
+                        notnull: *notnull != 0,
+                        pk: *pk != 0,
+                        generated: *generated != 0,
+                    },
+                )
                 .collect(),
             foreign_keys: foreign_keys
                 .iter()
@@ -159,34 +205,23 @@ async fn read_schema(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>,
 /// `GRAFT_TEST_MYSQL` to `host:port:database:user:password`.
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::server_from_env;
     use super::*;
-
-    fn test_server() -> Option<(ServerConnection, String)> {
-        let spec = std::env::var("GRAFT_TEST_MYSQL").ok()?;
-        let parts: Vec<&str> = spec.splitn(5, ':').collect();
-        let [host, port, database, user, password] = parts[..] else {
-            panic!("GRAFT_TEST_MYSQL must be host:port:database:user:password");
-        };
-        let server = ServerConnection {
-            host: host.into(),
-            port: port.parse().expect("port"),
-            database: database.into(),
-            user: user.into(),
-            ssl_mode: SslMode::Prefer,
-            credential_id: None,
-        };
-        Some((server, password.into()))
-    }
 
     #[tokio::test]
     async fn runs_scripts_and_reads_the_schema() {
-        let Some((server, password)) = test_server() else {
+        let Some((server, password)) = server_from_env("GRAFT_TEST_MYSQL") else {
             return;
         };
         let password = Some(password.as_str());
-        run(&server, password, "DROP TABLE IF EXISTS graft_orders, graft_customers", 10)
-            .await
-            .unwrap();
+        run(
+            &server,
+            password,
+            "DROP TABLE IF EXISTS graft_orders, graft_customers",
+            10,
+        )
+        .await
+        .unwrap();
         let created = run(
             &server,
             password,
@@ -211,7 +246,10 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(selected.columns, vec!["id", "name", "vip", "total", "placed_on"]);
+        assert_eq!(
+            selected.columns,
+            vec!["id", "name", "vip", "total", "placed_on"]
+        );
         assert_eq!(selected.total_rows, 2);
         assert!(selected.truncated);
         assert_eq!(
@@ -229,15 +267,28 @@ mod tests {
         assert!(error.unwrap_err().contains("graft_missing_table"));
 
         let schema = introspect(&server, password).await.unwrap();
-        let orders = schema.iter().find(|table| table.name == "graft_orders").unwrap();
+        let orders = schema
+            .iter()
+            .find(|table| table.name == "graft_orders")
+            .unwrap();
         assert!(orders.columns[0].pk && orders.columns[0].generated);
         assert_eq!(orders.foreign_keys[0].to_table, "graft_customers");
         assert_eq!(orders.foreign_keys[0].to_column, "id");
-        let customers = schema.iter().find(|table| table.name == "graft_customers").unwrap();
+        let customers = schema
+            .iter()
+            .find(|table| table.name == "graft_customers")
+            .unwrap();
         assert!(customers.columns[1].notnull);
 
         let version = server_version(&server, password).await.unwrap();
         assert!(version.starts_with("MySQL") || version.starts_with("MariaDB"));
-        run(&server, password, "DROP TABLE graft_orders, graft_customers", 10).await.unwrap();
+        run(
+            &server,
+            password,
+            "DROP TABLE graft_orders, graft_customers",
+            10,
+        )
+        .await
+        .unwrap();
     }
 }

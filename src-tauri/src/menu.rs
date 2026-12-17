@@ -19,8 +19,16 @@ struct Command {
     accelerator: Option<&'static str>,
 }
 
-const fn command(id: &'static str, label: &'static str, accelerator: Option<&'static str>) -> Command {
-    Command { id, label, accelerator }
+const fn command(
+    id: &'static str,
+    label: &'static str,
+    accelerator: Option<&'static str>,
+) -> Command {
+    Command {
+        id,
+        label,
+        accelerator,
+    }
 }
 
 // Shortcuts the block editor already uses (Mod+Enter, Shift+Mod+Enter, Mod+I…)
@@ -29,16 +37,37 @@ const NEW_PROJECT: Command = command("file.new_project", "New Project…", Some(
 const OPEN_PROJECT: Command = command("file.open_project", "Open…", Some("CmdOrCtrl+O"));
 const SAVE_PROJECT: Command = command("file.save_project", "Save", Some("CmdOrCtrl+S"));
 const IMPORT_FILE: Command = command("file.import", "Import .sql or .json…", None);
-const PROJECT_SETTINGS: Command = command("file.project_settings", "Project Settings…", Some("CmdOrCtrl+,"));
+const PROJECT_SETTINGS: Command = command(
+    "file.project_settings",
+    "Project Settings…",
+    Some("CmdOrCtrl+,"),
+);
 const CLOSE_PROJECT: Command = command("file.close_project", "Close Project", None);
-const COMMAND_PALETTE: Command = command("edit.command_palette", "Command Palette…", Some("CmdOrCtrl+K"));
+const COMMAND_PALETTE: Command = command(
+    "edit.command_palette",
+    "Command Palette…",
+    Some("CmdOrCtrl+K"),
+);
 const ZOOM_IN: Command = command("view.zoom_in", "Zoom In", Some("CmdOrCtrl+="));
 const ZOOM_OUT: Command = command("view.zoom_out", "Zoom Out", Some("CmdOrCtrl+-"));
 const FIT_TO_SCREEN: Command = command("view.fit_to_screen", "Fit to Screen", Some("CmdOrCtrl+0"));
-const TOGGLE_SIDEBAR: Command = command("view.toggle_sidebar", "Show / Hide Sidebar", Some("CmdOrCtrl+B"));
-const TOGGLE_DEPENDENCIES: Command = command("view.toggle_dependencies", "Show / Hide Detected Dependencies", None);
-const NEW_QUERY_BLOCK: Command = command("block.new_query", "New Query Block", Some("CmdOrCtrl+Shift+N"));
+const TOGGLE_SIDEBAR: Command = command(
+    "view.toggle_sidebar",
+    "Show / Hide Sidebar",
+    Some("CmdOrCtrl+B"),
+);
+const TOGGLE_DEPENDENCIES: Command = command(
+    "view.toggle_dependencies",
+    "Show / Hide Detected Dependencies",
+    None,
+);
+const NEW_QUERY_BLOCK: Command = command(
+    "block.new_query",
+    "New Query Block",
+    Some("CmdOrCtrl+Shift+N"),
+);
 const NEW_ZONE: Command = command("block.new_zone", "New Zone", None);
+const RESET_SESSION: Command = command("block.reset_session", "Reset Database Session", None);
 const RUN_ALL: Command = command("block.run_all", "Run All Blocks", Some("CmdOrCtrl+Shift+R"));
 
 fn item<R: Runtime>(app: &AppHandle<R>, command: &Command) -> tauri::Result<MenuItem<R>> {
@@ -74,7 +103,14 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         // WKWebView only gets copy/paste/undo shortcuts through these
         // standard items. Windows' webview handles them by itself.
         let menu = if cfg!(target_os = "macos") {
-            menu.undo().redo().separator().cut().copy().paste().select_all().separator()
+            menu.undo()
+                .redo()
+                .separator()
+                .cut()
+                .copy()
+                .paste()
+                .select_all()
+                .separator()
         } else {
             menu
         };
@@ -95,6 +131,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .item(&item(app, &NEW_ZONE)?)
         .separator()
         .item(&item(app, &RUN_ALL)?)
+        .item(&item(app, &RESET_SESSION)?)
         .build()?;
 
     let window_menu = {
@@ -122,7 +159,13 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         menu_bar = menu_bar.item(&app_menu);
     }
     menu_bar
-        .items(&[&file_menu, &edit_menu, &view_menu, &block_menu, &window_menu])
+        .items(&[
+            &file_menu,
+            &edit_menu,
+            &view_menu,
+            &block_menu,
+            &window_menu,
+        ])
         .build()
 }
 

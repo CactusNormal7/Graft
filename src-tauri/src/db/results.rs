@@ -108,14 +108,24 @@ pub fn text_cell_to_json(text: &str, type_name: &str) -> Value {
 
 fn is_integer_type(type_name: &str) -> bool {
     const INTEGER_TYPES: [&str; 9] = [
-        "INT2", "INT4", "INT8", "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "INTEGER", "BIGINT",
+        "INT2",
+        "INT4",
+        "INT8",
+        "TINYINT",
+        "SMALLINT",
+        "MEDIUMINT",
+        "INT",
+        "INTEGER",
+        "BIGINT",
     ];
     let base = type_name.trim_end_matches(" UNSIGNED");
     INTEGER_TYPES.contains(&base) || type_name == "YEAR"
 }
 
 fn is_float_type(type_name: &str) -> bool {
-    const FLOAT_TYPES: [&str; 7] = ["FLOAT4", "FLOAT8", "FLOAT", "DOUBLE", "REAL", "NUMERIC", "DECIMAL"];
+    const FLOAT_TYPES: [&str; 7] = [
+        "FLOAT4", "FLOAT8", "FLOAT", "DOUBLE", "REAL", "NUMERIC", "DECIMAL",
+    ];
     FLOAT_TYPES.contains(&type_name.trim_end_matches(" UNSIGNED"))
 }
 
@@ -177,7 +187,10 @@ mod tests {
         assert_eq!(text_cell_to_json("42", "INT UNSIGNED"), Value::from(42));
         assert_eq!(text_cell_to_json("1.5", "NUMERIC"), Value::from(1.5));
         assert_eq!(text_cell_to_json("t", "BOOL"), Value::Bool(true));
-        assert_eq!(text_cell_to_json("2026-12-16", "DATE"), Value::from("2026-12-16"));
+        assert_eq!(
+            text_cell_to_json("2026-12-16", "DATE"),
+            Value::from("2026-12-16")
+        );
         assert_eq!(
             text_cell_to_json("12345678901234567.89", "NUMERIC"),
             Value::from("12345678901234567.89"),
