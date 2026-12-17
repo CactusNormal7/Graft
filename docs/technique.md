@@ -263,7 +263,7 @@ Graft/
 │   │   ├── relativeTime.ts   # « 5 min ago », « yesterday » (accueil, migrations)
 │   │   ├── scriptSplit.ts    # découpe un script en instructions telles qu'écrites (commentaires, $$, refus BEGIN…END)
 │   │   ├── nodeArrangement.ts # aligner / répartir une sélection (rectangles absolus → coins)
-│   │   ├── diagnostics.ts    # requêtes de santé DBA par moteur (sessions, verrous, tailles, index inutilisés…)
+│   │   ├── diagnostics.ts    # requêtes de santé DBA par moteur (sessions, verrous, tailles, index, clés, rôles…)
 │   │   ├── rowSql.ts         # SQL des actions par ligne (UPDATE / DELETE / dupliquer / ouvrir)
 │   │   ├── sqlFormat.ts      # quoteIdent / quoteTableName / sqlLiteral (échappement SQL centralisé)
 │   │   ├── sqlErrorLocation.ts # où une erreur SQL se situe dans le bloc (position PG, messages SQLite/MySQL)
@@ -1125,6 +1125,7 @@ pose une zone `Diagnostics · <moteur>` et, dedans (`parentId`), un bloc
 `query` par requête de `diagnosticQueries(engine)`, en grille de deux colonnes
 dimensionnée d'avance ; rien n'est exécuté. Les requêtes ne lisent que les
 vues système (`pg_stat_activity`, `pg_blocking_pids`, `pg_stat_user_*`,
+`pg_constraint` / `pg_index`, `pg_stat_database`, `pg_roles`, `information_schema.table_constraints`,
 `information_schema.processlist` / `innodb_trx`, `sys.*`, `PRAGMA`, `dbstat`
 — activé dans le SQLite embarqué de `libsqlite3-sys`). Vérifiées sur
 PostgreSQL 16, MariaDB 10.11 et SQLite.

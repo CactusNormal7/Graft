@@ -444,10 +444,11 @@ affiche toute la sidebar.
 - **Zone de diagnostic** : **+ Block → Diagnostics zone** (ou la palette) pose
   une zone de requêtes de santé prêtes à lancer pour le moteur du projet, sans
   les exécuter. PostgreSQL : requêtes en cours, sessions bloquées (et qui
-  bloque), plus grosses tables, index jamais utilisés, tables à « vacuumer ».
+  bloque), plus grosses tables, index jamais utilisés, tables à « vacuumer »,
+  clés étrangères sans index, tables sans clé primaire, taux de cache, rôles.
   MySQL / MariaDB : requêtes en cours, transactions ouvertes, attentes de
   verrou (schéma `sys`), plus grosses tables, index inutilisés (demande
-  `performance_schema`). SQLite : contrôle d'intégrité, violations de clés
+  `performance_schema`), tables sans clé primaire. SQLite : contrôle d'intégrité, violations de clés
   étrangères, place prise par table et index, liste des index, taille du
   fichier. Le ▷ de la zone les lance toutes.
 - **Notes** : **Note** dans la barre (ou clic droit sur le fond, ou la palette)
