@@ -13,7 +13,7 @@ use sqlx::sqlite::SqliteConnection;
 use sqlx::Connection;
 use tokio::sync::Mutex;
 
-use super::{mysql, postgres, sqlite, ConnectionConfig, QueryResult, ServerConnection};
+use super::{mysql, postgres, sqlite, ConnectionConfig, QueryResult, ServerConnection, SqlError};
 
 enum EngineConnection {
     Sqlite(SqliteConnection),
@@ -75,7 +75,7 @@ impl SessionStore {
         resolve_password: impl FnOnce() -> Result<Option<String>, String>,
         sql: &str,
         max_rows: usize,
-    ) -> Result<QueryResult, String> {
+    ) -> Result<QueryResult, SqlError> {
         let key = session_key(config);
         let mut current = self.current.lock().await;
         if current.as_ref().is_some_and(|session| session.key != key) {
@@ -95,11 +95,14 @@ impl SessionStore {
             Err(error) => {
                 if is_connection_lost(&error) {
                     *current = None;
-                    return Err(format!(
+                    return Err(SqlError::from(format!(
                         "{error} (the connection was lost; the next run reconnects)"
-                    ));
+                    )));
                 }
-                Err(error.to_string())
+                Err(SqlError {
+                    message: error.to_string(),
+                    position: postgres::error_position(&error),
+                })
             }
         }
     }
@@ -199,8 +202,8 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            error.contains("scratch"),
-            "temporary table is gone after a reset: {error}"
+            error.message.contains("scratch"),
+            "temporary table is gone after a reset: {error:?}"
         );
 
         std::fs::remove_dir_all(dir).ok();

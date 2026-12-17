@@ -104,6 +104,26 @@ pub struct QueryResult {
     pub truncated: bool,
 }
 
+/// A failed run, as the block shows it: the message, and where the engine
+/// located the problem in the submitted SQL when it says so.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct SqlError {
+    pub message: String,
+    /// 0-based character offset in the submitted SQL. Only PostgreSQL reports
+    /// one; the frontend reads the location out of other engines' messages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<usize>,
+}
+
+impl From<String> for SqlError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            position: None,
+        }
+    }
+}
+
 /// One column of a table/view.
 #[derive(Serialize, Debug)]
 pub struct ColumnInfo {
@@ -195,7 +215,7 @@ pub async fn execute_sql(
     connection: ConnectionConfig,
     sql: String,
     max_rows: Option<usize>,
-) -> Result<QueryResult, String> {
+) -> Result<QueryResult, SqlError> {
     let max_rows = max_rows.unwrap_or(DEFAULT_MAX_ROWS).max(1);
     let resolve_password = || match &connection {
         ConnectionConfig::Sqlite { .. } => Ok(None),

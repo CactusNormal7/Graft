@@ -11,7 +11,9 @@
 
 use futures_util::TryStreamExt;
 use serde_json::Value;
-use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow, PgSslMode};
+use sqlx::postgres::{
+    PgConnectOptions, PgConnection, PgDatabaseError, PgErrorPosition, PgRow, PgSslMode,
+};
 use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, ValueRef};
 
 use super::results::{text_cell_to_json, ResultCollector};
@@ -83,6 +85,19 @@ pub(super) async fn run_on(
         }
     }
     Ok(collector.finish())
+}
+
+/// Where PostgreSQL located an error in the submitted SQL, as a 0-based
+/// character offset. None for other engines' errors and for errors raised
+/// inside a function body (their position refers to the function's code).
+pub(super) fn error_position(error: &sqlx::Error) -> Option<usize> {
+    let database_error = error
+        .as_database_error()?
+        .try_downcast_ref::<PgDatabaseError>()?;
+    match database_error.position()? {
+        PgErrorPosition::Original(position) => position.checked_sub(1),
+        PgErrorPosition::Internal { .. } => None,
+    }
 }
 
 #[cfg(test)]
@@ -258,6 +273,19 @@ async fn read_schema(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
 mod tests {
     use super::super::test_support::server_from_env;
     use super::*;
+
+    #[tokio::test]
+    async fn locates_a_syntax_error_in_the_submitted_sql() {
+        let Some((server, password)) = server_from_env("GRAFT_TEST_POSTGRES") else {
+            return;
+        };
+        let mut connection = connect(&server, Some(password.as_str())).await.unwrap();
+        let sql = "SELECT 1;\nSELECT * FORM graft_nowhere";
+        let error = run_on(&mut connection, sql, 10).await.unwrap_err();
+        let position = error_position(&error).expect("PostgreSQL reports a position");
+        assert!(sql[position..].starts_with("FORM"));
+        connection.close().await.unwrap();
+    }
 
     #[tokio::test]
     async fn runs_scripts_and_reads_the_schema() {
