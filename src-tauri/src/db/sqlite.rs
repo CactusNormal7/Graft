@@ -4,6 +4,7 @@
 //! `path_exists` command), so opening with `create_if_missing` only creates a
 //! database when a new project asks for one.
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use futures_util::TryStreamExt;
@@ -11,8 +12,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow};
 use sqlx::{Column, ConnectOptions, Connection, Executor, Row, Statement};
 
 use super::{
-    group_index_columns, strip_leading_comments, ColumnInfo, ForeignKey, IndexColumnRow, IndexInfo,
-    QueryResult, TableInfo, EXPRESSION_PLACEHOLDER,
+    group_index_columns, strip_leading_comments, ColumnInfo, DatabaseSchema, ForeignKey,
+    IndexColumnRow, IndexInfo, QueryResult, TableInfo, TriggerInfo, EXPRESSION_PLACEHOLDER,
 };
 
 /// Open a single connection to the database file. A pool would be overkill:
@@ -247,8 +248,59 @@ async fn table_indexes(
         .unwrap_or_default())
 }
 
-async fn read_schema(db_path: &str) -> Result<Vec<TableInfo>, sqlx::Error> {
+/// Timing and event of a trigger, read from its `CREATE TRIGGER` statement:
+/// SQLite stores nothing else. Without a timing keyword, SQLite means BEFORE.
+fn trigger_timing_and_event(definition: &str) -> (String, String) {
+    // Only the header counts: the body may hold any keyword.
+    let words: Vec<String> = definition
+        .split_whitespace()
+        .map(|word| word.to_uppercase())
+        .take_while(|word| word != "BEGIN")
+        .collect();
+    let timing = words
+        .iter()
+        .find_map(|word| match word.as_str() {
+            "BEFORE" | "AFTER" => Some(word.clone()),
+            "INSTEAD" => Some("INSTEAD OF".to_owned()),
+            _ => None,
+        })
+        .unwrap_or_else(|| "BEFORE".to_owned());
+    let event = words
+        .iter()
+        .find(|word| matches!(word.as_str(), "INSERT" | "UPDATE" | "DELETE"))
+        .cloned()
+        .unwrap_or_default();
+    (timing, event)
+}
+
+async fn read_triggers(
+    conn: &mut SqliteConnection,
+) -> Result<HashMap<String, Vec<TriggerInfo>>, sqlx::Error> {
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut triggers_by_table: HashMap<String, Vec<TriggerInfo>> = HashMap::new();
+    for (name, table, definition) in rows {
+        let (timing, event) = trigger_timing_and_event(&definition);
+        triggers_by_table
+            .entry(table)
+            .or_default()
+            .push(TriggerInfo {
+                name,
+                timing,
+                events: vec![event],
+                definition,
+            });
+    }
+    Ok(triggers_by_table)
+}
+
+async fn read_schema(db_path: &str) -> Result<DatabaseSchema, sqlx::Error> {
     let mut conn = connect(db_path).await?;
+    let mut triggers_by_table = read_triggers(&mut conn).await?;
 
     let entries: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, type FROM sqlite_master \
@@ -264,6 +316,7 @@ async fn read_schema(db_path: &str) -> Result<Vec<TableInfo>, sqlx::Error> {
         let foreign_keys = table_foreign_keys(&mut conn, &name).await?;
         let indexes = table_indexes(&mut conn, &name).await?;
         schema.push(TableInfo {
+            triggers: triggers_by_table.remove(&name).unwrap_or_default(),
             name,
             schema: None,
             kind,
@@ -274,10 +327,13 @@ async fn read_schema(db_path: &str) -> Result<Vec<TableInfo>, sqlx::Error> {
     }
 
     conn.close().await?;
-    Ok(schema)
+    Ok(DatabaseSchema {
+        tables: schema,
+        routines: Vec::new(),
+    })
 }
 
-pub async fn introspect(db_path: &str) -> Result<Vec<TableInfo>, String> {
+pub async fn introspect(db_path: &str) -> Result<DatabaseSchema, String> {
     read_schema(db_path)
         .await
         .map_err(|error| error.to_string())
@@ -286,6 +342,22 @@ pub async fn introspect(db_path: &str) -> Result<Vec<TableInfo>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_trigger_timing_and_event_from_the_header_only() {
+        let definition = "create trigger audit insert on t begin delete from log; end";
+        assert_eq!(
+            trigger_timing_and_event(definition),
+            ("BEFORE".to_owned(), "INSERT".to_owned())
+        );
+        assert_eq!(
+            trigger_timing_and_event(
+                "CREATE TRIGGER v_write INSTEAD OF DELETE ON v BEGIN SELECT 1; END"
+            )
+            .0,
+            "INSTEAD OF"
+        );
+    }
 
     #[test]
     fn detects_row_returning_statements() {
@@ -311,7 +383,9 @@ mod tests {
             &db,
             "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT); \
              CREATE UNIQUE INDEX uq_t_name ON t (name); \
-             CREATE INDEX idx_t_lower_name ON t (lower(name))",
+             CREATE INDEX idx_t_lower_name ON t (lower(name)); \
+             CREATE TRIGGER t_no_blank_name AFTER UPDATE OF name ON t \
+               BEGIN UPDATE t SET name = 'unnamed' WHERE id = new.id AND new.name = ''; END",
             10,
         )
         .await
@@ -333,7 +407,7 @@ mod tests {
         assert_eq!(empty.columns, vec!["id", "name"]);
         assert!(empty.rows.is_empty());
 
-        let schema = introspect(&db).await.unwrap();
+        let schema = introspect(&db).await.unwrap().tables;
         assert_eq!(schema.len(), 1);
         assert_eq!(schema[0].columns.len(), 2);
         assert!(schema[0].columns[0].pk);
@@ -347,6 +421,13 @@ mod tests {
         assert_eq!(indexes[0].columns, vec![EXPRESSION_PLACEHOLDER]);
         assert!(indexes[1].unique && !indexes[1].primary);
         assert_eq!(indexes[1].columns, vec!["name"]);
+        let trigger = &schema[0].triggers[0];
+        assert_eq!(trigger.name, "t_no_blank_name");
+        assert_eq!(
+            (trigger.timing.as_str(), trigger.events[0].as_str()),
+            ("AFTER", "UPDATE")
+        );
+        assert!(trigger.definition.starts_with("CREATE TRIGGER"));
 
         std::fs::remove_dir_all(&dir).ok();
     }

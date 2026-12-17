@@ -8,6 +8,8 @@
 //! `information_schema` columns are cast to `CHAR` because some servers report
 //! them as binary strings.
 
+use std::collections::HashMap;
+
 use futures_util::TryStreamExt;
 use serde_json::Value;
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
@@ -15,8 +17,9 @@ use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, 
 
 use super::results::{text_cell_to_json, ResultCollector};
 use super::{
-    connect_with_timeout, group_index_columns, ColumnInfo, ForeignKey, IndexColumnRow, QueryResult,
-    ServerConnection, SslMode, TableInfo, EXPRESSION_PLACEHOLDER,
+    connect_with_timeout, group_index_columns, ColumnInfo, DatabaseSchema, ForeignKey,
+    IndexColumnRow, QueryResult, RoutineInfo, ServerConnection, SslMode, TableInfo, TriggerInfo,
+    EXPRESSION_PLACEHOLDER,
 };
 
 pub(super) async fn connect(
@@ -130,22 +133,126 @@ pub async fn server_version(
 pub async fn introspect(
     server: &ServerConnection,
     password: Option<&str>,
-) -> Result<Vec<TableInfo>, String> {
+) -> Result<DatabaseSchema, String> {
     let mut connection = connect(server, password).await?;
-    let schema = read_schema(&mut connection)
+    let tables = read_tables(&mut connection)
+        .await
+        .map_err(|error| error.to_string())?;
+    let routines = read_routines(&mut connection)
         .await
         .map_err(|error| error.to_string())?;
     connection
         .close()
         .await
         .map_err(|error| error.to_string())?;
-    Ok(schema)
+    Ok(DatabaseSchema { tables, routines })
 }
+
+fn quote_identifier(name: &str) -> String {
+    format!("`{}`", name.replace('`', "``"))
+}
+
+/// information_schema only keeps a trigger's parts: rebuild its statement.
+fn trigger_definition(name: &str, timing: &str, event: &str, table: &str, body: &str) -> String {
+    format!(
+        "CREATE TRIGGER {} {timing} {event} ON {} FOR EACH ROW {body}",
+        quote_identifier(name),
+        quote_identifier(table)
+    )
+}
+
+async fn read_triggers(
+    connection: &mut MySqlConnection,
+) -> Result<HashMap<String, Vec<TriggerInfo>>, sqlx::Error> {
+    let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
+        "SELECT CAST(EVENT_OBJECT_TABLE AS CHAR), CAST(TRIGGER_NAME AS CHAR), \
+                CAST(ACTION_TIMING AS CHAR), CAST(EVENT_MANIPULATION AS CHAR), \
+                CAST(ACTION_STATEMENT AS CHAR) \
+         FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() \
+         ORDER BY EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION, ACTION_ORDER",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+
+    let mut triggers_by_table: HashMap<String, Vec<TriggerInfo>> = HashMap::new();
+    for (table, name, timing, event, body) in rows {
+        let definition = trigger_definition(&name, &timing, &event, &table, &body);
+        triggers_by_table
+            .entry(table)
+            .or_default()
+            .push(TriggerInfo {
+                name,
+                timing,
+                events: vec![event],
+                definition,
+            });
+    }
+    Ok(triggers_by_table)
+}
+
+/// Functions and procedures of the current database, with their full
+/// `CREATE` statement (empty when the user lacks the privilege to see it).
+async fn read_routines(connection: &mut MySqlConnection) -> Result<Vec<RoutineInfo>, sqlx::Error> {
+    // Parameter 0 of a function is its return value, not an argument.
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT CAST(r.ROUTINE_NAME AS CHAR), CAST(r.ROUTINE_TYPE AS CHAR), \
+                CAST(GROUP_CONCAT(CONCAT_WS(' ', p.PARAMETER_MODE, p.PARAMETER_NAME, p.DTD_IDENTIFIER) \
+                                  ORDER BY p.ORDINAL_POSITION SEPARATOR ', ') AS CHAR) \
+         FROM information_schema.ROUTINES r \
+         LEFT JOIN information_schema.PARAMETERS p \
+                ON p.SPECIFIC_SCHEMA = r.ROUTINE_SCHEMA AND p.SPECIFIC_NAME = r.SPECIFIC_NAME \
+               AND p.ROUTINE_TYPE = r.ROUTINE_TYPE AND p.ORDINAL_POSITION > 0 \
+         WHERE r.ROUTINE_SCHEMA = DATABASE() \
+         GROUP BY r.ROUTINE_NAME, r.ROUTINE_TYPE \
+         ORDER BY r.ROUTINE_NAME",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+
+    let mut routines = Vec::with_capacity(rows.len());
+    for (name, routine_type, arguments) in rows {
+        let definition = read_routine_definition(connection, &routine_type, &name).await;
+        routines.push(RoutineInfo {
+            kind: routine_type.to_lowercase(),
+            name,
+            schema: None,
+            arguments: arguments.unwrap_or_default(),
+            definition,
+        });
+    }
+    Ok(routines)
+}
+
+/// The routine's `CREATE` statement. Empty when the server will not show it
+/// (the statement is NULL, or refused, without the privilege to read the
+/// body): the explorer still lists the routine, and says it cannot open it.
+async fn read_routine_definition(
+    connection: &mut MySqlConnection,
+    routine_type: &str,
+    name: &str,
+) -> String {
+    // `routine_type` comes from information_schema: PROCEDURE or FUNCTION.
+    let statement = format!("SHOW CREATE {routine_type} {}", quote_identifier(name));
+    let Ok(row) = connection.fetch_one(statement.as_str()).await else {
+        return String::new();
+    };
+    // Some servers send the statement as binary: read raw bytes.
+    row.try_get_unchecked::<Option<Vec<u8>>, _>(ROUTINE_DEFINITION_COLUMN)
+        .ok()
+        .flatten()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default()
+}
+
+/// Position of the `Create Procedure` / `Create Function` column in the
+/// answer to `SHOW CREATE PROCEDURE | FUNCTION`.
+const ROUTINE_DEFINITION_COLUMN: usize = 2;
 
 /// MySQL always names the primary key's index `PRIMARY`.
 const MYSQL_PRIMARY_INDEX: &str = "PRIMARY";
 
-async fn read_schema(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
+async fn read_tables(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
+    let mut triggers_by_table = read_triggers(connection).await?;
     let tables: Vec<(String, String)> = sqlx::query_as(
         "SELECT CAST(TABLE_NAME AS CHAR), IF(TABLE_TYPE = 'VIEW', 'view', 'table') \
          FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() \
@@ -201,6 +308,7 @@ async fn read_schema(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>,
         .into_iter()
         .map(|(name, kind)| TableInfo {
             indexes: indexes_by_table.remove(&name).unwrap_or_default(),
+            triggers: triggers_by_table.remove(&name).unwrap_or_default(),
             schema: None,
             columns: columns
                 .iter()
@@ -246,7 +354,7 @@ mod tests {
         run(
             &server,
             password,
-            "DROP TABLE IF EXISTS graft_orders, graft_customers",
+            "DROP PROCEDURE IF EXISTS graft_purge; DROP TABLE IF EXISTS graft_orders, graft_customers",
             10,
         )
         .await
@@ -258,7 +366,11 @@ mod tests {
              CREATE TABLE graft_orders (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, customer_id INT, \
                total DECIMAL(10,2), placed_on DATE, \
                FOREIGN KEY (customer_id) REFERENCES graft_customers(id));\n\
-             INSERT INTO graft_customers (name, vip) VALUES ('Ada', TRUE), ('Linus', FALSE);",
+             INSERT INTO graft_customers (name, vip) VALUES ('Ada', TRUE), ('Linus', FALSE);\n\
+             CREATE TRIGGER graft_orders_positive BEFORE INSERT ON graft_orders FOR EACH ROW \
+               SET NEW.total = ABS(NEW.total);\n\
+             CREATE PROCEDURE graft_purge(IN older_than DATE) \
+               DELETE FROM graft_orders WHERE placed_on < older_than;",
             10,
         )
         .await
@@ -295,7 +407,8 @@ mod tests {
         let error = run(&server, password, "SELECT * FROM graft_missing_table", 10).await;
         assert!(error.unwrap_err().contains("graft_missing_table"));
 
-        let schema = introspect(&server, password).await.unwrap();
+        let introspected = introspect(&server, password).await.unwrap();
+        let schema = &introspected.tables;
         let orders = schema
             .iter()
             .find(|table| table.name == "graft_orders")
@@ -303,6 +416,22 @@ mod tests {
         assert!(orders.columns[0].pk && orders.columns[0].generated);
         assert_eq!(orders.foreign_keys[0].to_table, "graft_customers");
         assert_eq!(orders.foreign_keys[0].to_column, "id");
+        let trigger = &orders.triggers[0];
+        assert_eq!(
+            (trigger.timing.as_str(), trigger.events[0].as_str()),
+            ("BEFORE", "INSERT")
+        );
+        assert!(trigger
+            .definition
+            .starts_with("CREATE TRIGGER `graft_orders_positive`"));
+        let purge = introspected
+            .routines
+            .iter()
+            .find(|routine| routine.name == "graft_purge")
+            .unwrap();
+        assert_eq!(purge.kind, "procedure");
+        assert_eq!(purge.arguments, "IN older_than date");
+        assert!(purge.definition.contains("PROCEDURE `graft_purge`"));
         let primary = orders.indexes.iter().find(|index| index.primary).unwrap();
         assert_eq!(primary.columns, vec!["id"]);
         assert!(
@@ -323,7 +452,7 @@ mod tests {
         run(
             &server,
             password,
-            "DROP TABLE graft_orders, graft_customers",
+            "DROP PROCEDURE graft_purge; DROP TABLE graft_orders, graft_customers",
             10,
         )
         .await

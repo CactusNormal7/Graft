@@ -172,6 +172,42 @@ pub struct TableInfo {
     pub columns: Vec<ColumnInfo>,
     pub foreign_keys: Vec<ForeignKey>,
     pub indexes: Vec<IndexInfo>,
+    pub triggers: Vec<TriggerInfo>,
+}
+
+/// A trigger on a table or view.
+#[derive(Serialize, Debug)]
+pub struct TriggerInfo {
+    pub name: String,
+    /// "BEFORE", "AFTER" or "INSTEAD OF".
+    pub timing: String,
+    /// "INSERT", "UPDATE", "DELETE" and/or "TRUNCATE".
+    pub events: Vec<String>,
+    /// The `CREATE TRIGGER` statement.
+    pub definition: String,
+}
+
+/// A stored function or procedure (PostgreSQL, MySQL; SQLite has none).
+#[derive(Serialize, Debug)]
+pub struct RoutineInfo {
+    /// The name to write in SQL: bare, or `schema.name` for a PostgreSQL
+    /// routine outside the `search_path`.
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    /// "function" or "procedure".
+    pub kind: String,
+    /// Parameter list as the engine prints it, e.g. `customer_id integer`.
+    pub arguments: String,
+    /// The `CREATE` statement, empty when the user may not read it.
+    pub definition: String,
+}
+
+/// Everything the explorer shows about a database.
+#[derive(Serialize, Debug)]
+pub struct DatabaseSchema {
+    pub tables: Vec<TableInfo>,
+    pub routines: Vec<RoutineInfo>,
 }
 
 /// Stands for an index part that is an expression when the engine does not
@@ -236,10 +272,11 @@ pub async fn reset_session(sessions: State<'_, SessionStore>) -> Result<(), Stri
     Ok(())
 }
 
-/// Read the database structure: tables/views with their columns and foreign
-/// keys. Powers autocompletion, the schema explorer and the ORM features.
+/// Read the database structure: tables/views (columns, foreign keys, indexes,
+/// triggers) and routines. Powers autocompletion, the schema explorer and the
+/// ORM features.
 #[tauri::command]
-pub async fn introspect_schema(connection: ConnectionConfig) -> Result<Vec<TableInfo>, String> {
+pub async fn introspect_schema(connection: ConnectionConfig) -> Result<DatabaseSchema, String> {
     match connection {
         ConnectionConfig::Sqlite { path } => sqlite::introspect(&path).await,
         ConnectionConfig::Postgres(server) => {

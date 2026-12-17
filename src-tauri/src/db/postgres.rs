@@ -18,8 +18,8 @@ use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, 
 
 use super::results::{text_cell_to_json, ResultCollector};
 use super::{
-    connect_with_timeout, ColumnInfo, ForeignKey, IndexInfo, QueryResult, ServerConnection,
-    SslMode, TableInfo,
+    connect_with_timeout, ColumnInfo, DatabaseSchema, ForeignKey, IndexInfo, QueryResult,
+    RoutineInfo, ServerConnection, SslMode, TableInfo, TriggerInfo,
 };
 
 pub(super) async fn connect(
@@ -134,38 +134,107 @@ pub async fn server_version(
     Ok(format!("PostgreSQL {version}"))
 }
 
-/// Relations of every user schema: system schemas and the temporary schemas
-/// of other sessions are left out.
-const USER_RELATIONS: &str = "n.nspname NOT IN ('pg_catalog', 'information_schema') \
-     AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp\\_%' \
-     AND c.relkind IN ('r', 'p', 'v', 'm', 'f')";
+/// Schemas the user owns: system schemas and the temporary schemas of other
+/// sessions are left out.
+const USER_SCHEMAS: &str = "n.nspname NOT IN ('pg_catalog', 'information_schema') \
+     AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp\\_%'";
+
+/// Tables, views and foreign tables.
+const RELATION_KINDS: &str = "c.relkind IN ('r', 'p', 'v', 'm', 'f')";
 
 /// How SQL refers to relation `c` of schema `n`: bare when the `search_path`
 /// finds it, `schema.table` otherwise.
 const RELATION_NAME: &str = "CASE WHEN pg_table_is_visible(c.oid) THEN c.relname::text \
      ELSE n.nspname || '.' || c.relname END";
 
+/// `pg_trigger.tgtype` bits (see `catalog/pg_trigger.h`).
+const TRIGGER_BEFORE: i16 = 1 << 1;
+const TRIGGER_INSERT: i16 = 1 << 2;
+const TRIGGER_DELETE: i16 = 1 << 3;
+const TRIGGER_UPDATE: i16 = 1 << 4;
+const TRIGGER_TRUNCATE: i16 = 1 << 5;
+const TRIGGER_INSTEAD: i16 = 1 << 6;
+
+fn trigger_timing(trigger_type: i16) -> String {
+    let timing = if trigger_type & TRIGGER_INSTEAD != 0 {
+        "INSTEAD OF"
+    } else if trigger_type & TRIGGER_BEFORE != 0 {
+        "BEFORE"
+    } else {
+        "AFTER"
+    };
+    timing.to_owned()
+}
+
+fn trigger_events(trigger_type: i16) -> Vec<String> {
+    [
+        (TRIGGER_INSERT, "INSERT"),
+        (TRIGGER_UPDATE, "UPDATE"),
+        (TRIGGER_DELETE, "DELETE"),
+        (TRIGGER_TRUNCATE, "TRUNCATE"),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| trigger_type & bit != 0)
+    .map(|(_, event)| event.to_owned())
+    .collect()
+}
+
 pub async fn introspect(
     server: &ServerConnection,
     password: Option<&str>,
-) -> Result<Vec<TableInfo>, String> {
+) -> Result<DatabaseSchema, String> {
     let mut connection = connect(server, password).await?;
-    let schema = read_schema(&mut connection)
+    let tables = read_tables(&mut connection)
+        .await
+        .map_err(|error| error.to_string())?;
+    let routines = read_routines(&mut connection)
         .await
         .map_err(|error| error.to_string())?;
     connection
         .close()
         .await
         .map_err(|error| error.to_string())?;
-    Ok(schema)
+    Ok(DatabaseSchema { tables, routines })
 }
 
-async fn read_schema(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
+/// User functions and procedures; aggregates, window functions and those an
+/// extension installed are left out.
+async fn read_routines(connection: &mut PgConnection) -> Result<Vec<RoutineInfo>, sqlx::Error> {
+    let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(&format!(
+        "SELECT CASE WHEN pg_function_is_visible(p.oid) THEN p.proname::text \
+                     ELSE n.nspname || '.' || p.proname END, \
+                n.nspname::text, \
+                CASE p.prokind WHEN 'p' THEN 'procedure' ELSE 'function' END, \
+                pg_get_function_identity_arguments(p.oid), \
+                pg_get_functiondef(p.oid) \
+         FROM pg_proc p \
+         JOIN pg_namespace n ON n.oid = p.pronamespace \
+         WHERE {USER_SCHEMAS} AND p.prokind IN ('f', 'p') \
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d \
+                           WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e') \
+         ORDER BY n.nspname, p.proname, 4"
+    ))
+    .fetch_all(&mut *connection)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(name, schema, kind, arguments, definition)| RoutineInfo {
+            name,
+            schema: Some(schema),
+            kind,
+            arguments,
+            definition,
+        })
+        .collect())
+}
+
+async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
     let relations: Vec<(String, String, String)> = sqlx::query_as(&format!(
         "SELECT {RELATION_NAME}, n.nspname::text, \
                 CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END \
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
-         WHERE {USER_RELATIONS} \
+         WHERE {USER_SCHEMAS} AND {RELATION_KINDS} \
          ORDER BY n.nspname, c.relname"
     ))
     .fetch_all(&mut *connection)
@@ -181,7 +250,7 @@ async fn read_schema(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
          JOIN pg_namespace n ON n.oid = c.relnamespace \
          LEFT JOIN pg_index pk ON pk.indrelid = c.oid AND pk.indisprimary \
          LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
-         WHERE {USER_RELATIONS} AND a.attnum > 0 AND NOT a.attisdropped \
+         WHERE {USER_SCHEMAS} AND {RELATION_KINDS} AND a.attnum > 0 AND NOT a.attisdropped \
          ORDER BY c.oid, a.attnum"
     ))
     .fetch_all(&mut *connection)
@@ -202,7 +271,7 @@ async fn read_schema(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
          JOIN pg_attribute a ON a.attrelid = fk.conrelid AND a.attnum = pair.column_number \
          JOIN pg_attribute target_column \
               ON target_column.attrelid = fk.confrelid AND target_column.attnum = pair.target_number \
-         WHERE fk.contype = 'f' AND {USER_RELATIONS} \
+         WHERE fk.contype = 'f' AND {USER_SCHEMAS} AND {RELATION_KINDS} \
          ORDER BY c.oid, fk.conname"
     ))
     .fetch_all(&mut *connection)
@@ -219,8 +288,19 @@ async fn read_schema(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
          JOIN pg_class index_class ON index_class.oid = ix.indexrelid \
          JOIN pg_class c ON c.oid = ix.indrelid \
          JOIN pg_namespace n ON n.oid = c.relnamespace \
-         WHERE {USER_RELATIONS} \
+         WHERE {USER_SCHEMAS} AND {RELATION_KINDS} \
          ORDER BY c.oid, index_class.relname"
+    ))
+    .fetch_all(&mut *connection)
+    .await?;
+
+    let triggers: Vec<(String, String, i16, String)> = sqlx::query_as(&format!(
+        "SELECT {RELATION_NAME}, t.tgname::text, t.tgtype, pg_get_triggerdef(t.oid, true) \
+         FROM pg_trigger t \
+         JOIN pg_class c ON c.oid = t.tgrelid \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE NOT t.tgisinternal AND {USER_SCHEMAS} AND {RELATION_KINDS} \
+         ORDER BY c.oid, t.tgname"
     ))
     .fetch_all(&mut *connection)
     .await?;
@@ -228,6 +308,16 @@ async fn read_schema(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
     Ok(relations
         .into_iter()
         .map(|(name, schema, kind)| TableInfo {
+            triggers: triggers
+                .iter()
+                .filter(|trigger| trigger.0 == name)
+                .map(|(_, trigger, trigger_type, definition)| TriggerInfo {
+                    name: trigger.clone(),
+                    timing: trigger_timing(*trigger_type),
+                    events: trigger_events(*trigger_type),
+                    definition: definition.clone(),
+                })
+                .collect(),
             columns: columns
                 .iter()
                 .filter(|column| column.0 == name)
@@ -274,6 +364,21 @@ mod tests {
     use super::super::test_support::server_from_env;
     use super::*;
 
+    #[test]
+    fn decodes_trigger_timing_and_events() {
+        let before_insert_or_delete = TRIGGER_BEFORE | TRIGGER_INSERT | TRIGGER_DELETE;
+        assert_eq!(trigger_timing(before_insert_or_delete), "BEFORE");
+        assert_eq!(
+            trigger_events(before_insert_or_delete),
+            vec!["INSERT", "DELETE"]
+        );
+        assert_eq!(
+            trigger_timing(TRIGGER_INSTEAD | TRIGGER_UPDATE),
+            "INSTEAD OF"
+        );
+        assert_eq!(trigger_timing(TRIGGER_TRUNCATE), "AFTER");
+    }
+
     #[tokio::test]
     async fn locates_a_syntax_error_in_the_submitted_sql() {
         let Some((server, password)) = server_from_env("GRAFT_TEST_POSTGRES") else {
@@ -311,7 +416,13 @@ mod tests {
              CREATE INDEX graft_orders_double_total ON graft_orders ((total * 2));\n\
              CREATE SCHEMA graft_archive;\n\
              CREATE TABLE graft_archive.graft_orders (id int PRIMARY KEY, \
-               customer_id int REFERENCES graft_customers(id));",
+               customer_id int REFERENCES graft_customers(id));\n\
+             CREATE FUNCTION graft_archive.graft_touch() RETURNS trigger LANGUAGE plpgsql \
+               AS $$ BEGIN RETURN NEW; END $$;\n\
+             CREATE PROCEDURE graft_archive.graft_purge(older_than date) LANGUAGE sql \
+               AS $$ DELETE FROM graft_orders WHERE placed_on < older_than $$;\n\
+             CREATE TRIGGER graft_orders_touch BEFORE INSERT OR UPDATE ON graft_orders \
+               FOR EACH ROW EXECUTE FUNCTION graft_archive.graft_touch();",
             10,
         )
         .await
@@ -348,7 +459,8 @@ mod tests {
         let error = run(&server, password, "SELECT * FROM graft_missing_table", 10).await;
         assert!(error.unwrap_err().contains("graft_missing_table"));
 
-        let schema = introspect(&server, password).await.unwrap();
+        let introspected = introspect(&server, password).await.unwrap();
+        let schema = &introspected.tables;
         let orders = schema
             .iter()
             .find(|table| table.name == "graft_orders")
@@ -375,6 +487,22 @@ mod tests {
             .expect("a schema outside the search_path is listed, qualified");
         assert_eq!(archived.schema.as_deref(), Some("graft_archive"));
         assert_eq!(archived.foreign_keys[0].to_table, "graft_customers");
+
+        let trigger = &orders.triggers[0];
+        assert_eq!(trigger.name, "graft_orders_touch");
+        assert_eq!(trigger.timing, "BEFORE");
+        assert_eq!(trigger.events, vec!["INSERT", "UPDATE"]);
+        assert!(trigger
+            .definition
+            .starts_with("CREATE TRIGGER graft_orders_touch"));
+        let purge = introspected
+            .routines
+            .iter()
+            .find(|routine| routine.name == "graft_archive.graft_purge")
+            .expect("routines outside the search_path are listed, qualified");
+        assert_eq!(purge.kind, "procedure");
+        assert_eq!(purge.arguments, "IN older_than date");
+        assert!(purge.definition.contains("CREATE OR REPLACE PROCEDURE"));
         assert!(customers.columns[1].notnull);
 
         assert!(server_version(&server, password)
