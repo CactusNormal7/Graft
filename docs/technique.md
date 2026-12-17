@@ -512,8 +512,8 @@ la base.
   (`activateOnTyping: true`, sources combinées `schemaCompletionSource` +
   `keywordCompletionSource`) et raccourci **`Mod-Enter` (Ctrl/Cmd+Entrée)** pour
   exécuter le bloc focalisé (keymap en `Prec.highest`).
-- **Tables inconnues, avant exécution** : `unknownTableHighlight`
-  (`src/components/unknownTableHighlight.ts`, un `ViewPlugin`) souligne en
+- **Tables et colonnes inconnues, avant exécution** : `unknownNameHighlight`
+  (`src/components/unknownNameHighlight.ts`, un `ViewPlugin`) souligne en
   orange, à la frappe, les tables nommées après `FROM` / `JOIN` / `INTO` /
   `UPDATE` que ni la base ni la page ne connaissent (`findUnknownTables`,
   `src/domain/unknownTables.ts`). Les noms connus viennent de
@@ -523,7 +523,12 @@ la base.
   change. Faute de vrai parseur, la règle se tait dès qu'elle doute : CTE,
   argument de fonction (`EXTRACT(year FROM d)`), fonction-table, catalogues
   système (`information_schema`, `pg_*`, `sqlite_*`), clauses `FOR UPDATE` /
-  `ON DUPLICATE KEY UPDATE`. Désactivée tant que le schéma n'est pas lu. Premier
+  `ON DUPLICATE KEY UPDATE`. Le même plugin souligne aussi les colonnes
+  qualifiées (`alias.colonne`, `table.colonne`) absentes de leur table
+  (`findUnknownColumns`, `src/domain/unknownColumns.ts`) : l'alias est résolu
+  via les `FROM` / `JOIN` du bloc, et seules les tables du schéma lu sont
+  vérifiées (une table créée par la page, dont on ignore les colonnes, est
+  ignorée). Désactivé tant que le schéma n'est pas lu. Premier
   pas « LSP » sans serveur ; `sql-language-server` reste prévu.
 - **Survol d'une table** : `tableHoverTooltip` (`hoverTooltip` de
   CodeMirror) affiche les colonnes, types, clé primaire et clés étrangères de

@@ -26,7 +26,7 @@ import type { SqlErrorRange } from "../domain/sqlErrorLocation";
 import type { TableInfo, TextRange } from "../types";
 import { registerEditor, unregisterEditor } from "./editorRegistry";
 import { showSqlError, sqlErrorHighlight } from "./sqlErrorHighlight";
-import { knownTablesFacet, unknownTableHighlight } from "./unknownTableHighlight";
+import { knownTablesFacet, unknownNameHighlight } from "./unknownNameHighlight";
 import { schemaTablesFacet, tableHoverTooltip } from "./tableHoverTooltip";
 import { wordAt } from "../domain/tableHover";
 
@@ -134,7 +134,7 @@ export function SqlEditor({
       }),
       sqlErrorHighlight,
       knownTablesFacet.of(knownTables),
-      unknownTableHighlight,
+      unknownNameHighlight,
       schemaTablesFacet.of(schemaTables),
       tableHoverTooltip,
       // Blocks clip their content: tooltips and completions live in <body>.
@@ -226,7 +226,7 @@ export function SqlEditor({
             textUnderlineOffset: "3px",
           },
           ".cm-sql-error-line": { backgroundColor: "var(--error-dim)" },
-          ".cm-sql-unknown-table": {
+          ".cm-sql-unknown-name": {
             textDecoration: "underline wavy var(--warning)",
             textDecorationSkipInk: "none",
             textUnderlineOffset: "3px",

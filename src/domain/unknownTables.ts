@@ -52,7 +52,7 @@ export function findUnknownTables(sql: string, knownTables: ReadonlySet<string>)
 
 /** Comments and string contents turned into spaces, so every offset still
  *  points at the same character of the block's SQL. */
-function stripCommentsKeepingOffsets(sql: string): string {
+export function stripCommentsKeepingOffsets(sql: string): string {
   const blank = (text: string) => text.replace(/[^\n]/g, " ");
   return sql
     .replace(/\/\*[\s\S]*?\*\//g, blank)
