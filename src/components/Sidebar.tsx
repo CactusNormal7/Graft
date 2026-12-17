@@ -38,6 +38,7 @@ import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 import { TABLE_STATEMENT_LABEL, type TableStatement } from "../domain/tableSql";
 import { rowEstimateLabel } from "../domain/tableHover";
 import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
+import { useOpenSchemaDump } from "./useOpenSchemaDump";
 
 const ICON_SIZE = 13;
 
@@ -273,6 +274,7 @@ export function Sidebar() {
   const [openSchemas, setOpenSchemas] = useState<Record<string, boolean>>({});
   const blocks = useMemo(() => nodes.filter(isSqlNode), [nodes]);
   const openSchemaDiagram = useOpenSchemaDiagram();
+  const openSchemaDump = useOpenSchemaDump();
   const activeTag = useGraftStore(activeBlockTag);
   const pageTags = useMemo(() => collectTags(blocks.map((block) => block.data)), [blocks]);
   const visibleBlocks = activeTag ? blocks.filter((block) => block.data.tags?.includes(activeTag)) : blocks;
@@ -335,6 +337,14 @@ export function Sidebar() {
                 onClick={openSchemaDiagram}
               >
                 <Network size={12} />
+              </button>
+              <button
+                className="icon-button icon-button--xs"
+                title="Open the whole schema as SQL in a new block"
+                disabled={dbSchema.length === 0}
+                onClick={openSchemaDump}
+              >
+                <FileCode2 size={12} />
               </button>
               <button
                 className="icon-button icon-button--xs"

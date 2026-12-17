@@ -274,6 +274,7 @@ Graft/
 │   │   ├── resultRows.ts     # tri (nextSort / sortRows) et filtre (filterRows) des lignes affichées
 │   │   ├── formatSql.ts      # mise en forme du SQL d'un bloc (sql-formatter, références {{favori}} préservées)
 │   │   ├── schemaDiagram.ts  # diagramme du schéma : liens de clés étrangères et placement en colonnes
+│   │   ├── schemaDump.ts     # tout le schéma en un script SQL, tables triées par clés étrangères
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
 │   ├── store/
@@ -962,14 +963,25 @@ l'explorateur → `addTableStatementBlock(table, statement)` ouvre un bloc
 (`query` pour SELECT, `script` pour INSERT/UPDATE/DELETE, `migration` pour
 CREATE TABLE) sans l'exécuter. `UPDATE`/`DELETE` filtrent sur la clé primaire
 (toutes les colonnes sans clé) avec `= NULL` : exécutés tels quels, ils ne
-touchent aucune ligne. Le `CREATE TABLE` est reconstruit depuis `TableInfo`
-(types, `NOT NULL`, PK, FK, index hors PK) ; un commentaire en tête rappelle que
-les valeurs par défaut (`ColumnInfo.default`) et les contraintes `CHECK`
-(`TableInfo.checks`) sont incluses, sauf les `CHECK` sur SQLite, qui ne les
-liste pas (le commentaire de tête le dit alors). `checks` vient de
+touchent aucune ligne. Le `CREATE TABLE` (`createTableSql`) est reconstruit
+depuis `TableInfo` : types, `NOT NULL`, valeurs par défaut (`ColumnInfo.default`),
+PK, FK, contraintes `CHECK` (`TableInfo.checks`) et index hors PK. SQLite ne
+liste pas ses `CHECK` : le commentaire de tête (`rebuiltSchemaHeader`) le dit
+alors. `checks` vient de
 `pg_get_constraintdef` (PostgreSQL) et de `information_schema.CHECK_CONSTRAINTS`
 joint à `TABLE_CONSTRAINTS` (MySQL 8.0.16+, MariaDB ; un serveur plus ancien
 n'a pas cette table et donne une liste vide plutôt qu'une erreur).
+
+**Schéma en SQL (`schemaDump.ts`)** — `addSchemaDumpBlock()` ouvre un bloc
+`script` (non exécuté) avec tout le schéma : les tables dans un ordre où une
+table référencée précède celles qui la référencent (`orderByForeignKeys`, tri
+topologique ; une auto-référence ou une table hors schéma ne compte pas), puis
+les tables prises dans un cycle de clés étrangères, précédées d'une note, puis
+les vues dont le serveur partage la définition (terminées par un seul `;`).
+Les routines et triggers n'y sont pas : leurs corps contiennent des `;` qu'un
+script ne découpe pas sûrement sur tous les moteurs ; l'explorateur ouvre
+chacun séparément. Accès : bouton de la section *Schema*, palette, menu
+*Block → Open Schema as SQL* (`block.schema_dump`).
 
 **Migrations appliquées (`migrationStatus.ts`, `store/pendingMigrations.ts`)**
 — quand un bloc `migration` s'exécute **en entier** sans erreur (pas une

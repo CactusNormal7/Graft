@@ -7,6 +7,7 @@ import { quoteTableName } from "../../domain/sqlFormat";
 import { canDrawPlan, explainAnalyzeRefusal, explainStatement } from "../../domain/explainPlan";
 import { formatSqlText } from "../../domain/formatSql";
 import { TABLE_STATEMENT_LABEL, tableStatementSql, type TableStatement } from "../../domain/tableSql";
+import { schemaDumpSql } from "../../domain/schemaDump";
 import { replaceInEditor } from "../../components/editorRegistry";
 import { TABLE_NODE_WIDTH, estimatedTableHeight } from "../../domain/schemaDiagram";
 import { diagnosticQueries } from "../../domain/diagnostics";
@@ -68,6 +69,9 @@ export interface BlocksSlice {
   /** A SELECT, INSERT, UPDATE, DELETE or CREATE TABLE template for a schema
    *  table, opened in a new block (not run); returns its id. */
   addTableStatementBlock: (table: string, statement: TableStatement) => string | null;
+  /** The whole schema rebuilt as SQL, opened in a script block (not run);
+   *  returns its id, or null without a schema. */
+  addSchemaDumpBlock: () => string | null;
   updateSql: (id: string, sql: string) => void;
   renameBlock: (id: string, title: string) => void;
   setBlockType: (id: string, blockType: BlockType) => void;
@@ -133,6 +137,8 @@ export interface BlocksSlice {
 }
 
 const SELECT_PREVIEW_LIMIT = 100;
+const SCHEMA_DUMP_TITLE = "Schema as SQL";
+
 const TABLE_STATEMENT_BLOCK_TYPE: Record<TableStatement, BlockType> = {
   select: "query",
   insert: "script",
@@ -261,6 +267,16 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         title: `${TABLE_STATEMENT_LABEL[statement]} ${tableName}`,
         blockType: TABLE_STATEMENT_BLOCK_TYPE[statement],
         sql: tableStatementSql(table, statement, sqlDialectOf(get())),
+      });
+    },
+
+    addSchemaDumpBlock: () => {
+      const { dbSchema } = get();
+      if (dbSchema.length === 0) return null;
+      return get().openSqlBlock({
+        title: SCHEMA_DUMP_TITLE,
+        blockType: "script",
+        sql: schemaDumpSql(dbSchema, sqlDialectOf(get())),
       });
     },
 

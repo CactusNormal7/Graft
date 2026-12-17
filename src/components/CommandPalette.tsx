@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
+import { useOpenSchemaDump } from "./useOpenSchemaDump";
 import {
   AlignStartVertical,
   Boxes,
@@ -11,6 +12,7 @@ import {
   FileText,
   House,
   Link2,
+  FileCode2,
   Network,
   PanelLeft,
   Replace,
@@ -75,6 +77,7 @@ function usePaletteEntries(): PaletteEntry[] {
   const isAutoSaveEnabled = useGraftStore((s) => s.isAutoSaveEnabled);
   const { fitView } = useReactFlow();
   const openSchemaDiagram = useOpenSchemaDiagram();
+  const openSchemaDump = useOpenSchemaDump();
   const actions = useGraftStore.getState;
 
   // Pages are read through actions() below; `nodes`, `pages` and
@@ -108,6 +111,14 @@ function usePaletteEntries(): PaletteEntry[] {
         detail: "every table and its foreign keys, on a new page",
         icon: <Network size={ICON_SIZE} />,
         run: openSchemaDiagram,
+      },
+      {
+        id: "schema-dump",
+        section: "Commands",
+        label: "Open schema as SQL",
+        detail: "every table and view, rebuilt in one script block",
+        icon: <FileCode2 size={ICON_SIZE} />,
+        run: openSchemaDump,
       },
       { id: "run-all", section: "Commands", label: "Run all blocks", detail: shortcutLabel("Shift+Mod+R"), icon: <Play size={ICON_SIZE} />, run: () => void actions().runAll() },
       {
@@ -308,7 +319,7 @@ function usePaletteEntries(): PaletteEntry[] {
     }));
 
     return [...transactionCommands, ...historyCommands, ...arrangementCommands, ...commands, ...blocks, ...notes, ...favorites];
-  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, canUndoCanvas, canRedoCanvas, isAutoSaveEnabled, fitView, openSchemaDiagram, actions]);
+  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, canUndoCanvas, canRedoCanvas, isAutoSaveEnabled, fitView, openSchemaDiagram, openSchemaDump, actions]);
 }
 
 /** ⌘K / Ctrl+K: run a command, jump to a block, or use a favorite. */

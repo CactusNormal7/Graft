@@ -350,6 +350,15 @@ qui les utilisent :
   la touchent.
 - Une table dessinée affiche ses colonnes (clé primaire, clé étrangère, type),
   lues depuis la base : après une migration, *Refresh schema* la met à jour.
+
+### Schéma en SQL
+Le bouton **code** de la section *Schema* (à côté du diagramme), la palette
+(*Open schema as SQL*) ou *Block → Open Schema as SQL* ouvre un **bloc script**
+avec tout le schéma reconstruit : chaque `CREATE TABLE` (clés, `CHECK`, index)
+dans un ordre où une table passe avant celles qui la référencent, puis les vues.
+Rien n'est exécuté : c'est un point de départ pour recréer la base ailleurs, la
+versionner ou la relire. Les routines et triggers n'y sont pas : ouvre chacun
+depuis l'explorateur (*Open definition*).
   **Double-clic sur son en-tête** ouvre un aperçu de ses lignes ; la corbeille
   la retire du canvas (la table reste dans la base).
 
@@ -449,7 +458,7 @@ de la fenêtre sur Windows. Sur l'écran d'accueil, seuls *New Project…* et
 - **Edit** : Annuler, Couper, Copier, Coller (macOS) la palette de commandes et *Replace in All Blocks…*.
 - **View** : zoom, ajuster à l'écran, afficher / masquer la sidebar et les
   dépendances détectées.
-- **Block** : nouveau bloc requête, nouvelle zone, nouvelle note, diagramme du schéma, exécuter tous les blocs,
+- **Block** : nouveau bloc requête, nouvelle zone, nouvelle note, diagramme du schéma, schéma en SQL, exécuter tous les blocs,
   exécuter les migrations en attente,
   annuler la requête en cours, repartir d'une session neuve.
 - **Window** : réduire, agrandir, plein écran (macOS).

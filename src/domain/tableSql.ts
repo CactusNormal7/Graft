@@ -38,7 +38,7 @@ export function tableStatementSql(table: TableInfo, statement: TableStatement, d
     case "delete":
       return deleteTemplateSql(table, dialect);
     case "create":
-      return createTableSql(table, dialect);
+      return `${rebuiltSchemaHeader(dialect)}\n${createTableSql(table, dialect)}`;
   }
 }
 
@@ -89,9 +89,8 @@ function whereKeySql(keys: ColumnInfo[], dialect: DbEngine): string {
 }
 
 /** The table as the schema explorer knows it: columns, types, NOT NULL,
- *  defaults, primary and foreign keys, CHECK constraints, indexes. SQLite
- *  does not list its CHECK constraints, and the header says so. */
-function createTableSql(table: TableInfo, dialect: DbEngine): string {
+ *  defaults, primary and foreign keys, CHECK constraints, indexes. */
+export function createTableSql(table: TableInfo, dialect: DbEngine): string {
   const quotedTable = quoteTableName(table.name, dialect);
   const definitions = [
     ...table.columns.map((column) => columnDefinition(column, dialect)),
@@ -103,12 +102,16 @@ function createTableSql(table: TableInfo, dialect: DbEngine): string {
     ),
     ...(table.checks ?? []),
   ];
-  const header =
-    dialect === "sqlite"
-      ? "-- Rebuilt from the schema: CHECK constraints are not included."
-      : "-- Rebuilt from the schema.";
   const createTable = `CREATE TABLE ${quotedTable} (\n${definitions.map((line) => INDENT + line).join(",\n")}\n);`;
-  return [header, createTable, ...indexStatements(table, dialect)].join("\n");
+  return [createTable, ...indexStatements(table, dialect)].join("\n");
+}
+
+/** The comment that opens rebuilt SQL: SQLite does not list its CHECK
+ *  constraints, so it warns that they are missing. */
+export function rebuiltSchemaHeader(dialect: DbEngine): string {
+  return dialect === "sqlite"
+    ? "-- Rebuilt from the schema: CHECK constraints are not included."
+    : "-- Rebuilt from the schema.";
 }
 
 function columnDefinition(column: ColumnInfo, dialect: DbEngine): string {

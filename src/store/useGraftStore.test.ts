@@ -780,6 +780,32 @@ describe("page export", () => {
   });
 });
 
+describe("schema as SQL", () => {
+  it("opens every table in a script block, referenced tables first", () => {
+    store.setState({
+      dbSchema: [
+        {
+          name: "orders",
+          kind: "table",
+          columns: [],
+          foreign_keys: [{ column: "customer_id", to_table: "customers", to_column: "id" }],
+        },
+        { name: "customers", kind: "table", columns: [], foreign_keys: [] },
+      ],
+    });
+    const blockId = store.getState().addSchemaDumpBlock();
+
+    const block = store.getState().nodes.find((node) => node.id === blockId)!.data as SqlBlockData;
+    expect(block.blockType).toBe("script");
+    expect(block.sql.indexOf("customers")).toBeLessThan(block.sql.indexOf("orders"));
+  });
+
+  it("opens nothing without a schema", () => {
+    store.setState({ dbSchema: [] });
+    expect(store.getState().addSchemaDumpBlock()).toBeNull();
+  });
+});
+
 describe("schema diagram", () => {
   const customers = { name: "customers", kind: "table", columns: [], foreign_keys: [] };
   const orders = {
