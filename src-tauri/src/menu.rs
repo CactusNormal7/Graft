@@ -83,6 +83,7 @@ const SCHEMA_DIAGRAM: Command = command("block.schema_diagram", "Draw Schema Dia
 const SCHEMA_DUMP: Command = command("block.schema_dump", "Open Schema as SQL", None);
 const RESET_SESSION: Command = command("block.reset_session", "Reset Database Session", None);
 const CANCEL_QUERY: Command = command("block.cancel_query", "Cancel Running Query", None);
+const KEYBOARD_SHORTCUTS: Command = command("help.keyboard_shortcuts", "Keyboard Shortcuts", None);
 const RUN_ALL: Command = command("block.run_all", "Run All Blocks", Some("CmdOrCtrl+Shift+R"));
 const RUN_PENDING_MIGRATIONS: Command = command(
     "block.run_pending_migrations",
@@ -92,7 +93,7 @@ const RUN_PENDING_MIGRATIONS: Command = command(
 
 /// Commands that work without an open project; every other Graft item acts
 /// on the canvas and is greyed out on the home screen.
-const ALWAYS_AVAILABLE: [&str; 2] = [NEW_PROJECT.id, OPEN_PROJECT.id];
+const ALWAYS_AVAILABLE: [&str; 3] = [NEW_PROJECT.id, OPEN_PROJECT.id, KEYBOARD_SHORTCUTS.id];
 
 /// Grey out (or enable again) the items that need an open project. System
 /// items (copy, minimize, quit…) are never touched.
@@ -205,6 +206,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         }
     };
 
+    let help_menu = SubmenuBuilder::new(app, "Help")
+        .item(&item(app, &KEYBOARD_SHORTCUTS)?)
+        .build()?;
+
     let mut menu_bar = MenuBuilder::new(app);
     if cfg!(target_os = "macos") {
         let app_menu = SubmenuBuilder::new(app, "Graft")
@@ -227,6 +232,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &view_menu,
             &block_menu,
             &window_menu,
+            &help_menu,
         ])
         .build()
 }
@@ -243,7 +249,7 @@ pub fn forward_to_frontend<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
 }
 
 fn is_graft_command(item_id: &str) -> bool {
-    ["file.", "edit.", "view.", "block."]
+    ["file.", "edit.", "view.", "block.", "help."]
         .iter()
         .any(|prefix| item_id.starts_with(prefix))
 }

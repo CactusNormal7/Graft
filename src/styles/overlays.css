@@ -544,3 +544,43 @@
   color: var(--muted-2);
   font-style: italic;
 }
+
+/* Keyboard shortcuts sheet */
+.shortcut-groups {
+  columns: 2;
+  column-gap: 28px;
+}
+
+.shortcut-group {
+  break-inside: avoid;
+  margin-bottom: 18px;
+}
+
+.shortcut-group__title {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+  font-size: var(--text-base);
+}
+
+.shortcut-row__keys {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}

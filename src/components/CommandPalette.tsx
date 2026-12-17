@@ -13,6 +13,7 @@ import {
   House,
   Link2,
   FileCode2,
+  Keyboard,
   Network,
   PanelLeft,
   Replace,
@@ -128,6 +129,14 @@ function usePaletteEntries(): PaletteEntry[] {
         detail: "migrations not applied to this database, or edited since",
         icon: <DatabaseZap size={ICON_SIZE} />,
         run: () => void actions().runPendingMigrations(),
+      },
+      {
+        id: "keyboard-shortcuts",
+        section: "Commands",
+        label: "Keyboard shortcuts",
+        detail: "? on the canvas",
+        icon: <Keyboard size={ICON_SIZE} />,
+        run: () => actions().setShortcutsOpen(true),
       },
       {
         id: "replace-in-blocks",

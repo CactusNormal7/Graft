@@ -67,6 +67,7 @@ export function MenuCommandBridge() {
     "block.run_pending_migrations": () => void store().runPendingMigrations(),
     "block.reset_session": () => void store().resetDatabaseSession(),
     "block.cancel_query": () => void store().cancelRunningQuery(),
+    "help.keyboard_shortcuts": () => store().setShortcutsOpen(true),
   };
 
   useEffect(() => {

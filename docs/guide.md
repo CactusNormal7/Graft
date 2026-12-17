@@ -462,6 +462,7 @@ de la fenêtre sur Windows. Sur l'écran d'accueil, seuls *New Project…* et
   exécuter les migrations en attente,
   annuler la requête en cours, repartir d'une session neuve.
 - **Window** : réduire, agrandir, plein écran (macOS).
+- **Help** : *Keyboard Shortcuts*, la fiche de tous les raccourcis.
 
 Quitter avec des modifications non sauvegardées demande toujours confirmation.
 
@@ -552,12 +553,18 @@ d'exécuter.
 - **Minimap** : en bas à droite (cliquable).
 
 ### Raccourcis
+La touche **`?`** sur le canvas (hors éditeur), *Help → Keyboard Shortcuts* ou
+la palette affiche la fiche de tous les raccourcis, avec les touches de ta
+plateforme.
+
 | Action | macOS | Windows |
 |---|---|---|
 | Exécuter le bloc (ou seulement la sélection) | ⌘↵ | Ctrl+Enter |
 | Exécuter la chaîne à partir du bloc | ⇧⌘↵ | Shift+Ctrl+Enter |
 | Exécuter tous les blocs de la page | ⇧⌘R | Shift+Ctrl+R |
 | Mettre en forme le SQL du bloc | ⇧⌥F | Shift+Alt+F |
+| Commenter / décommenter la ligne | ⌘/ | Ctrl+/ |
+| Chercher dans le bloc | ⌘F | Ctrl+F |
 | Quitter l'éditeur (le bloc reste sélectionné) | Échap | Échap |
 | Bloc suivant / précédent (hors éditeur, ordre de lecture) | ⌥↓ / ⌥↑ | Alt+↓ / Alt+↑ |
 | Revenir dans l'éditeur du bloc sélectionné | ↵ | Enter |
@@ -573,6 +580,7 @@ d'exécuter.
 | Annuler / rétablir une modification du canvas (hors éditeur) | ⌘Z / ⇧⌘Z | Ctrl+Z / Ctrl+Shift+Z ou Ctrl+Y |
 | Copier / couper / coller les nœuds sélectionnés (hors éditeur) | ⌘C / ⌘X / ⌘V | Ctrl+C / Ctrl+X / Ctrl+V |
 | Nouveau bloc requête | double-clic sur le fond | double-clic sur le fond |
+| Fiche des raccourcis (hors éditeur) | ? | ? |
 
 ## 5. Construire un binaire distribuable
 

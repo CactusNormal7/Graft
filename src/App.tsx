@@ -8,6 +8,7 @@ import { PageTabs } from "./components/PageTabs";
 import { CommandPalette } from "./components/CommandPalette";
 import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
 import { ReplaceInBlocksModal } from "./components/ReplaceInBlocksModal";
+import { ShortcutsModal } from "./components/ShortcutsModal";
 import { Toasts } from "./components/Toasts";
 import { MenuCommandBridge } from "./components/MenuCommandBridge";
 import { GraftCanvas } from "./canvas/GraftCanvas";
@@ -21,6 +22,7 @@ function App() {
   return (
     <ReactFlowProvider>
       <MenuCommandBridge />
+      <ShortcutsModal />
       {view === "home" ? <HomeScreen /> : <ProjectWorkspace isSidebarVisible={isSidebarVisible} />}
     </ReactFlowProvider>
   );

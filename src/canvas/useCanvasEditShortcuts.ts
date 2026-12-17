@@ -4,8 +4,10 @@ import { isCanvasKeyTarget } from "./canvasKeyTarget";
 
 type CanvasEdit = (state: GraftState) => void;
 
-/** The canvas action of a Mod+key press, or null when it isn't one. */
+/** The canvas action of a key press (Mod+key, or ? for the shortcuts
+ *  sheet), or null when it isn't one. */
 function canvasEditFor(event: KeyboardEvent): CanvasEdit | null {
+  if (event.key === "?" && !event.metaKey && !event.ctrlKey) return (state) => state.setShortcutsOpen(true);
   if (!(event.metaKey || event.ctrlKey) || event.altKey) return null;
   const key = event.key.toLowerCase();
   if (key === "z") return event.shiftKey ? (state) => state.redoCanvasChange() : (state) => state.undoCanvasChange();
@@ -18,8 +20,8 @@ function canvasEditFor(event: KeyboardEvent): CanvasEdit | null {
 }
 
 /**
- * Undo / redo (Mod+Z, Shift+Mod+Z, Ctrl+Y) and copy / cut / paste of nodes
- * (Mod+C, Mod+X, Mod+V) while the caret is not in an editor or a field,
+ * Undo / redo (Mod+Z, Shift+Mod+Z, Ctrl+Y), copy / cut / paste of nodes
+ * (Mod+C, Mod+X, Mod+V) and the shortcuts sheet (?) while the caret is not in an editor or a field,
  * which keep their own. Selected text, as in a result table, copies as text.
  */
 export function useCanvasEditShortcuts() {

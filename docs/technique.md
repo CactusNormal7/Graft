@@ -166,7 +166,7 @@ Graft cible une **application desktop classique**, pas un canvas plein écran :
 
 - **Barre latérale (sidebar)** : connexions, explorateur de schéma, navigation
   entre notebooks/vues.
-- **Barre de menus native** (File, Edit, View, Block, Window, plus le menu
+- **Barre de menus native** (File, Edit, View, Block, Window, Help, plus le menu
   « Graft » sur macOS) via l'**API Menu de Tauri** (`src-tauri/src/menu.rs`),
   rendue nativement sur **macOS** (menu bar système) et **Windows** (menu de
   fenêtre). Chaque élément Graft a un identifiant (`file.save_project`,
@@ -174,7 +174,7 @@ Graft cible une **application desktop classique**, pas un canvas plein écran :
   l'évènement `menu-command`, que `MenuCommandBridge.tsx` traduit en action du
   store ou du canvas. Sur l'accueil, `MenuCommandBridge` appelle
   `set_project_commands_enabled(false)` : tous les éléments Graft sauf *New
-  Project* et *Open…* sont **grisés**, comme dans une app native (les éléments
+  Project*, *Open…* et *Help → Keyboard Shortcuts* sont **grisés**, comme dans une app native (les éléments
   système ne sont pas touchés) ; ils se réactivent à l'ouverture d'un projet. Les
   éléments système (copier/coller, réduire, quitter) sont pris en charge par
   l'OS ; sur macOS, Annuler/Couper/Copier/Coller/Tout sélectionner sont
@@ -182,6 +182,12 @@ Graft cible une **application desktop classique**, pas un canvas plein écran :
   le webview Windows les gère seul (pas d'éléments système dans Edit sous
   Windows). Les raccourcis de l'éditeur de bloc (⌘↵, ⇧⌘↵, ⌘I…) ne sont
   volontairement pas pris par le menu, dont l'accélérateur passerait avant.
+  La **fiche des raccourcis** (`ShortcutsModal.tsx`, montée au niveau d'`App`
+  pour l'accueil aussi) liste `components/shortcutList.ts`, à tenir à jour avec
+  les gestionnaires (keymap de `SqlEditor`, hooks du canvas, accélérateurs de
+  `menu.rs`) ; elle s'ouvre par *Help → Keyboard Shortcuts*
+  (`help.keyboard_shortcuts`), la palette, ou `?` sur le canvas
+  (`useCanvasEditShortcuts`). `⌘/` reste à l'éditeur (commenter la ligne).
   Quitter passe par la garde « modifications non sauvegardées ».
 - **Canvas** comme surface centrale parmi d'autres (console SQL, grille de
   données, diagrammes…), pas comme l'application entière.
@@ -320,6 +326,8 @@ Graft/
 │   │   ├── sqlErrorHighlight.ts # extension CodeMirror : soulignement de l'erreur jusqu'à la prochaine modification
 │   │   ├── SavedConnectionPicker.tsx # liste des connexions enregistrées (choisir / nommer / marquer production / oublier)
 │   │   ├── shortcuts.ts      # libellés de raccourcis selon l'OS (⌘ / Ctrl)
+│   │   ├── shortcutList.ts   # tous les raccourcis, par groupe, pour la fiche des raccourcis
+│   │   ├── ShortcutsModal.tsx # fiche des raccourcis clavier (?, Help, palette)
 │   │   └── ui/               # primitives : Modal, ContextMenu, TextPrompt
 │   └── canvas/
 │       ├── GraftCanvas.tsx   # <ReactFlow> : nœuds, liens, menus contextuels, suppression clavier, drag→zone
