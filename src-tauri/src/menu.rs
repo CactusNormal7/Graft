@@ -1,0 +1,156 @@
+//! Native menu bar (File / Edit / View / Block / Window, plus the application
+//! menu on macOS).
+//!
+//! Graft's own items carry an id such as `file.save`; choosing one (or its
+//! keyboard shortcut) emits a `menu-command` event with that id, and the
+//! frontend runs the matching action (see `src/menuCommands.ts`). The system
+//! items (copy, minimize, quit…) are handled by the OS.
+
+use tauri::menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder, SubmenuBuilder};
+use tauri::{AppHandle, Emitter, Runtime};
+
+/// Event the frontend listens to; its payload is the item id.
+pub const MENU_COMMAND_EVENT: &str = "menu-command";
+
+/// A Graft menu item: id sent to the frontend, label, optional shortcut.
+struct Command {
+    id: &'static str,
+    label: &'static str,
+    accelerator: Option<&'static str>,
+}
+
+const fn command(id: &'static str, label: &'static str, accelerator: Option<&'static str>) -> Command {
+    Command { id, label, accelerator }
+}
+
+// Shortcuts the block editor already uses (Mod+Enter, Shift+Mod+Enter, Mod+I…)
+// are deliberately not taken here: a menu accelerator wins over the webview.
+const NEW_PROJECT: Command = command("file.new_project", "New Project…", Some("CmdOrCtrl+N"));
+const OPEN_PROJECT: Command = command("file.open_project", "Open…", Some("CmdOrCtrl+O"));
+const SAVE_PROJECT: Command = command("file.save_project", "Save", Some("CmdOrCtrl+S"));
+const IMPORT_FILE: Command = command("file.import", "Import .sql or .json…", None);
+const PROJECT_SETTINGS: Command = command("file.project_settings", "Project Settings…", Some("CmdOrCtrl+,"));
+const CLOSE_PROJECT: Command = command("file.close_project", "Close Project", None);
+const COMMAND_PALETTE: Command = command("edit.command_palette", "Command Palette…", Some("CmdOrCtrl+K"));
+const ZOOM_IN: Command = command("view.zoom_in", "Zoom In", Some("CmdOrCtrl+="));
+const ZOOM_OUT: Command = command("view.zoom_out", "Zoom Out", Some("CmdOrCtrl+-"));
+const FIT_TO_SCREEN: Command = command("view.fit_to_screen", "Fit to Screen", Some("CmdOrCtrl+0"));
+const TOGGLE_SIDEBAR: Command = command("view.toggle_sidebar", "Show / Hide Sidebar", Some("CmdOrCtrl+B"));
+const TOGGLE_DEPENDENCIES: Command = command("view.toggle_dependencies", "Show / Hide Detected Dependencies", None);
+const NEW_QUERY_BLOCK: Command = command("block.new_query", "New Query Block", Some("CmdOrCtrl+Shift+N"));
+const NEW_ZONE: Command = command("block.new_zone", "New Zone", None);
+const RUN_ALL: Command = command("block.run_all", "Run All Blocks", Some("CmdOrCtrl+Shift+R"));
+
+fn item<R: Runtime>(app: &AppHandle<R>, command: &Command) -> tauri::Result<MenuItem<R>> {
+    let builder = MenuItemBuilder::with_id(command.id, command.label);
+    match command.accelerator {
+        Some(accelerator) => builder.accelerator(accelerator).build(app),
+        None => builder.build(app),
+    }
+}
+
+/// Build the whole menu bar for the current platform.
+pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    let file_menu = {
+        let menu = SubmenuBuilder::new(app, "File")
+            .item(&item(app, &NEW_PROJECT)?)
+            .item(&item(app, &OPEN_PROJECT)?)
+            .separator()
+            .item(&item(app, &SAVE_PROJECT)?)
+            .item(&item(app, &IMPORT_FILE)?)
+            .separator()
+            .item(&item(app, &PROJECT_SETTINGS)?)
+            .item(&item(app, &CLOSE_PROJECT)?);
+        // On macOS, Quit lives in the application menu.
+        if cfg!(target_os = "macos") {
+            menu.build()?
+        } else {
+            menu.separator().quit().build()?
+        }
+    };
+
+    let edit_menu = {
+        let menu = SubmenuBuilder::new(app, "Edit");
+        // WKWebView only gets copy/paste/undo shortcuts through these
+        // standard items. Windows' webview handles them by itself.
+        let menu = if cfg!(target_os = "macos") {
+            menu.undo().redo().separator().cut().copy().paste().select_all().separator()
+        } else {
+            menu
+        };
+        menu.item(&item(app, &COMMAND_PALETTE)?).build()?
+    };
+
+    let view_menu = SubmenuBuilder::new(app, "View")
+        .item(&item(app, &ZOOM_IN)?)
+        .item(&item(app, &ZOOM_OUT)?)
+        .item(&item(app, &FIT_TO_SCREEN)?)
+        .separator()
+        .item(&item(app, &TOGGLE_SIDEBAR)?)
+        .item(&item(app, &TOGGLE_DEPENDENCIES)?)
+        .build()?;
+
+    let block_menu = SubmenuBuilder::new(app, "Block")
+        .item(&item(app, &NEW_QUERY_BLOCK)?)
+        .item(&item(app, &NEW_ZONE)?)
+        .separator()
+        .item(&item(app, &RUN_ALL)?)
+        .build()?;
+
+    let window_menu = {
+        let menu = SubmenuBuilder::new(app, "Window").minimize().maximize();
+        if cfg!(target_os = "macos") {
+            menu.fullscreen().separator().bring_all_to_front().build()?
+        } else {
+            menu.separator().close_window().build()?
+        }
+    };
+
+    let mut menu_bar = MenuBuilder::new(app);
+    if cfg!(target_os = "macos") {
+        let app_menu = SubmenuBuilder::new(app, "Graft")
+            .about(None)
+            .separator()
+            .services()
+            .separator()
+            .hide()
+            .hide_others()
+            .show_all()
+            .separator()
+            .quit()
+            .build()?;
+        menu_bar = menu_bar.item(&app_menu);
+    }
+    menu_bar
+        .items(&[&file_menu, &edit_menu, &view_menu, &block_menu, &window_menu])
+        .build()
+}
+
+/// Forward a Graft menu item to the frontend. System items never reach here
+/// with one of our ids, so anything else is ignored.
+pub fn forward_to_frontend<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
+    if !is_graft_command(item_id) {
+        return;
+    }
+    if let Err(error) = app.emit(MENU_COMMAND_EVENT, item_id) {
+        eprintln!("graft: could not forward menu command {item_id}: {error}");
+    }
+}
+
+fn is_graft_command(item_id: &str) -> bool {
+    ["file.", "edit.", "view.", "block."]
+        .iter()
+        .any(|prefix| item_id.starts_with(prefix))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_graft_commands_only() {
+        assert!(is_graft_command(SAVE_PROJECT.id));
+        assert!(is_graft_command(RUN_ALL.id));
+        assert!(!is_graft_command("quit"));
+    }
+}

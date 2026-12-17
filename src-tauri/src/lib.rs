@@ -1,6 +1,7 @@
 mod credentials;
 mod db;
 mod dialogs;
+mod menu;
 mod notebook;
 mod scope;
 
@@ -51,6 +52,8 @@ fn confirm_discard<R: Runtime>(app: &AppHandle<R>, proceed: impl FnOnce() + Send
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .menu(menu::build)
+        .on_menu_event(|app, event| menu::forward_to_frontend(app, event.id().as_ref()))
         .manage(FileScope::default())
         .manage(UnsavedChanges::default())
         .on_window_event(|window, event| {
