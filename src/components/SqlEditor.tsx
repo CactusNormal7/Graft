@@ -22,7 +22,9 @@ import {
   foldKeymap,
 } from "@codemirror/language";
 import type { DbEngine } from "../domain/connections";
+import type { SqlErrorRange } from "../domain/sqlErrorLocation";
 import { registerEditor, unregisterEditor } from "./editorRegistry";
+import { showSqlError, sqlErrorHighlight } from "./sqlErrorHighlight";
 
 const CODEMIRROR_DIALECT = { sqlite: SQLite, postgres: PostgreSQL, mysql: MySQL } as const;
 
@@ -33,6 +35,8 @@ interface SqlEditorProps {
   schema: Record<string, string[]>;
   /** Engine of the project database: drives keywords and highlighting. */
   engine: DbEngine;
+  /** Where the last run failed, underlined until the next edit. */
+  errorRange?: SqlErrorRange | null;
   onChange: (value: string) => void;
   onRun: () => void;
   /** Shift+Mod+Enter: run this block and every block linked after it. */
@@ -51,6 +55,7 @@ export function SqlEditor({
   value,
   schema,
   engine,
+  errorRange = null,
   onChange,
   onRun,
   onRunChain,
@@ -68,13 +73,20 @@ export function SqlEditor({
   // re-render), so it can't be read from a ref in a mount effect — register it
   // from `onCreateEditor` instead.
   const viewRef = useRef<EditorView | null>(null);
+  const errorRangeRef = useRef(errorRange);
+  errorRangeRef.current = errorRange;
   const handleCreateEditor = useCallback(
     (view: EditorView) => {
       viewRef.current = view;
       registerEditor(blockId, view);
+      if (errorRangeRef.current) showSqlError(view, errorRangeRef.current);
     },
     [blockId],
   );
+
+  useEffect(() => {
+    if (viewRef.current) showSqlError(viewRef.current, errorRange);
+  }, [errorRange]);
 
   const extensions = useMemo(() => {
     const dialect = CODEMIRROR_DIALECT[engine];
@@ -98,6 +110,7 @@ export function SqlEditor({
           keywordCompletionSource(dialect, true),
         ],
       }),
+      sqlErrorHighlight,
       closeBrackets(),
       bracketMatching(),
       indentOnInput(),
@@ -161,6 +174,12 @@ export function SqlEditor({
             backgroundColor: "var(--accent-dim)",
             outline: "1px solid var(--accent)",
           },
+          ".cm-sql-error": {
+            textDecoration: "underline wavy var(--error)",
+            textDecorationSkipInk: "none",
+            textUnderlineOffset: "3px",
+          },
+          ".cm-sql-error-line": { backgroundColor: "var(--error-dim)" },
           ".cm-selectionBackground, ::selection": {
             backgroundColor: "var(--accent-dim)",
           },

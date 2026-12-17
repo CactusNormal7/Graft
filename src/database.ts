@@ -7,8 +7,25 @@ import { invoke } from "@tauri-apps/api/core";
 import type { DbConnection } from "./domain/connections";
 import type { DbSchema, QueryResult } from "./types";
 
+/** Rejects with a `SqlError` (see `readSqlError`). */
 export const executeSql = (connection: DbConnection, sql: string, maxRows: number) =>
   invoke<QueryResult>("execute_sql", { connection, sql, maxRows });
+
+/** A failed run: the engine's message and, on PostgreSQL, the 0-based
+ *  character position of the problem in the submitted SQL. */
+export interface SqlError {
+  message: string;
+  position: number | null;
+}
+
+/** Normalize what `executeSql` rejected with. */
+export function readSqlError(error: unknown): SqlError {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const { message, position } = error as { message: unknown; position?: unknown };
+    return { message: String(message), position: typeof position === "number" ? position : null };
+  }
+  return { message: String(error), position: null };
+}
 
 /** Close the session shared by the blocks: temporary tables, settings and
  *  an open transaction (rolled back) are discarded. */

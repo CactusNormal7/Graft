@@ -14,6 +14,19 @@ export function unregisterEditor(id: string, view: EditorView) {
   if (views.get(id) === view) views.delete(id);
 }
 
+/** Select `from`–`to` in the block's editor, scroll it into view and focus
+ *  it. No-op if the editor isn't mounted. */
+export function revealInEditor(id: string, from: number, to: number) {
+  const view = views.get(id);
+  if (!view) return;
+  const length = view.state.doc.length;
+  view.dispatch({
+    selection: { anchor: Math.min(from, length), head: Math.min(to, length) },
+    scrollIntoView: true,
+  });
+  view.focus();
+}
+
 /** Insert `text` at the caret of the block's editor, focus it, and place the
  *  caret right after the inserted text. No-op if the editor isn't mounted. */
 export function insertIntoEditor(id: string, text: string) {

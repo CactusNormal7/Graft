@@ -8,6 +8,8 @@ const executedSql: string[] = [];
 const executedOn: unknown[] = [];
 const keychain = new Map<string, string>();
 let failingSql: string | null = null;
+/** What the backend rejects `failingSql` with. */
+let failure: unknown = new Error("boom");
 let sessionResets = 0;
 
 const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
@@ -36,7 +38,7 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
       const sql = args!.sql as string;
       executedSql.push(sql);
       executedOn.push(args!.connection);
-      if (sql === failingSql) throw new Error("boom");
+      if (sql === failingSql) throw failure;
       return { columns: ["x"], rows: [[1]], rows_affected: 0, elapsed_ms: 1 };
     }
   }
@@ -71,6 +73,7 @@ beforeEach(async () => {
   executedOn.length = 0;
   keychain.clear();
   failingSql = null;
+  failure = new Error("boom");
   writeProject("/p/a.graft", "a");
   writeProject("/p/b.graft", "b");
   // Leave whatever the previous test did without being asked to confirm.
@@ -296,6 +299,37 @@ describe("database connections", () => {
     store.getState().addSelectBlock("orders");
     const nodes = store.getState().nodes;
     expect(nodes[nodes.length - 1].data.sql).toBe("SELECT * FROM `orders` LIMIT 100;");
+  });
+});
+
+describe("SQL errors", () => {
+  const addFailingBlock = (sql: string) => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, sql);
+    failingSql = sql;
+    return id;
+  };
+  const blockData = (id: string) => store.getState().nodes.find((node) => node.id === id)!.data;
+
+  it("keeps the engine's message and where it located the problem", async () => {
+    const id = addFailingBlock("SELECT * FORM users");
+    failure = { message: 'syntax error at or near "FORM"', position: 9 };
+    await store.getState().runBlock(id);
+    expect(blockData(id)).toMatchObject({
+      status: "error",
+      error: 'syntax error at or near "FORM"',
+      errorRange: { from: 9, to: 13 },
+    });
+  });
+
+  it("does not locate errors in SQL rewritten by {{snippets}}", async () => {
+    store.setState({ snippets: [{ id: "s1", name: "base", sql: "SELECT 1", blockType: "query" }] });
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "{{base}} FORM x");
+    failingSql = "(SELECT 1) FORM x";
+    failure = { message: "syntax error", position: 9 };
+    await store.getState().runBlock(id);
+    expect(blockData(id)).toMatchObject({ status: "error", errorRange: null });
   });
 });
 

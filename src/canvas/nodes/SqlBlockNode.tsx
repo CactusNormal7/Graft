@@ -20,6 +20,8 @@ import {
 import { useGraftStore, type SqlNode } from "../../store/useGraftStore";
 import { sqlDialectOf } from "../../store/projectSnapshot";
 import { SqlEditor } from "../../components/SqlEditor";
+import { revealInEditor } from "../../components/editorRegistry";
+import { lineNumberAt, type SqlErrorRange } from "../../domain/sqlErrorLocation";
 import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
 import { TextPrompt } from "../../components/ui/TextPrompt";
 import { shortcutLabel } from "../../components/shortcuts";
@@ -233,6 +235,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
             value={data.sql}
             schema={schema}
             engine={engine}
+            errorRange={data.errorRange}
             onChange={(sql) => actions().updateSql(id, sql)}
             onRun={run}
             onRunChain={runChain}
@@ -242,7 +245,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
       )}
 
       {!isCollapsed && data.status === "error" && data.error && !isResultSeparate && (
-        <pre className="block-error">{data.error}</pre>
+<BlockError blockId={id} sql={data.sql} error={data.error} errorRange={data.errorRange ?? null} />
       )}
 
       {!isCollapsed && hasInlineResult && data.result && (
@@ -291,5 +294,31 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
         />
       )}
     </div>
+  );
+}
+
+interface BlockErrorProps {
+  blockId: string;
+  sql: string;
+  error: string;
+  errorRange: SqlErrorRange | null;
+}
+
+/** The engine's message, led by a "Line n" button that selects the faulty
+ *  token in the editor when the error could be located. */
+function BlockError({ blockId, sql, error, errorRange }: BlockErrorProps) {
+  return (
+    <pre className="block-error">
+      {errorRange && (
+        <button
+          className="block-error__line nodrag"
+          title="Show it in the editor"
+          onClick={() => revealInEditor(blockId, errorRange.from, errorRange.to)}
+        >
+          Line {lineNumberAt(sql, errorRange.from)}
+        </button>
+      )}
+      {error}
+    </pre>
   );
 }

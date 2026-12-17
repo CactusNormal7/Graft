@@ -37,17 +37,19 @@ export interface ProjectSnapshot {
   pages: Page[];
 }
 
+/** Execution state is transient: dropping it keeps saved files diff-friendly. */
+function withoutExecutionState(data: AnyNode["data"]) {
+  const { errorRange, ...persisted } = data;
+  return { ...persisted, status: "idle", result: null, error: null };
+}
+
 function serializeNodes(nodes: AnyNode[]): NotebookNode[] {
   return nodes.map((node) => ({
     id: node.id,
     type: node.type,
     position: node.position,
     ...(node.parentId ? { parentId: node.parentId } : {}),
-    // Execution state is transient: dropping it keeps saved files diff-friendly.
-    data:
-      node.type === "group"
-        ? node.data
-        : { ...node.data, status: "idle", result: null, error: null },
+    data: node.type === "group" ? node.data : withoutExecutionState(node.data),
   })) as NotebookNode[];
 }
 

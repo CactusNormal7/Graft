@@ -224,6 +224,21 @@
   overflow: auto;
 }
 
+.block-error__line {
+  margin-right: 8px;
+  padding: 1px 8px;
+  border: 1px solid var(--error);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--error-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.block-error__line:hover {
+  background: var(--error-dim);
+}
+
 /* Results get twice the editor's share of a block's height. */
 .block-result {
   display: flex;

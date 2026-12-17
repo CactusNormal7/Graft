@@ -184,7 +184,10 @@ Graft/
 │   │   ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject
 │   │   ├── orm.ts            # résultat / JSON imbriqué → INSERT multi-tables
 │   │   ├── rowSql.ts         # SQL des actions par ligne (UPDATE / DELETE / dupliquer / ouvrir)
-│   │   ├── sqlFormat.ts      # quoteIdent / sqlLiteral (échappement SQL centralisé)
+│   │   ├── sqlFormat.ts      # quoteIdent / quoteTableName / sqlLiteral (échappement SQL centralisé)
+│   │   ├── sqlErrorLocation.ts # où une erreur SQL se situe dans le bloc (position PG, messages SQLite/MySQL)
+│   │   ├── schemaTree.ts     # regroupement des tables par schéma pour la sidebar
+│   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
 │   ├── store/
 │   │   ├── useGraftStore.ts  # assemble les slices + synchro « non sauvegardé » (UI et backend)
@@ -223,7 +226,9 @@ Graft/
 │   │   ├── MenuCommandBridge.tsx # exécute les commandes de la barre de menus native
 │   │   ├── SqlEditor.tsx     # CodeMirror 6 : dialecte du moteur, autocomplétion schéma, ⌘↵ / ⇧⌘↵
 │   │   ├── ServerConnectionForm.tsx # hôte, port, base, utilisateur, mot de passe, TLS + « Test connection »
-│   │   ├── editorRegistry.ts # registre id→EditorView pour insérer depuis la sidebar / la palette
+│   │   ├── editorRegistry.ts # registre id→EditorView pour insérer / sélectionner depuis la sidebar, la palette, l'erreur
+│   │   ├── sqlErrorHighlight.ts # extension CodeMirror : soulignement de l'erreur jusqu'à la prochaine modification
+│   │   ├── SavedConnectionPicker.tsx # liste des connexions enregistrées (choisir / oublier)
 │   │   ├── shortcuts.ts      # libellés de raccourcis selon l'OS (⌘ / Ctrl)
 │   │   └── ui/               # primitives : Modal, ContextMenu, TextPrompt
 │   └── canvas/
@@ -436,6 +441,18 @@ la base.
   (`activateOnTyping: true`, sources combinées `schemaCompletionSource` +
   `keywordCompletionSource`) et raccourci **`Mod-Enter` (Ctrl/Cmd+Entrée)** pour
   exécuter le bloc focalisé (keymap en `Prec.highest`).
+- **Erreurs situées** : quand une exécution échoue, `executionSlice` lit
+  l'erreur (`readSqlError`) et calcule `data.errorRange` avec
+  `locateSqlError` (`src/domain/sqlErrorLocation.ts`) : position renvoyée par
+  PostgreSQL (`PgErrorPosition::Original`, convertie des caractères vers les
+  index JavaScript), sinon le texte cité par MySQL (`near '…' at line n`) ou
+  SQLite (`near "…": syntax error`), ou le nom d'une table / colonne
+  introuvable cherché comme mot entier. Rien n'est localisé si des `{{favoris}}`
+  ont été développés (les positions ne correspondraient plus). L'éditeur
+  souligne le jeton fautif et teinte sa ligne (`sqlErrorHighlight.ts`, un
+  `StateField` CodeMirror sans dépendance supplémentaire) jusqu'à la première
+  modification ; le message d'erreur commence par un bouton **Line n** qui
+  sélectionne le jeton (`revealInEditor`). `errorRange` n'est pas sauvegardé.
 - **Focus & registre** : chaque `SqlEditor` s'enregistre dans un module
   `src/canvas/editorRegistry.ts` (map `id → EditorView`) via le callback
   `onCreateEditor` de `@uiw/react-codemirror` — la vue est créée de façon
@@ -462,7 +479,7 @@ la base.
 
 | Commande | Signature | Rôle |
 |----------|-----------|------|
-| `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, String>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) |
+| `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
 | `introspect_schema` | `(connection: ConnectionConfig) -> Result<Vec<TableInfo>, String>` | tables/vues, colonnes (type, notnull, pk, `generated`), **clés étrangères** et **index** (colonnes ou expression, unique, primaire) ; PostgreSQL : tous les schémas utilisateur, `schema` renseigné ; MySQL : `DATABASE()` |
 | `reset_session` | `() -> Result<(), String>` | ferme la session partagée par les blocs (transaction en cours annulée) |
 | `test_connection` | `(connection: ConnectionConfig, password: Option<String>) -> Result<String, String>` | vérifie une connexion avant de l'enregistrer ; renvoie la version du serveur |

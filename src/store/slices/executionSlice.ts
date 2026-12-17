@@ -3,7 +3,7 @@
  * Chains follow flow links (source before target) and stop at the first error,
  * like a migration run would.
  */
-import { executeSql } from "../../database";
+import { executeSql, readSqlError } from "../../database";
 import { findDownstreamBlocks, findUpstreamBlocks, orderForExecution } from "../../domain/links";
 import type { ExecStatus, QueryResult } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
@@ -20,6 +20,7 @@ import {
   type SqlNode,
 } from "../canvasModel";
 import { expandSnippets } from "../../domain/snippets";
+import { locateSqlError } from "../../domain/sqlErrorLocation";
 
 export interface ExecutionSlice {
   /** True while a chain or "Run all" is in progress. */
@@ -149,20 +150,24 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
         return false;
       }
 
-      set({ nodes: patchNodeData(get().nodes, id, { status: "running", error: null }) });
+      set({ nodes: patchNodeData(get().nodes, id, { status: "running", error: null, errorRange: null }) });
       if (block.data.emitToBlock) {
         const resultBlockId = ensureResultBlock(get, set, block);
         set({ nodes: patchNodeData(get().nodes, resultBlockId, { status: "running", error: null }) });
       }
 
+      const sql = expandSnippets(block.data.sql, get().snippets);
       try {
-        const sql = expandSnippets(block.data.sql, get().snippets);
         const result = await executeSql(connection, sql, MAX_FETCH_ROWS);
         writeOutcome(get, set, id, { status: "success", result, error: null });
         if (SCHEMA_CHANGING_STATEMENT.test(block.data.sql)) void get().refreshSchema();
         return true;
-      } catch (error) {
-        writeOutcome(get, set, id, { status: "error", result: null, error: String(error) });
+      } catch (rejection) {
+        const { message, position } = readSqlError(rejection);
+        writeOutcome(get, set, id, { status: "error", result: null, error: message });
+        // Expanded {{snippets}} shift positions: only locate what the user typed.
+        const errorRange = sql === block.data.sql ? locateSqlError(sql, message, position) : null;
+        set({ nodes: patchNodeData(get().nodes, id, { errorRange }) });
         return false;
       }
     },

@@ -193,6 +193,11 @@ Les liens donnent un **sens** au canvas : ils décrivent l'ordre d'exécution.
   indépendants. Les blocs en attente passent en *Queued*, le lien s'anime
   pendant que sa source s'exécute, et la chaîne **s'arrête à la première
   erreur**.
+- **Erreurs** : le message du moteur s'affiche sous l'éditeur. Quand Graft sait
+  où se trouve le problème (toujours sur PostgreSQL, souvent sur MySQL et
+  SQLite), le mot fautif est **souligné en rouge** dans l'éditeur et le message
+  commence par un bouton **Line n** qui le sélectionne. Le soulignement
+  disparaît dès que tu modifies le SQL.
 
 ### Explorateur de schéma (sidebar)
 Les sections de la sidebar se replient individuellement ; ⌘B / Ctrl+B masque ou
@@ -324,8 +329,8 @@ Génère l'exécutable/installeur dans `src-tauri/target/release/` (et le bundle
 - Les fonctions, procédures et triggers n'apparaissent pas encore dans
   l'explorateur.
 - Une requête longue ne peut pas encore être annulée.
-- Pas encore de LSP (`sql-language-server`) ni de diagnostics en ligne :
-  l'autocomplétion vient du schéma en cache.
+- Pas encore de LSP (`sql-language-server`) : l'autocomplétion vient du schéma
+  en cache, et les erreurs ne sont signalées qu'après exécution.
 - La détection des dépendances lit le SQL avec des règles simples (pas un vrai
   parseur) : elle peut manquer un cas exotique, d'où la possibilité de dessiner
   les liens d'exécution à la main.
