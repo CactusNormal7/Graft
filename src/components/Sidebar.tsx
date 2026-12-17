@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Eye,
+  FileCode2,
   KeyRound,
   Layers,
   Link,
@@ -32,6 +33,8 @@ import { activeBlockTag } from "../store/activeBlockTag";
 import { confirmDialog } from "../native";
 import type { BlockType, RoutineInfo, TableInfo } from "../types";
 import { insertIntoEditor } from "./editorRegistry";
+import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
+import { TABLE_STATEMENT_LABEL, type TableStatement } from "../domain/tableSql";
 import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
 
 const ICON_SIZE = 13;
@@ -67,16 +70,38 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
   const focusedBlockId = useGraftStore((s) => s.focusedBlockId);
   const addSelectBlock = useGraftStore((s) => s.addSelectBlock);
   const foreignKeyColumns = new Set(table.foreign_keys.map((key) => key.column));
-  const Icon = table.kind === "view" ? Eye : Table2;
+  const isView = table.kind === "view";
+  const Icon = isView ? Eye : Table2;
   const { fitView, screenToFlowPosition } = useReactFlow();
 
-  const drawOnCanvas = (event: React.MouseEvent) => {
-    event.stopPropagation();
-    const viewportCentre = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
-    const nodeId = useGraftStore.getState().addTableNode(table.name, viewportCentre);
-    // The new node is measured on the next frame.
+  const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+
+  // A new node is measured on the next frame.
+  const revealNode = (nodeId: string) =>
     requestAnimationFrame(() => void fitView({ nodes: [{ id: nodeId }], duration: 300, maxZoom: 1.1, padding: 0.6 }));
+
+  const drawOnCanvas = () => {
+    const viewportCentre = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+    revealNode(useGraftStore.getState().addTableNode(table.name, viewportCentre));
   };
+
+  const openStatement = (statement: TableStatement) => {
+    const blockId = useGraftStore.getState().addTableStatementBlock(table.name, statement);
+    if (blockId) revealNode(blockId);
+  };
+
+  const templates: TableStatement[] = isView ? ["select"] : ["select", "insert", "update", "delete", "create"];
+  const menuActions: MenuAction[] = [
+    { label: "Preview rows", icon: <Eye size={ICON_SIZE} />, onClick: () => addSelectBlock(table.name) },
+    { separator: true },
+    ...templates.map((statement) => ({
+      label: `New ${TABLE_STATEMENT_LABEL[statement]} block`,
+      icon: <FileCode2 size={ICON_SIZE} />,
+      onClick: () => openStatement(statement),
+    })),
+    { separator: true },
+    { label: "Draw on the canvas", icon: <SquarePlus size={ICON_SIZE} />, onClick: drawOnCanvas },
+  ];
 
   return (
     <div className="schema-table">
@@ -84,7 +109,11 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
         className="schema-table__row"
         onClick={onToggle}
         onDoubleClick={() => addSelectBlock(table.name)}
-        title="Double-click to preview its rows in a new block"
+        onContextMenu={(event) => {
+          event.preventDefault();
+          setMenuPosition({ x: event.clientX, y: event.clientY });
+        }}
+        title="Double-click to preview its rows · right-click for SQL templates"
       >
         {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         <Icon size={ICON_SIZE} className="schema-table__icon" />
@@ -93,7 +122,10 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
         <button
           className="icon-button icon-button--xs schema-table__action"
           title="Draw on the canvas, linked to the blocks using it"
-          onClick={drawOnCanvas}
+          onClick={(event) => {
+            event.stopPropagation();
+            drawOnCanvas();
+          }}
         >
           <SquarePlus size={11} />
         </button>
@@ -150,6 +182,14 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
             </li>
           ))}
         </ul>
+      )}
+      {menuPosition && (
+        <ContextMenu
+          x={menuPosition.x}
+          y={menuPosition.y}
+          actions={menuActions}
+          onClose={() => setMenuPosition(null)}
+        />
       )}
     </div>
   );

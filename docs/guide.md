@@ -287,7 +287,12 @@ affiche toute la sidebar.
   Le bouton de rafraîchissement relance l'introspection.
   **Double-clic sur une table** crée un bloc `SELECT * FROM <table> LIMIT 100;`
   et l'exécute. **Double-clic sur une colonne** insère `table.colonne` au curseur
-  du bloc actif.
+  du bloc actif. **Clic droit sur une table** : modèles `SELECT` (toutes les
+  colonnes), `INSERT` (les colonnes à remplir, avec leur type), `UPDATE` et
+  `DELETE` (filtrés sur la clé primaire ; tels quels ils ne touchent aucune
+  ligne, `= NULL` ne correspondant à rien), et le `CREATE TABLE` reconstruit
+  depuis le schéma (colonnes, clés, index ; sans valeurs par défaut ni `CHECK`).
+  Chacun s'ouvre dans un nouveau bloc, sans être exécuté.
 - **Favorites** : les blocs enregistrés comme favoris (voir plus bas).
 - **Blocks** : la liste des blocs de la page. Un clic centre la vue sur le bloc.
   Quand des blocs ont des **tags**, ils s'affichent au-dessus de la liste : un

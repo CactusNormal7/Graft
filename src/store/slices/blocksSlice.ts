@@ -6,6 +6,7 @@ import { applyNodeChanges, type NodeChange } from "@xyflow/react";
 import { quoteTableName } from "../../domain/sqlFormat";
 import { canDrawPlan, explainStatement } from "../../domain/explainPlan";
 import { formatSqlText } from "../../domain/formatSql";
+import { TABLE_STATEMENT_LABEL, tableStatementSql, type TableStatement } from "../../domain/tableSql";
 import { replaceInEditor } from "../../components/editorRegistry";
 import { TABLE_NODE_WIDTH } from "../../domain/schemaDiagram";
 import { sqlDialectOf } from "../projectSnapshot";
@@ -52,6 +53,9 @@ export interface BlocksSlice {
   openSqlBlock: (fields: Pick<SqlBlockData, "title" | "blockType" | "sql">, position?: Position) => string;
   /** `SELECT * FROM table LIMIT 100`, run immediately. */
   addSelectBlock: (table: string) => void;
+  /** A SELECT, INSERT, UPDATE, DELETE or CREATE TABLE template for a schema
+   *  table, opened in a new block (not run); returns its id. */
+  addTableStatementBlock: (table: string, statement: TableStatement) => string | null;
   updateSql: (id: string, sql: string) => void;
   renameBlock: (id: string, title: string) => void;
   setBlockType: (id: string, blockType: BlockType) => void;
@@ -86,6 +90,13 @@ export interface BlocksSlice {
 }
 
 const SELECT_PREVIEW_LIMIT = 100;
+const TABLE_STATEMENT_BLOCK_TYPE: Record<TableStatement, BlockType> = {
+  select: "query",
+  insert: "script",
+  update: "script",
+  delete: "script",
+  create: "migration",
+};
 const DUPLICATE_OFFSET = 40;
 const PLAN_BLOCK_GAP = 60;
 /** Taller than a default block: the plan tree needs room under the EXPLAIN text. */
@@ -145,6 +156,16 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         sql: `SELECT * FROM ${quoteTableName(table, sqlDialectOf(get()))} LIMIT ${SELECT_PREVIEW_LIMIT};`,
       });
       void get().runBlock(id);
+    },
+
+    addTableStatementBlock: (tableName, statement) => {
+      const table = get().dbSchema.find((candidate) => candidate.name === tableName);
+      if (!table) return null;
+      return get().openSqlBlock({
+        title: `${TABLE_STATEMENT_LABEL[statement]} ${tableName}`,
+        blockType: TABLE_STATEMENT_BLOCK_TYPE[statement],
+        sql: tableStatementSql(table, statement, sqlDialectOf(get())),
+      });
     },
 
     updateSql: (id, sql) => set({ nodes: patchNodeData(get().nodes, id, { sql }) }),

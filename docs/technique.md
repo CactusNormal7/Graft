@@ -218,6 +218,7 @@ Graft/
 │   │   ├── snippets.ts       # favoris : expansion {{nom}} + normalisation des noms
 │   │   ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject
 │   │   ├── orm.ts            # résultat / JSON imbriqué → INSERT multi-tables
+│   │   ├── tableSql.ts       # modèles SELECT / INSERT / UPDATE / DELETE / CREATE TABLE d'une table de l'explorateur
 │   │   ├── rowSql.ts         # SQL des actions par ligne (UPDATE / DELETE / dupliquer / ouvrir)
 │   │   ├── sqlFormat.ts      # quoteIdent / quoteTableName / sqlLiteral (échappement SQL centralisé)
 │   │   ├── sqlErrorLocation.ts # où une erreur SQL se situe dans le bloc (position PG, messages SQLite/MySQL)
@@ -841,6 +842,15 @@ de page). Les noms de colonnes dupliqués (`SELECT a.id, b.id`) sont suffixés
 (`id`, `id_2`) dans les vues json/chart et les copies JSON au lieu de
 s'écraser ; dans le menu cellule, une valeur `NULL` produit `IS NULL` (et non
 `= NULL`, qui ne matche jamais).
+
+**Modèles par table (`tableSql.ts`)** — clic droit sur une table de
+l'explorateur → `addTableStatementBlock(table, statement)` ouvre un bloc
+(`query` pour SELECT, `script` pour INSERT/UPDATE/DELETE, `migration` pour
+CREATE TABLE) sans l'exécuter. `UPDATE`/`DELETE` filtrent sur la clé primaire
+(toutes les colonnes sans clé) avec `= NULL` : exécutés tels quels, ils ne
+touchent aucune ligne. Le `CREATE TABLE` est reconstruit depuis `TableInfo`
+(types, `NOT NULL`, PK, FK, index hors PK) ; un commentaire en tête rappelle que
+les valeurs par défaut et les `CHECK` ne sont pas introspectés.
 
 **Actions par ligne (`rowSql.ts`)** — les entrées « Set NULL / Open row /
 Duplicate row / Delete row » du menu contextuel **génèrent du SQL dans un
