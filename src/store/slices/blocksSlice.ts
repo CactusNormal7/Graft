@@ -13,6 +13,7 @@ import { diagnosticQueries } from "../../domain/diagnostics";
 import { arrangeBoxes, type Arrangement } from "../../domain/nodeArrangement";
 import { splitScript } from "../../domain/scriptSplit";
 import { orderForExecution, rewireFlowLinksForMerge } from "../../domain/links";
+import { copyNodes, pasteNodes, type CanvasClipboard } from "../canvasClipboard";
 import { ENGINE_LABEL } from "../../domain/connections";
 import { sqlDialectOf } from "../projectSnapshot";
 import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
@@ -94,6 +95,14 @@ export interface BlocksSlice {
    *  along, a group releases its children, links to removed nodes vanish. */
   deleteNodes: (ids: string[]) => void;
   setFocusedBlock: (id: string | null) => void;
+  /** Nodes copied for pasting on any page or project of the session. */
+  canvasClipboard: CanvasClipboard | null;
+  /** Copy the selection (its SQL also goes to the system clipboard). */
+  copySelection: () => void;
+  cutSelection: () => void;
+  /** Paste the copied nodes on the active page, selected: with their top-left
+   *  corner at `position`, or shifted a bit from where they were copied. */
+  pasteClipboard: (position?: Position) => void;
   /** Line up or spread the selected nodes (two or more). */
   arrangeSelectedNodes: (arrangement: Arrangement) => void;
   /** Select this node alone, as a click on it would, and make it the focused block. */
@@ -123,6 +132,8 @@ const TABLE_STATEMENT_BLOCK_TYPE: Record<TableStatement, BlockType> = {
   create: "migration",
 };
 const DUPLICATE_OFFSET = 40;
+/** Shift of each successive paste, so copies never hide one another. */
+const PASTE_OFFSET = 40;
 /** Vertical space between the blocks a split stacks under the original. */
 const SPLIT_BLOCK_GAP = 60;
 const PLAN_BLOCK_GAP = 60;
@@ -163,6 +174,15 @@ function withFinalSemicolon(sql: string): string {
   return lastLine.includes("--") ? `${trimmed}\n;` : `${trimmed};`;
 }
 
+/** How far pasted nodes move from where they were copied. */
+function pasteOffset(clipboard: CanvasClipboard, position: Position | undefined, pasteCount: number): Position {
+  if (!position) return { x: PASTE_OFFSET * pasteCount, y: PASTE_OFFSET * pasteCount };
+  const topLevel = clipboard.nodes.filter((node) => !node.parentId);
+  const left = Math.min(...topLevel.map((node) => node.position.x));
+  const top = Math.min(...topLevel.map((node) => node.position.y));
+  return { x: position.x - left, y: position.y - top };
+}
+
 function capitalize(word: string): string {
   return word.charAt(0).toUpperCase() + word.slice(1);
 }
@@ -193,9 +213,13 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
     return node.id;
   };
 
+  /** Pastes of the current clipboard, each one shifted a bit further. */
+  let pasteCount = 0;
+
   return {
     nodes: [],
     focusedBlockId: null,
+    canvasClipboard: null,
 
     onNodesChange: (changes) => set({ nodes: applyNodeChanges(changes, get().nodes) }),
 
@@ -458,6 +482,44 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
           const parentOrigin = parent ? absolutePosition(parent, nodes) : { x: 0, y: 0 };
           return { ...node, position: { x: target.x - parentOrigin.x, y: target.y - parentOrigin.y } };
         }),
+      });
+    },
+
+    copySelection: () => {
+      const { nodes, edges } = get();
+      const selectedIds = new Set(nodes.filter((node) => node.selected).map((node) => node.id));
+      const clipboard = copyNodes(nodes, edges, selectedIds);
+      if (!clipboard) return;
+      pasteCount = 0;
+      set({ canvasClipboard: clipboard });
+      const sqlText = clipboard.nodes
+        .filter(isSqlNode)
+        .map((block) => block.data.sql)
+        .join("\n\n");
+      if (sqlText !== "" && navigator.clipboard) {
+        navigator.clipboard
+          .writeText(sqlText)
+          .catch((error) =>
+            get().notify("info", "Blocks copied; their SQL could not go to the system clipboard.", String(error)),
+          );
+      }
+    },
+
+    cutSelection: () => {
+      get().copySelection();
+      const clipboard = get().canvasClipboard;
+      if (clipboard) get().deleteNodes(clipboard.nodes.map((node) => node.id));
+    },
+
+    pasteClipboard: (position) => {
+      const clipboard = get().canvasClipboard;
+      if (!clipboard) return;
+      pasteCount += 1;
+      const pasted = pasteNodes(clipboard, pasteOffset(clipboard, position, pasteCount));
+      const deselected = get().nodes.map((node) => (node.selected ? { ...node, selected: false } : node));
+      set({
+        nodes: sortGroupsFirst([...deselected, ...pasted.nodes]),
+        edges: [...get().edges, ...pasted.edges],
       });
     },
 

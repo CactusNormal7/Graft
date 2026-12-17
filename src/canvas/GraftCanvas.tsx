@@ -16,6 +16,7 @@ import {
   AlignVerticalSpaceAround,
   ArrowLeftRight,
   Boxes,
+  ClipboardPaste,
   Link2,
   Maximize,
   Merge,
@@ -39,9 +40,10 @@ import { LinkMarkers } from "./links/LinkMarkers";
 import { ConnectionPreview } from "./links/ConnectionPreview";
 import { useDependencyLinks, useForeignKeyLinks } from "./links/useCanvasLinks";
 import { EmptyCanvas } from "./EmptyCanvas";
+import { shortcutLabel } from "../components/shortcuts";
 import { ARRANGEMENT_LABEL, type Arrangement } from "../domain/nodeArrangement";
 import { useBlockKeyboardNavigation } from "./useBlockKeyboardNavigation";
-import { useCanvasUndoShortcuts } from "./useCanvasUndoShortcuts";
+import { useCanvasEditShortcuts } from "./useCanvasEditShortcuts";
 
 const NODE_TYPES = {
   sqlBlock: SqlBlockNode,
@@ -76,7 +78,7 @@ export function GraftCanvas() {
   const actions = useGraftStore.getState;
   const { getIntersectingNodes, getInternalNode, screenToFlowPosition, fitView } = useReactFlow();
   useBlockKeyboardNavigation();
-  useCanvasUndoShortcuts();
+  useCanvasEditShortcuts();
 
   const dependencyLinks = useDependencyLinks(storedLinks, showDependencyLinks);
   const foreignKeyLinks = useForeignKeyLinks();
@@ -202,6 +204,14 @@ export function GraftCanvas() {
         { separator: true as const },
         { label: "New zone", icon: <Boxes size={MENU_ICON_SIZE} />, onClick: () => actions().addGroup(position) },
         { label: "New note", icon: <StickyNote size={MENU_ICON_SIZE} />, onClick: () => actions().addNote(position) },
+        {
+          label: "Paste here",
+          icon: <ClipboardPaste size={MENU_ICON_SIZE} />,
+          shortcut: shortcutLabel("Mod+V"),
+          disabled: actions().canvasClipboard === null,
+          hint: "Copy blocks, notes or zones first (select them, then Mod+C)",
+          onClick: () => actions().pasteClipboard(position),
+        },
         {
           label: "Show detected dependencies",
           icon: <Link2 size={MENU_ICON_SIZE} />,

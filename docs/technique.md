@@ -299,7 +299,7 @@ Graft/
 │   └── canvas/
 │       ├── GraftCanvas.tsx   # <ReactFlow> : nœuds, liens, menus contextuels, suppression clavier, drag→zone
 │       ├── useBlockKeyboardNavigation.ts # ⌥↑/↓ entre blocs (ordre de lecture), Entrée → éditeur
-│       ├── useCanvasUndoShortcuts.ts # ⌘Z / ⇧⌘Z hors éditeur → annuler / rétablir le canvas
+│       ├── useCanvasEditShortcuts.ts # hors éditeur : ⌘Z / ⇧⌘Z annuler / rétablir, ⌘C / ⌘X / ⌘V copier / couper / coller des nœuds
 │       ├── canvasKeyTarget.ts # une touche vise-t-elle le canvas (pas un champ, un éditeur, une modale) ?
 │       ├── EmptyCanvas.tsx   # aide sur une page vide
 │       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, NoteNode, TableNode, BlockConnectors, RunHistoryModal, BlockTagsModal, blockChrome, useEditableTitle
@@ -923,6 +923,18 @@ CREATE TABLE) sans l'exécuter. `UPDATE`/`DELETE` filtrent sur la clé primaire
 touchent aucune ligne. Le `CREATE TABLE` est reconstruit depuis `TableInfo`
 (types, `NOT NULL`, PK, FK, index hors PK) ; un commentaire en tête rappelle que
 les valeurs par défaut et les `CHECK` ne sont pas introspectés.
+
+**Copier / coller (`store/canvasClipboard.ts`)** — `copyNodes` prend la
+sélection (une zone emmène ses enfants, les blocs résultat restent),
+débarrassée de l'état d'exécution, avec des positions absolues sauf pour un
+enfant dont la zone est copiée, et les liens `flow` internes à la copie. Le
+presse-papiers est l'état `canvasClipboard` (session, survit au changement de
+page ou de projet) ; le SQL des blocs part en plus dans le presse-papiers
+système (`navigator.clipboard.writeText`). `pasteNodes` crée de nouveaux ids,
+rebranche liens et parents, et sélectionne les copies ; `pasteClipboard`
+décale de 40 px par collage successif, ou pose le coin haut-gauche sous le
+pointeur (*Paste here*). Les raccourcis passent par `useCanvasEditShortcuts`
+(keydown hors champ ; une sélection de texte garde ⌘C natif).
 
 **Annuler sur le canvas (`store/canvasHistory.ts`, `slices/historySlice.ts`)**
 — une souscription du store appelle `trackCanvasChange(scope)` à chaque

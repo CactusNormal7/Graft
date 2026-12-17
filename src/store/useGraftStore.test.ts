@@ -303,6 +303,26 @@ describe("canvas undo", () => {
   });
 });
 
+describe("copy and paste", () => {
+  it("pastes copies of the selected blocks, at the pointer, on another page", () => {
+    const first = store.getState().addBlock("query", { x: 100, y: 100 });
+    const second = store.getState().addBlock("query", { x: 700, y: 100 });
+    store.getState().updateSql(first, "SELECT 1");
+    store.getState().connectBlocks({ source: first, target: second, sourceHandle: null, targetHandle: null });
+    store.setState({ nodes: store.getState().nodes.map((node) => ({ ...node, selected: true })) });
+    store.getState().copySelection();
+
+    store.getState().addPage();
+    store.getState().pasteClipboard({ x: 0, y: 0 });
+
+    const pasted = store.getState().nodes.filter((node) => node.type === "sqlBlock");
+    expect(pasted.map((node) => node.position)).toEqual(expect.arrayContaining([{ x: 0, y: 0 }, { x: 600, y: 0 }]));
+    expect(pasted.some((node) => node.id === first)).toBe(false);
+    expect(pasted.find((node) => node.position.x === 0)?.data.sql).toBe("SELECT 1");
+    expect(store.getState().edges).toHaveLength(1);
+  });
+});
+
 describe("result baseline", () => {
   it("keeps the displayed result for the session, never in the file", async () => {
     const id = store.getState().addBlock("query");

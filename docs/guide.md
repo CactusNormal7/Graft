@@ -345,6 +345,14 @@ affiche toute la sidebar.
   aussi sur le canvas), un second clic réaffiche tout.
 
 ### Zones et pages
+- **Copier / coller** : hors d'un éditeur, **⌘C / Ctrl+C** copie les blocs,
+  notes, zones (avec leur contenu) et tables sélectionnés, **⌘X / Ctrl+X** les
+  coupe, **⌘V / Ctrl+V** colle les copies (sélectionnées, un peu décalées) ;
+  clic droit sur le fond → *Paste here* les pose sous le pointeur. Le collage
+  marche sur une autre page ou dans un autre projet ouvert ensuite ; les liens
+  d'exécution entre blocs copiés suivent, les résultats non. Le SQL copié part
+  aussi dans le presse-papiers du système, pour le coller ailleurs. Un texte
+  sélectionné (dans un tableau de résultat) se copie comme du texte.
 - **Annuler sur le canvas** : hors d'un éditeur, **⌘Z / Ctrl+Z** annule la
   dernière modification du canvas (bloc ajouté ou supprimé, déplacement,
   redimensionnement, renommage, lien, zone, découpage, fusion…) et **⇧⌘Z /
@@ -500,6 +508,7 @@ d'exécuter.
 | Afficher / masquer la sidebar | ⌘B | Ctrl+B |
 | Supprimer la sélection (bloc, lien, zone) | Suppr / ⌫ | Suppr / Backspace |
 | Annuler / rétablir une modification du canvas (hors éditeur) | ⌘Z / ⇧⌘Z | Ctrl+Z / Ctrl+Shift+Z ou Ctrl+Y |
+| Copier / couper / coller les nœuds sélectionnés (hors éditeur) | ⌘C / ⌘X / ⌘V | Ctrl+C / Ctrl+X / Ctrl+V |
 | Nouveau bloc requête | double-clic sur le fond | double-clic sur le fond |
 
 ## 5. Construire un binaire distribuable
