@@ -28,4 +28,11 @@ describe("SQL statements", () => {
     expect(mayModifyDatabase("create index on users (email)")).toBe(true);
     expect(mayModifyDatabase("CALL refresh_stats()")).toBe(true);
   });
+
+  it("knows that EXPLAIN ANALYZE really runs what it explains", () => {
+    expect(mayModifyDatabase("EXPLAIN DELETE FROM users")).toBe(false);
+    expect(mayModifyDatabase("EXPLAIN ANALYZE SELECT * FROM users")).toBe(false);
+    expect(mayModifyDatabase("EXPLAIN ANALYZE DELETE FROM users")).toBe(true);
+    expect(mayModifyDatabase("explain (analyze, buffers, format json) update users set a = 1")).toBe(true);
+  });
 });

@@ -63,9 +63,21 @@ export function mayModifyDatabase(sql: string): boolean {
   return splitStatements(sql).some(statementMayWrite);
 }
 
+/** `EXPLAIN` and its options, up to the statement it explains. */
+const EXPLAIN_PREFIX = /^explain\s*(\([^)]*\)\s*)?((analy[sz]e|verbose|buffers|costs|settings|wal|timing|summary)\s+)*/i;
+const ANALYZE_OPTION = /\banaly[sz]e\b/i;
+
 function statementMayWrite(statement: string): boolean {
   const verb = statement.match(/^\(*\s*(\w+)/)?.[1]?.toLowerCase();
   if (!verb) return false;
   if (verb === "with") return DATA_CHANGING_VERB.test(statement.replace(QUOTED_TEXT, ""));
+  if (verb === "explain") return explainMayWrite(statement);
   return !READ_ONLY_VERBS.has(verb);
+}
+
+/** A plain EXPLAIN only plans; with ANALYZE it really runs the statement. */
+function explainMayWrite(statement: string): boolean {
+  const options = statement.match(EXPLAIN_PREFIX)?.[0] ?? "";
+  if (!ANALYZE_OPTION.test(options)) return false;
+  return statementMayWrite(statement.slice(options.length));
 }
