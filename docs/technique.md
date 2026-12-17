@@ -737,8 +737,10 @@ le champ quand la liste est vide. Le menu ⋯ → *Tags…* ouvre `BlockTagsModa
 (saisie séparée par virgules ou espaces, suggestions = `collectTags` sur toutes
 les pages). Les tags s'affichent sous l'en-tête du bloc ; un clic appelle
 `uiSlice.filterBlocksByTag`, qui filtre la liste *Blocks* de la sidebar (et
-l'affiche si elle était masquée). Un filtre sur un tag absent de la page est
-ignoré, ce qui évite un état périmé après un changement de page ou de projet.
+l'affiche si elle était masquée) et estompe sur le canvas les blocs sans ce tag
+(`.is-filtered-out`). Le tag effectif vient de `store/activeBlockTag.ts` : un
+filtre sur un tag absent de la page est ignoré, ce qui évite un état périmé
+après un changement de page ou de projet.
 La palette cherche les tags sous la forme `#tag` (`tagsSearchText`).
 
 ### Vues de résultat

@@ -346,6 +346,16 @@ describe("block tags", () => {
     expect("tags" in savedBlock().data).toBe(false);
   });
 
+  it("filters by a tag only while the page uses it", async () => {
+    const { activeBlockTag } = await import("./activeBlockTag");
+    const id = store.getState().addBlock("query");
+    store.getState().setBlockTags(id, ["perf"]);
+    store.getState().filterBlocksByTag("perf");
+    expect(activeBlockTag(store.getState())).toBe("perf");
+    store.getState().filterBlocksByTag("elsewhere");
+    expect(activeBlockTag(store.getState())).toBeNull();
+  });
+
   it("shows the sidebar when filtering the block list by a tag", () => {
     if (store.getState().isSidebarVisible) store.getState().toggleSidebar();
     store.getState().filterBlocksByTag("perf");

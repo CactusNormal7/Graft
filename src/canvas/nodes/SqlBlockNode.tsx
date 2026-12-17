@@ -25,6 +25,7 @@ import { useGraftStore, type SqlNode } from "../../store/useGraftStore";
 import { pagesWithActiveCommitted, sqlDialectOf } from "../../store/projectSnapshot";
 import { isSqlNode } from "../../store/canvasModel";
 import { collectTags } from "../../domain/blockTags";
+import { activeBlockTag } from "../../store/activeBlockTag";
 import { SqlEditor } from "../../components/SqlEditor";
 import { revealInEditor } from "../../components/editorRegistry";
 import { lineNumberAt, type SqlErrorRange } from "../../domain/sqlErrorLocation";
@@ -72,6 +73,8 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   );
   const actions = useGraftStore.getState;
   const { fitView } = useReactFlow();
+  const activeTag = useGraftStore(activeBlockTag);
+  const isFilteredOut = activeTag !== null && !data.tags?.includes(activeTag);
 
   const openPlan = () => {
     const planId = actions().explainBlock(id);
@@ -202,7 +205,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
 
   return (
     <div
-      className={`block block--sql block--${data.blockType}${selected ? " is-selected" : ""}${isCollapsed ? " is-collapsed" : ""} is-${data.status}`}
+      className={`block block--sql block--${data.blockType}${selected ? " is-selected" : ""}${isCollapsed ? " is-collapsed" : ""}${isFilteredOut ? " is-filtered-out" : ""} is-${data.status}`}
       onContextMenu={openContextMenu}
     >
       <NodeResizer

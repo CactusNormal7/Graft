@@ -653,3 +653,13 @@
   color: var(--muted);
   font-size: var(--text-xs);
 }
+
+/* Tag filter on: the other blocks step back, still readable and usable. */
+.block.is-filtered-out {
+  opacity: 0.35;
+  transition: opacity 150ms;
+}
+
+.block.is-filtered-out:hover {
+  opacity: 0.8;
+}

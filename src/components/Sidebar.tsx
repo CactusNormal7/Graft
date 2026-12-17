@@ -28,6 +28,7 @@ import {
 import { useGraftStore, type SqlNode } from "../store/useGraftStore";
 import { isSqlNode } from "../store/canvasModel";
 import { collectTags } from "../domain/blockTags";
+import { activeBlockTag } from "../store/activeBlockTag";
 import { confirmDialog } from "../native";
 import type { BlockType, RoutineInfo, TableInfo } from "../types";
 import { insertIntoEditor } from "./editorRegistry";
@@ -213,10 +214,8 @@ export function Sidebar() {
   const [openSchemas, setOpenSchemas] = useState<Record<string, boolean>>({});
   const blocks = useMemo(() => nodes.filter(isSqlNode), [nodes]);
   const openSchemaDiagram = useOpenSchemaDiagram();
-  const blockTagFilter = useGraftStore((s) => s.blockTagFilter);
+  const activeTag = useGraftStore(activeBlockTag);
   const pageTags = useMemo(() => collectTags(blocks.map((block) => block.data)), [blocks]);
-  // A filter on a tag this page does not use (left from another page or project) shows every block.
-  const activeTag = blockTagFilter !== null && pageTags.includes(blockTagFilter) ? blockTagFilter : null;
   const visibleBlocks = activeTag ? blocks.filter((block) => block.data.tags?.includes(activeTag)) : blocks;
 
   const normalizedQuery = query.trim().toLowerCase();

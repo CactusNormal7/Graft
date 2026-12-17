@@ -275,8 +275,8 @@ affiche toute la sidebar.
 - **Favorites** : les blocs enregistrés comme favoris (voir plus bas).
 - **Blocks** : la liste des blocs de la page. Un clic centre la vue sur le bloc.
   Quand des blocs ont des **tags**, ils s'affichent au-dessus de la liste : un
-  clic sur un tag ne garde que les blocs qui le portent, un second clic
-  réaffiche tout.
+  clic sur un tag ne garde que les blocs qui le portent (les autres s'estompent
+  aussi sur le canvas), un second clic réaffiche tout.
 
 ### Zones et pages
 - **Zones** : **Zone** dans la barre (ou clic droit sur le fond) crée un cadre
