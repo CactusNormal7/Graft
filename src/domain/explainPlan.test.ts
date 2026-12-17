@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { QueryResult } from "../types";
-import { explainStatement, isFullScan, parsePlan } from "./explainPlan";
+import { explainAnalyzeRefusal, explainStatement, isFullScan, isMisestimated, parsePlan } from "./explainPlan";
 
 function result(columns: string[], rows: QueryResult["rows"]): QueryResult {
   return { columns, rows, rows_affected: 0, elapsed_ms: 1 };
@@ -48,6 +48,41 @@ describe("query plans", () => {
     expect(tree.children[1].details).toEqual(["Sort Key: id, name"]);
     expect(isFullScan(tree.children[0])).toBe(true);
     expect(isFullScan(tree.children[1])).toBe(false);
+  });
+
+  it("measures a read on PostgreSQL only, never a write", () => {
+    expect(explainStatement("SELECT 1;", "postgres", true)).toBe("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT 1");
+    expect(explainAnalyzeRefusal("SELECT * FROM t; DELETE FROM t", "postgres")).toBeNull();
+    expect(explainAnalyzeRefusal("DELETE FROM t", "postgres")).toMatch(/change data/);
+    expect(explainAnalyzeRefusal("SELECT 1", "sqlite")).toMatch(/PostgreSQL/);
+  });
+
+  it("reads real rows and time over all loops, and flags far-off estimates", () => {
+    const plan = JSON.stringify([
+      {
+        Plan: {
+          "Node Type": "Nested Loop",
+          "Plan Rows": 5,
+          "Actual Rows": 4000,
+          "Actual Loops": 1,
+          "Actual Total Time": 12.5,
+          Plans: [
+            {
+              "Node Type": "Index Scan",
+              "Plan Rows": 1,
+              "Actual Rows": 2,
+              "Actual Loops": 2000,
+              "Actual Total Time": 0.004,
+            },
+          ],
+        },
+      },
+    ]);
+    const tree = parsePlan(result(["QUERY PLAN"], [[plan]]), "postgres")!;
+    expect(tree).toMatchObject({ actualRows: 4000, actualTimeMs: 12.5 });
+    expect(tree.children[0]).toMatchObject({ actualRows: 4000, actualTimeMs: 8 });
+    expect(isMisestimated(tree)).toBe(true);
+    expect(isMisestimated({ ...tree, estimatedRows: 3000 })).toBe(false);
   });
 
   it("reads SQLite's plan rows into a tree by parent id", () => {

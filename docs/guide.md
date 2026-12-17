@@ -197,6 +197,12 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      d'une table sont surlignées en orange, c'est souvent là qu'il manque un
      index. Seule la première instruction du bloc est expliquée. Sur MySQL, le
      plan reste un tableau.
+   - **Explain analyze** (PostgreSQL) fait pareil en **exécutant** la requête :
+     chaque étape montre aussi ses lignes et son temps réels, la barre suit la
+     part du temps total, et un nombre de lignes réel très loin de l'estimation
+     (×10 ou plus) est surligné en orange, signe de statistiques périmées
+     (`ANALYZE` la table). Comme la requête s'exécute vraiment, l'action est
+     grisée pour une instruction qui modifie des données.
 5. **Résultats** : sous l'éditeur, avec trois vues au choix (**Table**, **JSON
    tree** pour les données imbriquées, **Chart**, et **Plan** quand le résultat
    est un plan d'exécution). Les résultats peuvent aussi

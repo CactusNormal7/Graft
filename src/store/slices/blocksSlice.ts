@@ -4,7 +4,7 @@
  */
 import { applyNodeChanges, type NodeChange } from "@xyflow/react";
 import { quoteTableName } from "../../domain/sqlFormat";
-import { canDrawPlan, explainStatement } from "../../domain/explainPlan";
+import { canDrawPlan, explainAnalyzeRefusal, explainStatement } from "../../domain/explainPlan";
 import { formatSqlText } from "../../domain/formatSql";
 import { TABLE_STATEMENT_LABEL, tableStatementSql, type TableStatement } from "../../domain/tableSql";
 import { replaceInEditor } from "../../components/editorRegistry";
@@ -97,8 +97,9 @@ export interface BlocksSlice {
    *  of them; links to the outside follow it. */
   mergeSelectedBlocks: () => void;
   /** Open the block's query plan in a new block beside it and run it.
-   *  EXPLAIN only plans: the block's statement is not executed. */
-  explainBlock: (id: string) => string | null;
+   *  EXPLAIN only plans: the block's statement is not executed, unless
+   *  `isAnalyzed` asks to measure it (PostgreSQL, reads only). */
+  explainBlock: (id: string, isAnalyzed?: boolean) => string | null;
   /** Remove nodes with their cascades: a SQL block takes its result block
    *  along, a group releases its children, links to removed nodes vanish. */
   deleteNodes: (ids: string[]) => void;
@@ -357,15 +358,24 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         }),
       }),
 
-    explainBlock: (id) => {
+    explainBlock: (id, isAnalyzed = false) => {
       const nodes = get().nodes;
       const source = nodes.find((node) => node.id === id);
       if (!source || !isSqlNode(source)) return null;
       const dialect = sqlDialectOf(get());
+      const refusal = isAnalyzed ? explainAnalyzeRefusal(source.data.sql, dialect) : null;
+      if (refusal) {
+        get().notify("info", "Can't measure this plan.", refusal);
+        return null;
+      }
       const sourcePosition = absolutePosition(source, nodes);
       const besideSource = { x: sourcePosition.x + nodeSize(source).width + PLAN_BLOCK_GAP, y: sourcePosition.y };
       const planId = get().openSqlBlock(
-        { title: `Plan · ${source.data.title}`, blockType: "query", sql: explainStatement(source.data.sql, dialect) },
+        {
+          title: `${isAnalyzed ? "Measured plan" : "Plan"} · ${source.data.title}`,
+          blockType: "query",
+          sql: explainStatement(source.data.sql, dialect, isAnalyzed),
+        },
         findClearSpot(besideSource, PLAN_BLOCK_SIZE, nodes),
       );
       get().resizeNode(planId, PLAN_BLOCK_SIZE.width, PLAN_BLOCK_SIZE.height);

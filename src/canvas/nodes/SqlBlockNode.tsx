@@ -25,6 +25,7 @@ import {
   Workflow,
   Scissors,
   DatabaseZap,
+  Gauge,
 } from "lucide-react";
 import { useGraftStore, type SqlNode } from "../../store/useGraftStore";
 import { pagesWithActiveCommitted, sqlDialectOf } from "../../store/projectSnapshot";
@@ -58,6 +59,7 @@ import {
 } from "./blockChrome";
 import { useEditableTitle } from "./useEditableTitle";
 import { migrationState } from "../../domain/migrationStatus";
+import { explainAnalyzeRefusal } from "../../domain/explainPlan";
 import { migrationTarget } from "../../store/pendingMigrations";
 
 const MIN_SIZE = { width: 320, height: 160 };
@@ -103,8 +105,8 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
     return true;
   };
 
-  const openPlan = () => {
-    const planId = actions().explainBlock(id);
+  const openPlan = (isAnalyzed: boolean) => {
+    const planId = actions().explainBlock(id, isAnalyzed);
     if (!planId) return;
     // The plan block is measured on the next frame; fitting before that would ignore its size.
     requestAnimationFrame(() => void fitView({ nodes: [{ id }, { id: planId }], ...PLAN_REVEAL }));
@@ -150,6 +152,17 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
     onClick: () => actions().moveBlockToPage(id, page.id),
   }));
 
+  function explainAnalyzeAction(): MenuAction {
+    const refusal = explainAnalyzeRefusal(data.sql, engine);
+    return {
+      label: "Explain analyze",
+      icon: <Gauge size={MENU_ICON_SIZE} />,
+      hint: refusal ?? "Runs the query to show real row counts and timings beside the estimates",
+      disabled: refusal !== null,
+      onClick: () => openPlan(true),
+    };
+  }
+
   function migrationMarkAction(): MenuAction {
     const isApplied = appliedState === "applied";
     return {
@@ -181,8 +194,9 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
       label: "Explain plan",
       icon: <Network size={MENU_ICON_SIZE} />,
       hint: "Show how the database would run it, in a new block (nothing is executed)",
-      onClick: openPlan,
+      onClick: () => openPlan(false),
     },
+    ...(engine === "postgres" ? [explainAnalyzeAction()] : []),
     { separator: true },
     {
       label: "Format SQL",

@@ -433,6 +433,13 @@
   font-size: var(--text-xs);
 }
 
+.plan-step__metric.is-misestimated {
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: var(--warning-dim);
+  color: var(--warning-text);
+}
+
 .plan-step__cost {
   height: 4px;
   border-radius: var(--radius-full);

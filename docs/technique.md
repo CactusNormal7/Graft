@@ -920,6 +920,15 @@ plus haut qu'un bloc par défaut, en vue `plan`, et l'exécute. `explainStatemen
 guillemets, `sqlStatements.ts`) : envoyer un script entier ferait réellement exécuter les
 instructions suivantes. Sans `ANALYZE`, rien n'est exécuté. Le bloc plan n'a
 aucun lien d'exécution, il ne s'exécute donc jamais dans une chaîne.
+`explainBlock(id, true)` (*Explain analyze*, PostgreSQL seulement) envoie
+`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`, qui **exécute** la requête :
+`explainAnalyzeRefusal` le refuse dès que la première instruction peut écrire
+(`mayModifyDatabase`, qui compte d'ailleurs un `EXPLAIN ANALYZE` d'écriture
+comme une écriture pour la garde production). `parsePlan` lit alors
+`Actual Rows` et `Actual Total Time` multipliés par `Actual Loops`
+(`actualRows`, `actualTimeMs`) ; `PlanView` dimensionne la barre sur la part
+du temps total au lieu du coût et `isMisestimated` surligne un écart d'au
+moins ×10 entre lignes estimées et réelles.
 
 **Ré-imbrication (vue `json`)** — `detectNestedShape` reconstruit un document
 relationnel à partir des lignes plates d'un `JOIN` par **détection automatique**,
