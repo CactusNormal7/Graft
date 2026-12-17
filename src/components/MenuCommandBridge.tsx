@@ -61,6 +61,7 @@ export function MenuCommandBridge() {
     "block.new_note": () => void store().addNote(newBlockPosition()),
     "block.schema_diagram": openSchemaDiagram,
     "block.run_all": () => void store().runAll(),
+    "block.run_pending_migrations": () => void store().runPendingMigrations(),
     "block.reset_session": () => void store().resetDatabaseSession(),
     "block.cancel_query": () => void store().cancelRunningQuery(),
   };

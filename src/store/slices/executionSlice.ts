@@ -26,6 +26,8 @@ import { withRunRecord, type RunRecord } from "../../domain/runHistory";
 import { mayModifyDatabase } from "../../domain/sqlStatements";
 import { describeConnection, isServerConnection } from "../../domain/connections";
 import { findSavedConnection, isProductionConnection } from "../savedConnections";
+import { recordApplication } from "../../domain/migrationStatus";
+import { isOutstandingMigration, migrationTarget } from "../pendingMigrations";
 
 export interface ExecutionSlice {
   /** True while a chain or "Run all" is in progress. */
@@ -41,6 +43,9 @@ export interface ExecutionSlice {
   runAll: () => Promise<void>;
   /** Run the SQL blocks inside a zone, in the same order as `runAll`. */
   runZone: (zoneId: string) => Promise<void>;
+  /** Run the page's migrations not yet applied to this database (or edited
+   *  since), in the same order as `runAll`. */
+  runPendingMigrations: () => Promise<void>;
   /** Whether the shared session is inside a transaction (BEGIN run in a
    *  block and not yet ended); null when the engine cannot tell. */
   isInTransaction: boolean | null;
@@ -151,6 +156,14 @@ function quotedList(titles: string[]): string {
   return hiddenCount > 0 ? `${shown.join(", ")} and ${hiddenCount} more block(s)` : shown.join(", ");
 }
 
+/** Remember that the whole migration ran, on which database, and its SQL then. */
+function recordMigrationApplied(get: () => GraftState, set: Setter, blockId: string, ranAt: Date) {
+  const block = findSqlBlock(get(), blockId);
+  if (!block) return;
+  const appliedMigration = recordApplication(block.data.sql, migrationTarget(get().connection), ranAt);
+  set({ nodes: patchNodeData(get().nodes, blockId, { appliedMigration }) });
+}
+
 function setStatuses(get: () => GraftState, set: Setter, ids: string[], status: ExecStatus) {
   let nodes = get().nodes;
   for (const id of ids) nodes = patchNodeData(nodes, id, { status });
@@ -194,6 +207,7 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
         rowsAffected: result.columns.length > 0 ? null : result.rows_affected,
         error: null,
       });
+      if (block.data.blockType === "migration" && !selection) recordMigrationApplied(get, set, id, ranAt);
       if (SCHEMA_CHANGING_STATEMENT.test(typedSql)) void get().refreshSchema();
       return true;
     } catch (rejection) {
@@ -325,6 +339,22 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
       );
       const ordered = orderForExecution(readingOrder().filter((blockId) => insideZone.has(blockId)), flowLinks(get()));
       await runConfirmedSequence(ordered);
+    },
+
+    runPendingMigrations: async () => {
+      const target = migrationTarget(get().connection);
+      const outstandingIds = new Set(
+        get()
+          .nodes.filter((node) => isOutstandingMigration(node, target))
+          .map((node) => node.id),
+      );
+      if (outstandingIds.size === 0) {
+        get().notify("info", "Every migration of this page is applied to this database.");
+        return;
+      }
+      // Ordering the whole page first keeps a migration after one it follows through other blocks.
+      const pageOrder = orderForExecution(readingOrder(), flowLinks(get()));
+      await runConfirmedSequence(pageOrder.filter((blockId) => outstandingIds.has(blockId)));
     },
 
     cancelRunningQuery: async () => {

@@ -342,6 +342,44 @@ describe("result baseline", () => {
   });
 });
 
+describe("migrations", () => {
+  const appliedOf = (id: string) =>
+    (store.getState().nodes.find((node) => node.id === id)!.data as SqlBlockData).appliedMigration;
+
+  it("marks a migration applied once it ran in full, and saves the mark", async () => {
+    const id = store.getState().addBlock("migration");
+    store.getState().updateSql(id, "CREATE TABLE t (id INTEGER);");
+
+    await store.getState().runBlock(id, { from: 0, to: 6 });
+    expect(appliedOf(id)).toBeUndefined();
+
+    await store.getState().runBlock(id);
+    expect(appliedOf(id)?.target).toBe("x.db");
+
+    await store.getState().saveProject();
+    const savedNodes = JSON.parse(files.get("/p/a.graft")!).pages[0].nodes as { data: SqlBlockData }[];
+    expect(savedNodes.some((node) => node.data.appliedMigration?.target === "x.db")).toBe(true);
+  });
+
+  it("runs only the migrations still to apply, in page order", async () => {
+    const applied = store.getState().addBlock("migration", { x: 0, y: 0 });
+    const edited = store.getState().addBlock("migration", { x: 600, y: 0 });
+    const pending = store.getState().addBlock("migration", { x: 1200, y: 0 });
+    const query = store.getState().addBlock("query", { x: 1800, y: 0 });
+    store.getState().updateSql(applied, "CREATE TABLE a (id INTEGER);");
+    store.getState().updateSql(edited, "CREATE TABLE b (id INTEGER);");
+    store.getState().updateSql(pending, "CREATE TABLE c (id INTEGER);");
+    store.getState().updateSql(query, "SELECT 1");
+    store.getState().setMigrationApplied(applied, true);
+    store.getState().setMigrationApplied(edited, true);
+    store.getState().updateSql(edited, "CREATE TABLE b (id INTEGER, name TEXT);");
+    executedSql.length = 0;
+
+    await store.getState().runPendingMigrations();
+    expect(executedSql).toEqual(["CREATE TABLE b (id INTEGER, name TEXT);", "CREATE TABLE c (id INTEGER);"]);
+  });
+});
+
 describe("merging blocks", () => {
   it("joins the selected blocks in run order into the first one, keeping outside links", () => {
     const later = store.getState().addBlock("query", { x: 0, y: 0 });

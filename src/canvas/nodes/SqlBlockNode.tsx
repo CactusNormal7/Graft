@@ -24,6 +24,7 @@ import {
   WandSparkles,
   Workflow,
   Scissors,
+  DatabaseZap,
 } from "lucide-react";
 import { useGraftStore, type SqlNode } from "../../store/useGraftStore";
 import { pagesWithActiveCommitted, sqlDialectOf } from "../../store/projectSnapshot";
@@ -49,11 +50,14 @@ import {
   BLOCK_TYPES,
   BLOCK_TYPE_LABEL,
   BlockTypeBadge,
+  MigrationStateChip,
   ResultFooter,
   ResultViewSwitcher,
   StatusPill,
 } from "./blockChrome";
 import { useEditableTitle } from "./useEditableTitle";
+import { migrationState } from "../../domain/migrationStatus";
+import { migrationTarget } from "../../store/pendingMigrations";
 
 const MIN_SIZE = { width: 320, height: 160 };
 const MENU_ICON_SIZE = 14;
@@ -87,6 +91,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const actions = useGraftStore.getState;
   const { fitView } = useReactFlow();
   const activeTag = useGraftStore(activeBlockTag);
+  const currentMigrationTarget = useGraftStore((s) => migrationTarget(s.connection));
   const isFilteredOut = activeTag !== null && !data.tags?.includes(activeTag);
 
   const goToTable = (tableName: string) => {
@@ -104,6 +109,8 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
     requestAnimationFrame(() => void fitView({ nodes: [{ id }, { id: planId }], ...PLAN_REVEAL }));
   };
 
+  const isMigration = data.blockType === "migration";
+  const appliedState = migrationState(data.appliedMigration, data.sql, currentMigrationTarget);
   const isCollapsed = data.collapsed === true;
   const isResultSeparate = data.emitToBlock === true;
   const isBusy = data.status === "running" || data.status === "queued";
@@ -141,6 +148,16 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
     hint: "Links to blocks on this page are removed",
     onClick: () => actions().moveBlockToPage(id, page.id),
   }));
+
+  function migrationMarkAction(): MenuAction {
+    const isApplied = appliedState === "applied";
+    return {
+      label: isApplied ? "Mark as not applied" : "Mark as applied",
+      icon: <DatabaseZap size={MENU_ICON_SIZE} />,
+      hint: isApplied ? "It runs again with Run pending migrations" : "Already run on this database by another tool",
+      onClick: () => actions().setMigrationApplied(id, !isApplied),
+    };
+  }
 
   const blockMenu: MenuAction[] = [
     { label: "Run", icon: <Play size={MENU_ICON_SIZE} />, shortcut: shortcutLabel("Mod+Enter"), onClick: run },
@@ -181,6 +198,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
       hint: "Chained by execution links, so Run chain still runs them in order",
       onClick: () => actions().splitBlockIntoStatements(id),
     },
+    ...(isMigration ? [migrationMarkAction()] : []),
     ...moveToPageActions,
     {
       label: isCollapsed ? "Expand" : "Collapse",
@@ -299,6 +317,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
             {data.title}
           </span>
         )}
+        {isMigration && <MigrationStateChip state={appliedState} application={data.appliedMigration} />}
         <StatusPill status={data.status} />
 
         <div className="block-header__actions nodrag">

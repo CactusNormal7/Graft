@@ -1,8 +1,8 @@
 /**
  * Copying canvas nodes and pasting them elsewhere, on another page or in
  * another project of the same session. What is copied is the structure and
- * the SQL: results stay behind, and only execution links between copied
- * blocks come along.
+ * the SQL: results and applied-migration marks stay behind, and only
+ * execution links between copied blocks come along.
  *
  * Pure module: no React, no Zustand.
  */
@@ -53,7 +53,7 @@ export function copyNodes(
 }
 
 function withoutRunState(data: AnyNode["data"]): AnyNode["data"] {
-  const { errorRange, history, baseline, ...kept } = data;
+  const { errorRange, history, baseline, appliedMigration, ...kept } = data;
   return { ...kept, status: "idle", result: null, error: null, linkedResultId: null };
 }
 

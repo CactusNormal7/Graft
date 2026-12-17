@@ -24,6 +24,7 @@ import {
   Star,
   StickyNote,
   Stethoscope,
+  DatabaseZap,
 } from "lucide-react";
 import { useGraftStore } from "../store/useGraftStore";
 import { isNoteNode, isSqlNode } from "../store/canvasModel";
@@ -109,6 +110,14 @@ function usePaletteEntries(): PaletteEntry[] {
         run: openSchemaDiagram,
       },
       { id: "run-all", section: "Commands", label: "Run all blocks", detail: shortcutLabel("Shift+Mod+R"), icon: <Play size={ICON_SIZE} />, run: () => void actions().runAll() },
+      {
+        id: "run-pending-migrations",
+        section: "Commands",
+        label: "Run pending migrations",
+        detail: "migrations not applied to this database, or edited since",
+        icon: <DatabaseZap size={ICON_SIZE} />,
+        run: () => void actions().runPendingMigrations(),
+      },
       {
         id: "replace-in-blocks",
         section: "Commands",

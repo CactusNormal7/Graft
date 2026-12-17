@@ -498,6 +498,18 @@
   background: var(--warning);
 }
 
+.statusbar__migrations {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  margin-right: 8px;
+  padding: 0 4px 0 8px;
+  border-radius: var(--radius-full);
+  background: var(--panel-3);
+  color: var(--text-2);
+}
+
 .statusbar__action {
   height: 16px;
   padding: 0 8px;

@@ -15,6 +15,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { BlockType, ExecStatus, QueryResult, ResultView } from "../../types";
+import { MIGRATION_STATE_LABEL, type MigrationApplication, type MigrationState } from "../../domain/migrationStatus";
+import { relativeTime } from "../../domain/relativeTime";
 
 const ICON_SIZE = 12;
 
@@ -33,6 +35,33 @@ export function StatusPill({ status }: { status: ExecStatus }) {
     <span className={`status-pill status-pill--${status}`} title={label}>
       <Icon size={ICON_SIZE} className={status === "running" ? "spin" : undefined} />
       <span className="status-pill__label">{label}</span>
+    </span>
+  );
+}
+
+function migrationTooltip(state: MigrationState, application: MigrationApplication | undefined): string {
+  if (!application) return "Not applied to this database yet. Running the whole block marks it applied.";
+  const ranOn = `Ran on ${application.target}, ${new Date(application.appliedAt).toLocaleString()}`;
+  if (state === "edited") return `${ranOn}. Its SQL changed since.`;
+  if (state === "appliedElsewhere") return `${ranOn}, not on the project's current database.`;
+  return `${ranOn}.`;
+}
+
+/** Where a migration block stands on the project's database. */
+export function MigrationStateChip({
+  state,
+  application,
+}: {
+  state: MigrationState;
+  application: MigrationApplication | undefined;
+}) {
+  const label =
+    state === "applied" && application
+      ? `Applied ${relativeTime(application.appliedAt)}`
+      : MIGRATION_STATE_LABEL[state];
+  return (
+    <span className={`migration-chip migration-chip--${state}`} title={migrationTooltip(state, application)}>
+      {label}
     </span>
   );
 }

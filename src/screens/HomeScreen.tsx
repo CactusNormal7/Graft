@@ -5,20 +5,10 @@ import { useGraftStore } from "../store/useGraftStore";
 import { NewProjectModal } from "../components/NewProjectModal";
 import { Toasts } from "../components/Toasts";
 import { describeRecentDatabase } from "../store/recentProjects";
+import { relativeTime } from "../domain/relativeTime";
 import type { RecentProject } from "../types";
 
-const MINUTE_MS = 60_000;
 const SEARCH_THRESHOLD = 6;
-
-function relativeTime(isoDate: string): string {
-  const minutes = Math.round((Date.now() - new Date(isoDate).getTime()) / MINUTE_MS);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const days = Math.round(hours / 24);
-  return days === 1 ? "yesterday" : `${days} days ago`;
-}
 
 /** Which recent project files still exist (checked once per list change). */
 function useMissingProjects(projects: RecentProject[]): Set<string> {

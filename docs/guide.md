@@ -145,6 +145,19 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      *Explain plan*, *Format SQL*, *Tags…*,
      *Show result in a separate block*, génération d'INSERT, Delete. Le même
      menu s'ouvre au **clic droit** sur le bloc.
+   - **Migrations appliquées** : un bloc de type *Migration* affiche à côté de
+     son titre où il en est sur la base du projet : *Pending* (pas encore
+     appliqué), *Applied 2 h ago* (survol : base et date exactes), *Edited
+     since applied* en orange (son SQL a changé depuis ; une simple remise en
+     forme ne compte pas) ou *Applied elsewhere* (appliqué sur une autre base
+     que celle du projet). Exécuter le bloc **en entier** sans erreur le marque
+     appliqué ; exécuter une sélection, non. *Mark as applied* (menu ⋯) le
+     marque à la main, pour une migration passée par un autre outil ; *Mark as
+     not applied* l'oublie. La barre d'état compte les migrations restantes de
+     la page, et son bouton **Run** (ou *Run pending migrations* dans la
+     palette et le menu Block) les exécute dans l'ordre de *Run all*, en
+     s'arrêtant à la première erreur. Ce suivi est enregistré dans le
+     `.graft` : c'est la mémoire du projet, pas une table de la base.
    - **Move to <page>** (quand le projet a plusieurs pages) déplace le bloc, et
      son bloc résultat, vers cette page ; ses liens avec les blocs restés sur
      la page d'origine sont retirés, car un lien relie deux blocs d'une même page.
@@ -404,6 +417,7 @@ de la fenêtre sur Windows. Sur l'écran d'accueil, seuls *New Project…* et
 - **View** : zoom, ajuster à l'écran, afficher / masquer la sidebar et les
   dépendances détectées.
 - **Block** : nouveau bloc requête, nouvelle zone, nouvelle note, diagramme du schéma, exécuter tous les blocs,
+  exécuter les migrations en attente,
   annuler la requête en cours, repartir d'une session neuve.
 - **Window** : réduire, agrandir, plein écran (macOS).
 

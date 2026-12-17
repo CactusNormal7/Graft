@@ -208,6 +208,18 @@
   display: none;
 }
 
+.migration-chip {
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.migration-chip--applied { background: var(--success-dim); color: var(--success-text); }
+.migration-chip--edited { background: var(--warning-dim); color: var(--warning-text); }
+.migration-chip--pending,
+.migration-chip--appliedElsewhere { background: var(--panel-3); color: var(--text-2); }
+
 .block-editor {
   display: flex;
   flex-direction: column;

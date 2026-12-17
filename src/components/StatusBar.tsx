@@ -1,6 +1,7 @@
 import { useGraftStore } from "../store/useGraftStore";
 import { ENGINE_LABEL, describeConnection, isServerConnection } from "../domain/connections";
 import { findSavedConnection } from "../store/savedConnections";
+import { outstandingMigrationCount } from "../store/pendingMigrations";
 
 const STATUS_TEXT = {
   none: "No database",
@@ -23,6 +24,7 @@ export function StatusBar() {
   const savedConnection = isServerConnection(connection)
     ? findSavedConnection(savedConnections, connection)
     : undefined;
+  const pendingMigrationCount = useGraftStore(outstandingMigrationCount);
   const actions = useGraftStore.getState;
 
   return (
@@ -61,6 +63,21 @@ export function StatusBar() {
         </span>
       )}
       <span className="statusbar__spacer" />
+      {pendingMigrationCount > 0 && (
+        <span
+          className="statusbar__migrations"
+          title="Migration blocks of this page not applied to this database yet, or edited since"
+        >
+          {pendingMigrationCount} pending migration{pendingMigrationCount === 1 ? "" : "s"}
+          <button
+            className="statusbar__action"
+            disabled={isRunningBatch}
+            onClick={() => void actions().runPendingMigrations()}
+          >
+            Run
+          </button>
+        </span>
+      )}
       <span>
         {blockCount} block{blockCount === 1 ? "" : "s"} · {flowLinkCount} link{flowLinkCount === 1 ? "" : "s"}
       </span>

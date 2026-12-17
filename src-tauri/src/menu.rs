@@ -83,6 +83,11 @@ const SCHEMA_DIAGRAM: Command = command("block.schema_diagram", "Draw Schema Dia
 const RESET_SESSION: Command = command("block.reset_session", "Reset Database Session", None);
 const CANCEL_QUERY: Command = command("block.cancel_query", "Cancel Running Query", None);
 const RUN_ALL: Command = command("block.run_all", "Run All Blocks", Some("CmdOrCtrl+Shift+R"));
+const RUN_PENDING_MIGRATIONS: Command = command(
+    "block.run_pending_migrations",
+    "Run Pending Migrations",
+    None,
+);
 
 /// Commands that work without an open project; every other Graft item acts
 /// on the canvas and is greyed out on the home screen.
@@ -184,6 +189,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .item(&item(app, &SCHEMA_DIAGRAM)?)
         .separator()
         .item(&item(app, &RUN_ALL)?)
+        .item(&item(app, &RUN_PENDING_MIGRATIONS)?)
         .item(&item(app, &CANCEL_QUERY)?)
         .item(&item(app, &RESET_SESSION)?)
         .build()?;

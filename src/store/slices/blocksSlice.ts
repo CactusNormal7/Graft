@@ -14,6 +14,8 @@ import { arrangeBoxes, type Arrangement } from "../../domain/nodeArrangement";
 import { splitScript } from "../../domain/scriptSplit";
 import { orderForExecution, rewireFlowLinksForMerge } from "../../domain/links";
 import { copyNodes, pasteNodes, type CanvasClipboard } from "../canvasClipboard";
+import { recordApplication } from "../../domain/migrationStatus";
+import { migrationTarget } from "../pendingMigrations";
 import { ENGINE_LABEL } from "../../domain/connections";
 import { sqlDialectOf } from "../projectSnapshot";
 import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
@@ -75,6 +77,9 @@ export interface BlocksSlice {
   /** Keep the block's displayed result to compare the next runs with
    *  (true), or forget it (false); kept for the session only. */
   setResultBaseline: (id: string, isKept: boolean) => void;
+  /** Mark a migration applied to the project's database as it is now (run
+   *  by another tool), or forget that it was. */
+  setMigrationApplied: (id: string, isApplied: boolean) => void;
   setChartConfig: (id: string, config: ChartConfig) => void;
   /** Route the block's result to a separate, linked result block. */
   setResultInSeparateBlock: (id: string, isSeparate: boolean) => void;
@@ -278,6 +283,15 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       set({ nodes: patchNodeData(get().nodes, id, { baseline }) });
     },
 
+    setMigrationApplied: (id, isApplied) => {
+      const block = get().nodes.find((node) => node.id === id);
+      if (!block || !isSqlNode(block)) return;
+      const appliedMigration = isApplied
+        ? recordApplication(block.data.sql, migrationTarget(get().connection), new Date())
+        : undefined;
+      set({ nodes: patchNodeData(get().nodes, id, { appliedMigration }) });
+    },
+
     setBlockTags: (id, tags) =>
       // An untagged block keeps no empty list in the project file.
       set({ nodes: patchNodeData(get().nodes, id, { tags: tags.length > 0 ? tags : undefined }) }),
@@ -433,6 +447,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
           errorRange: null,
           history: [],
           linkedResultId: null,
+          appliedMigration: undefined,
         },
       };
       set({ nodes: [...get().nodes, copy] });

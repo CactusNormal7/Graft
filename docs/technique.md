@@ -231,6 +231,8 @@ Graft/
 │   │   ├── orm.ts            # résultat / JSON imbriqué → INSERT multi-tables
 │   │   ├── tableSql.ts       # modèles SELECT / INSERT / UPDATE / DELETE / CREATE TABLE d'une table de l'explorateur
 │   │   ├── resultDiff.ts     # écart entre un résultat de référence et le dernier (par clé primaire ou ligne entière)
+│   │   ├── migrationStatus.ts # état d'une migration (pending / applied / edited / applied elsewhere), empreinte du SQL
+│   │   ├── relativeTime.ts   # « 5 min ago », « yesterday » (accueil, migrations)
 │   │   ├── scriptSplit.ts    # découpe un script en instructions telles qu'écrites (commentaires, $$, refus BEGIN…END)
 │   │   ├── nodeArrangement.ts # aligner / répartir une sélection (rectangles absolus → coins)
 │   │   ├── diagnostics.ts    # requêtes de santé DBA par moteur (sessions, verrous, tailles, index inutilisés…)
@@ -718,6 +720,11 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
           "yCols": ["total"]
         },
         "tags": ["perf", "v2.3"],          // tags normalisés (domain/blockTags) ; absent si aucun
+        "appliedMigration": {              // blocs migration : dernière exécution complète réussie ; absent sinon
+          "appliedAt": "2026-12-17T10:00:00.000Z",
+          "target": "billing.db",          // describeConnection() de la base visée
+          "sqlFingerprint": "3f2a9c1e"     // FNV-1a du SQL, espaces normalisés
+        },
         "emitToBlock": false,              // si true : résultat routé vers un bloc lié
         "linkedResultId": null,            // id du bloc résultat lié (si spawn)
         "width": 360,                      // dimensions persistées (NodeResizer)
@@ -923,6 +930,24 @@ CREATE TABLE) sans l'exécuter. `UPDATE`/`DELETE` filtrent sur la clé primaire
 touchent aucune ligne. Le `CREATE TABLE` est reconstruit depuis `TableInfo`
 (types, `NOT NULL`, PK, FK, index hors PK) ; un commentaire en tête rappelle que
 les valeurs par défaut et les `CHECK` ne sont pas introspectés.
+
+**Migrations appliquées (`migrationStatus.ts`, `store/pendingMigrations.ts`)**
+— quand un bloc `migration` s'exécute **en entier** sans erreur (pas une
+sélection), `executeBlock` y enregistre `appliedMigration` (`recordApplication` :
+date, `describeConnection` de la base, empreinte FNV-1a du SQL aux espaces
+normalisés). Ce champ est **enregistré dans le `.graft`** : c'est la mémoire du
+projet, pas une table de la base. `migrationState(application, sql, target)`
+donne `pending` (jamais appliquée), `applied`, `edited` (SQL changé depuis ; une
+remise en forme ne compte pas) ou `appliedElsewhere` (le projet vise une autre
+base). L'en-tête du bloc l'affiche (`MigrationStateChip`), la barre d'état
+compte les migrations restantes de la page (`outstandingMigrationCount`, un
+nombre pour ne pas re-rendre à chaque frappe) et `runPendingMigrations` les
+exécute dans l'ordre de `runAll` (ordre calculé sur toute la page puis filtré,
+pour garder un ordre transitif via des blocs non-migrations), avec la même
+confirmation production. `setMigrationApplied` marque à la main (migration
+passée par un autre outil) ou oublie la marque. Dupliquer, copier ou coller
+un bloc ne reprend pas la marque ; elle fait partie des données vivantes de
+`canvasHistory` (une exécution ne crée pas d'étape d'annulation).
 
 **Copier / coller (`store/canvasClipboard.ts`)** — `copyNodes` prend la
 sélection (une zone emmène ses enfants, les blocs résultat restent),
