@@ -3,7 +3,7 @@
  * Chains follow flow links (source before target) and stop at the first error,
  * like a migration run would.
  */
-import { cancelQuery, executeSql, readSqlError } from "../../database";
+import { cancelQuery, executeSql, readSqlError, transactionState } from "../../database";
 import { findDownstreamBlocks, findUpstreamBlocks, orderForExecution } from "../../domain/links";
 import type { ExecStatus, QueryResult } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
@@ -34,10 +34,24 @@ export interface ExecutionSlice {
   runUpTo: (id: string) => Promise<void>;
   /** Run every SQL block of the page, in link order then reading order. */
   runAll: () => Promise<void>;
+  /** Whether the shared session is inside a transaction (BEGIN run in a
+   *  block and not yet ended); null when the engine cannot tell. */
+  isInTransaction: boolean | null;
+  refreshTransactionState: () => Promise<void>;
+  /** End the session's open transaction. */
+  endTransaction: (outcome: TransactionOutcome) => Promise<void>;
   /** Interrupt the running statement (PostgreSQL, MySQL); the block then
    *  fails, which also stops a chain. */
   cancelRunningQuery: () => Promise<void>;
 }
+
+export type TransactionOutcome = "commit" | "rollback";
+
+const TRANSACTION_END_STATEMENT: Record<TransactionOutcome, string> = { commit: "COMMIT", rollback: "ROLLBACK" };
+const TRANSACTION_END_MESSAGE: Record<TransactionOutcome, string> = {
+  commit: "Transaction committed.",
+  rollback: "Transaction rolled back.",
+};
 
 /** Rows fetched per run. The UI paginates, so shipping a huge result set over
  *  IPC would be wasted work. */
@@ -148,6 +162,28 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
 
   return {
     isRunningBatch: false,
+    isInTransaction: false,
+
+    refreshTransactionState: async () => {
+      try {
+        set({ isInTransaction: await transactionState() });
+      } catch {
+        // Unknown is the honest answer when the session cannot be asked.
+        set({ isInTransaction: null });
+      }
+    },
+
+    endTransaction: async (outcome) => {
+      const { connection } = get();
+      if (!connection) return;
+      try {
+        await executeSql(connection, TRANSACTION_END_STATEMENT[outcome], 1);
+        get().notify("success", TRANSACTION_END_MESSAGE[outcome]);
+      } catch (rejection) {
+        get().notify("error", `Could not ${outcome} the transaction.`, readSqlError(rejection).message);
+      }
+      await get().refreshTransactionState();
+    },
 
     runBlock: async (id) => {
       const block = findSqlBlock(get(), id);
@@ -199,6 +235,9 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
           error: message,
         });
         return false;
+      } finally {
+        // A block may have opened or ended a transaction, or failed inside one.
+        void get().refreshTransactionState();
       }
     },
 

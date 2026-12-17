@@ -84,6 +84,18 @@ demande (*Reset session* dans les réglages, la palette et le menu Block).
 L'introspection et le test de connexion utilisent leurs propres connexions
 courtes ; ils ne voient donc pas les changements non validés de la session.
 
+**Transaction ouverte** : après chaque exécution (succès ou erreur) et chaque
+fermeture de session, `executionSlice.refreshTransactionState` appelle
+`transaction_state`, qui interroge la session sous son verrou. PostgreSQL :
+`SELECT now() <> statement_timestamp()` en protocole simple (`now()` est figé au
+début de la transaction) ; l'erreur `25P02` d'une transaction avortée compte
+comme « ouverte ». MariaDB : `@@in_transaction`. MySQL n'expose rien (réponse
+`None`, rien n'est affiché). SQLite : un `BEGIN` refusé (« within a
+transaction ») signifie ouverte ; accepté, il est aussitôt annulé (`ROLLBACK`
+d'une transaction vide, sans verrou pris). La barre d'état affiche alors
+*Transaction open* avec **Commit** / **Rollback** (`endTransaction`, qui exécute
+`COMMIT` ou `ROLLBACK` sur la session).
+
 **Annulation** : à l'ouverture, la session note son identifiant sur le serveur
 (`pg_backend_pid()`, `CONNECTION_ID()`) dans un `CancelTarget` rangé hors du
 verrou de la session (un `std::sync::Mutex` à part), car ce verrou est tenu
@@ -508,6 +520,7 @@ la base.
 | `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
 | `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`). PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
 | `reset_session` | `() -> Result<(), String>` | ferme la session partagée par les blocs (transaction en cours annulée) |
+| `transaction_state` | `() -> Result<Option<bool>, String>` | la session est-elle dans une transaction ? (`None` : le moteur ne sait pas le dire, MySQL) |
 | `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours de la session (PostgreSQL, MySQL) ; `false` pour SQLite ou sans session |
 | `test_connection` | `(connection: ConnectionConfig, password: Option<String>) -> Result<String, String>` | vérifie une connexion avant de l'enregistrer ; renvoie la version du serveur |
 | `save_password` / `delete_password` / `has_password` | `(credential_id, …)` | mot de passe d'une connexion dans le trousseau du système (jamais relu par le webview) |

@@ -170,6 +170,11 @@ ouverte dans un bloc (`BEGIN`) est toujours là dans le suivant (`COMMIT` ou
 `ROLLBACK`). Pratique pour préparer une migration, la vérifier, puis la valider
 ou l'annuler.
 
+Tant qu'une transaction est ouverte, la barre d'état affiche **Transaction
+open** en orange, avec deux boutons : **Commit** valide les changements,
+**Rollback** les annule. Impossible d'oublier un `BEGIN` resté ouvert.
+(PostgreSQL, MariaDB et SQLite ; MySQL ne permet pas de le savoir.)
+
 **Reset session** (réglages du projet, palette ⌘K ou menu *Block*) repart d'une
 session neuve : tables temporaires et réglages disparaissent, une transaction
 en cours est annulée. C'est aussi fait automatiquement quand tu fermes ou

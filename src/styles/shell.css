@@ -472,3 +472,42 @@
 .schema-table__row:hover .schema-table__action {
   opacity: 1;
 }
+
+/* An open transaction: hard to miss, with its two ways out. */
+.statusbar__transaction {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  margin-left: 8px;
+  padding: 0 4px 0 8px;
+  border-radius: var(--radius-full);
+  background: var(--warning-dim);
+  color: var(--warning-text);
+  font-weight: var(--weight-semibold);
+}
+
+.status-dot--transaction {
+  background: var(--warning);
+}
+
+.statusbar__action {
+  height: 16px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.statusbar__action:hover:not(:disabled) {
+  background: var(--accent-dim);
+  color: var(--accent-text);
+}
+
+.statusbar__action.is-danger:hover:not(:disabled) {
+  background: var(--error-dim);
+  color: var(--error-text);
+}

@@ -149,6 +149,7 @@ async function closeDatabaseSession(state: GraftState) {
   } catch (error) {
     state.notify("error", "Could not close the database session.", String(error));
   }
+  await state.refreshTransactionState();
 }
 
 async function writeProjectFile(state: GraftState, projectPath: string) {

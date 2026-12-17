@@ -155,6 +155,22 @@ async fn run(db_path: &str, sql: &str, max_rows: usize) -> Result<QueryResult, S
     Ok(result)
 }
 
+/// What SQLite says when `BEGIN` comes inside a transaction.
+const NESTED_BEGIN_ERROR: &str = "within a transaction";
+
+/// Whether `connection` is inside a transaction. SQLite exposes no flag through
+/// sqlx, so ask it to begin one: it refuses inside a transaction, and an empty
+/// transaction it accepts is rolled back at once without touching any data.
+pub(super) async fn is_in_transaction(connection: &mut SqliteConnection) -> Option<bool> {
+    match connection.execute("BEGIN").await {
+        Ok(_) => connection.execute("ROLLBACK").await.ok().map(|_| false),
+        Err(error) => error
+            .to_string()
+            .contains(NESTED_BEGIN_ERROR)
+            .then_some(true),
+    }
+}
+
 pub async fn server_version(db_path: &str) -> Result<String, String> {
     let read_version = async {
         let mut conn = connect(db_path).await?;

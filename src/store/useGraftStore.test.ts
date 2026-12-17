@@ -11,6 +11,7 @@ let failingSql: string | null = null;
 /** What the backend rejects `failingSql` with. */
 let failure: unknown = new Error("boom");
 let sessionResets = 0;
+let isInTransaction: boolean | null = false;
 
 const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
   switch (command) {
@@ -28,6 +29,8 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
       return { projectPath: `${args!.dir}/${args!.name}.graft`, dbPath: `${args!.dir}/${args!.name}.db` };
     case "cancel_query":
       return false;
+    case "transaction_state":
+      return isInTransaction;
     case "reset_session":
       sessionResets += 1;
       return null;
@@ -432,6 +435,21 @@ describe("schema diagram", () => {
     const pageCount = store.getState().pages.length;
     store.getState().openSchemaDiagram();
     expect(store.getState().pages).toHaveLength(pageCount);
+  });
+});
+
+describe("transactions", () => {
+  it("follows the session's transaction after each run and ends it on request", async () => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "BEGIN");
+    isInTransaction = true;
+    await store.getState().runBlock(id);
+    await vi.waitFor(() => expect(store.getState().isInTransaction).toBe(true));
+
+    isInTransaction = false;
+    await store.getState().endTransaction("rollback");
+    expect(executedSql[executedSql.length - 1]).toBe("ROLLBACK");
+    expect(store.getState().isInTransaction).toBe(false);
   });
 });
 

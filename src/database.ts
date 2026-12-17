@@ -35,6 +35,10 @@ export const cancelQuery = () => invoke<boolean>("cancel_query");
  *  an open transaction (rolled back) are discarded. */
 export const resetSession = () => invoke<void>("reset_session");
 
+/** Whether the session is inside a transaction; null when the engine cannot
+ *  tell (MySQL, unlike MariaDB). */
+export const transactionState = () => invoke<boolean | null>("transaction_state");
+
 export const introspectSchema = (connection: DbConnection) =>
   invoke<DatabaseIntrospection>("introspect_schema", { connection });
 

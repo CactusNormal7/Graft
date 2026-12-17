@@ -73,6 +73,7 @@ pub fn run() {
             db::introspect_schema,
             db::test_connection,
             db::reset_session,
+            db::transaction_state,
             db::cancel_query,
             credentials::save_password,
             credentials::delete_password,

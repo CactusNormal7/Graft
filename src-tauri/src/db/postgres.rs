@@ -95,6 +95,31 @@ pub(super) async fn backend_pid(connection: &mut PgConnection) -> Result<i32, St
         .map_err(|error| error.to_string())
 }
 
+/// SQLSTATE of a transaction that failed and now refuses every statement
+/// until it is rolled back.
+const IN_FAILED_TRANSACTION: &str = "25P02";
+
+/// Whether `connection` is inside a transaction block. `now()` is frozen at
+/// the start of the transaction while `statement_timestamp()` moves with each
+/// statement: they differ only inside a block. Sent as a simple query: the
+/// extended protocol's separate prepare step would move the statement time
+/// away from `now()` outside a block too. A failed transaction answers with its
+/// own error, which still means "open".
+pub(super) async fn is_in_transaction(connection: &mut PgConnection) -> Option<bool> {
+    match connection
+        .fetch_one("SELECT now() <> statement_timestamp()")
+        .await
+    {
+        Ok(row) => row.try_get::<bool, _>(0).ok(),
+        Err(error) => {
+            let code = error
+                .as_database_error()
+                .and_then(|database_error| database_error.code());
+            (code.as_deref() == Some(IN_FAILED_TRANSACTION)).then_some(true)
+        }
+    }
+}
+
 /// Ask the server to cancel the statement `backend_pid` is running; the
 /// statement then fails with "canceling statement due to user request".
 pub(super) async fn cancel_backend(

@@ -8,7 +8,7 @@ const STATUS_TEXT = {
   error: "Database unreachable",
 } as const;
 
-/** Bottom bar: connection state and page counts. */
+/** Bottom bar: connection state, an open transaction, and page counts. */
 export function StatusBar() {
   const connection = useGraftStore((s) => s.connection);
   const dbStatus = useGraftStore((s) => s.dbStatus);
@@ -16,6 +16,9 @@ export function StatusBar() {
   const links = useGraftStore((s) => s.edges);
   const blockCount = nodes.filter((node) => node.type === "sqlBlock").length;
   const flowLinkCount = links.filter((link) => link.data?.kind === "flow").length;
+  const isInTransaction = useGraftStore((s) => s.isInTransaction);
+  const isRunningBatch = useGraftStore((s) => s.isRunningBatch);
+  const actions = useGraftStore.getState;
 
   return (
     <footer className="statusbar">
@@ -24,6 +27,26 @@ export function StatusBar() {
       {connection && (
         <span className="text-muted">
           {describeConnection(connection)} · {ENGINE_LABEL[connection.engine]}
+        </span>
+      )}
+      {isInTransaction && (
+        <span className="statusbar__transaction" title="A block began a transaction: its changes are not saved yet">
+          <span className="status-dot status-dot--transaction" />
+          Transaction open
+          <button
+            className="statusbar__action"
+            disabled={isRunningBatch}
+            onClick={() => void actions().endTransaction("commit")}
+          >
+            Commit
+          </button>
+          <button
+            className="statusbar__action is-danger"
+            disabled={isRunningBatch}
+            onClick={() => void actions().endTransaction("rollback")}
+          >
+            Rollback
+          </button>
         </span>
       )}
       <span className="statusbar__spacer" />

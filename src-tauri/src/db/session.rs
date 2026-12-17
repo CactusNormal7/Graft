@@ -71,6 +71,14 @@ impl EngineConnection {
         }
     }
 
+    async fn is_in_transaction(&mut self) -> Option<bool> {
+        match self {
+            Self::Sqlite(connection) => sqlite::is_in_transaction(connection).await,
+            Self::Postgres(connection) => postgres::is_in_transaction(connection).await,
+            Self::Mysql(connection) => mysql::is_in_transaction(connection).await,
+        }
+    }
+
     async fn close(self) {
         // Closing politely only spares the server a dangling connection; a
         // failure here changes nothing for the user, the socket goes anyway.
@@ -180,6 +188,15 @@ impl SessionStore {
             }
         }
         Ok(true)
+    }
+
+    /// Whether the session is inside a transaction: false without a session,
+    /// None when the engine cannot tell (MySQL, unlike MariaDB).
+    pub async fn is_in_transaction(&self) -> Option<bool> {
+        match self.current.lock().await.as_mut() {
+            Some(session) => session.connection.is_in_transaction().await,
+            None => Some(false),
+        }
     }
 
     fn lock_cancel_target(&self) -> MutexGuard<'_, Option<CancelTarget>> {
@@ -316,6 +333,80 @@ mod tests {
 
         std::fs::remove_dir_all(first_dir).ok();
         std::fs::remove_dir_all(second_dir).ok();
+    }
+
+    /// Open a transaction, check the session reports it (and that asking did
+    /// not change it), then close it.
+    async fn reports_an_open_transaction(
+        config: ConnectionConfig,
+        password: Option<String>,
+        begin: &str,
+    ) {
+        let sessions = SessionStore::default();
+        let with_password = || Ok(password.clone());
+        assert_eq!(
+            sessions.is_in_transaction().await,
+            Some(false),
+            "no session yet"
+        );
+
+        sessions
+            .run(&config, with_password, "SELECT 1", 10)
+            .await
+            .unwrap();
+        assert_eq!(sessions.is_in_transaction().await, Some(false));
+
+        sessions
+            .run(&config, with_password, begin, 10)
+            .await
+            .unwrap();
+        assert_eq!(sessions.is_in_transaction().await, Some(true));
+        assert_eq!(
+            sessions.is_in_transaction().await,
+            Some(true),
+            "asking twice keeps it open"
+        );
+
+        sessions
+            .run(&config, with_password, "ROLLBACK", 10)
+            .await
+            .unwrap();
+        assert_eq!(sessions.is_in_transaction().await, Some(false));
+    }
+
+    #[tokio::test]
+    async fn reports_an_open_sqlite_transaction() {
+        let (dir, config) = temporary_database("transaction");
+        reports_an_open_transaction(config, None, "BEGIN").await;
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Needs `GRAFT_TEST_POSTGRES` (see `test_support.rs`).
+    #[tokio::test]
+    async fn reports_an_open_postgres_transaction() {
+        let Some((server, password)) =
+            super::super::test_support::server_from_env("GRAFT_TEST_POSTGRES")
+        else {
+            return;
+        };
+        reports_an_open_transaction(ConnectionConfig::Postgres(server), Some(password), "BEGIN")
+            .await;
+    }
+
+    /// Needs `GRAFT_TEST_MYSQL` pointing at MariaDB (MySQL cannot tell).
+    #[tokio::test]
+    async fn reports_an_open_mariadb_transaction() {
+        let Some((server, password)) =
+            super::super::test_support::server_from_env("GRAFT_TEST_MYSQL")
+        else {
+            return;
+        };
+        reports_an_open_transaction(
+            ConnectionConfig::Mysql(server),
+            Some(password),
+            "START TRANSACTION",
+        )
+        .await;
     }
 
     /// Start a long statement, cancel it from the side, and check it stopped

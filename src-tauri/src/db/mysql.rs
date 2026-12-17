@@ -156,6 +156,15 @@ pub(super) async fn connection_id(connection: &mut MySqlConnection) -> Result<u6
         .map_err(|error| error.to_string())
 }
 
+/// Whether `connection` is inside a transaction. Only MariaDB exposes it
+/// (`@@in_transaction`); MySQL answers None, as unknown.
+pub(super) async fn is_in_transaction(connection: &mut MySqlConnection) -> Option<bool> {
+    let row = connection.fetch_one("SELECT @@in_transaction").await.ok()?;
+    // MariaDB types it as an unsigned or signed integer depending on the version.
+    let in_transaction = row.try_get_unchecked::<i64, _>(0).ok()?;
+    Some(in_transaction != 0)
+}
+
 /// Interrupt the statement connection `connection_id` is running, leaving the
 /// connection itself open.
 pub(super) async fn kill_query(
