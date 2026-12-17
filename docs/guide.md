@@ -111,7 +111,8 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
 2. **Écrire du SQL** dans l'éditeur du bloc (coloration et autocomplétion des
    tables et colonnes du schéma).
 3. **Exécuter** : le bouton rond ▶ du bloc, ou **⌘↵ / Ctrl+Enter** dans
-   l'éditeur. Le statut s'affiche dans l'en-tête : *Ready*, *Queued*, *Running*,
+   l'éditeur. Avec du texte **sélectionné**, ⌘↵ n'exécute que la sélection
+   (l'historique la marque « selection », sans bouton Restaurer). Le statut s'affiche dans l'en-tête : *Ready*, *Queued*, *Running*,
    *Done*, *Error*. Un `SELECT` affiche ses lignes, une autre instruction le
    nombre de lignes affectées. Les instructions qui modifient le schéma
    rafraîchissent automatiquement l'explorateur.
@@ -391,7 +392,7 @@ d'exécuter.
 ### Raccourcis
 | Action | macOS | Windows |
 |---|---|---|
-| Exécuter le bloc | ⌘↵ | Ctrl+Enter |
+| Exécuter le bloc (ou seulement la sélection) | ⌘↵ | Ctrl+Enter |
 | Exécuter la chaîne à partir du bloc | ⇧⌘↵ | Shift+Ctrl+Enter |
 | Exécuter tous les blocs de la page | ⇧⌘R | Shift+Ctrl+R |
 | Mettre en forme le SQL du bloc | ⇧⌥F | Shift+Alt+F |

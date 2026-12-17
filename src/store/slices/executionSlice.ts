@@ -5,7 +5,7 @@
  */
 import { cancelQuery, executeSql, readSqlError, transactionState } from "../../database";
 import { findDownstreamBlocks, findUpstreamBlocks, orderForExecution } from "../../domain/links";
-import type { ExecStatus, QueryResult } from "../../types";
+import type { ExecStatus, QueryResult, TextRange } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
 import {
   RESULT_BLOCK_OFFSET,
@@ -26,8 +26,9 @@ import { withRunRecord, type RunRecord } from "../../domain/runHistory";
 export interface ExecutionSlice {
   /** True while a chain or "Run all" is in progress. */
   isRunningBatch: boolean;
-  /** Run one block. Resolves to whether it succeeded. */
-  runBlock: (id: string) => Promise<boolean>;
+  /** Run one block, or only `selection` of its SQL (the text selected in its
+   *  editor). Resolves to whether it succeeded. */
+  runBlock: (id: string, selection?: TextRange) => Promise<boolean>;
   /** Run a block, then every block linked after it. */
   runChain: (id: string) => Promise<void>;
   /** Run every block linked before a block, then the block itself. */
@@ -185,7 +186,7 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
       await get().refreshTransactionState();
     },
 
-    runBlock: async (id) => {
+    runBlock: async (id, selection) => {
       const block = findSqlBlock(get(), id);
       if (!block) return false;
       const { connection, dbStatus } = get();
@@ -203,31 +204,39 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
         set({ nodes: patchNodeData(get().nodes, resultBlockId, { status: "running", error: null }) });
       }
 
-      const sql = expandSnippets(block.data.sql, get().snippets);
+      const typedSql = selection ? block.data.sql.slice(selection.from, selection.to) : block.data.sql;
+      const selectionStart = selection?.from ?? 0;
+      const sql = expandSnippets(typedSql, get().snippets);
       const ranAt = new Date();
       try {
         const result = await executeSql(connection, sql, MAX_FETCH_ROWS);
         writeOutcome(get, set, id, { status: "success", result, error: null });
         recordRun(get, set, id, {
           ranAt: ranAt.toISOString(),
-          sql: block.data.sql,
+          sql: typedSql,
+          isSelection: selection !== undefined,
           status: "success",
           elapsedMs: result.elapsed_ms,
           rowCount: result.columns.length > 0 ? (result.total_rows ?? result.rows.length) : null,
           rowsAffected: result.columns.length > 0 ? null : result.rows_affected,
           error: null,
         });
-        if (SCHEMA_CHANGING_STATEMENT.test(block.data.sql)) void get().refreshSchema();
+        if (SCHEMA_CHANGING_STATEMENT.test(typedSql)) void get().refreshSchema();
         return true;
       } catch (rejection) {
         const { message, position } = readSqlError(rejection);
         writeOutcome(get, set, id, { status: "error", result: null, error: message });
         // Expanded {{snippets}} shift positions: only locate what the user typed.
-        const errorRange = sql === block.data.sql ? locateSqlError(sql, message, position) : null;
+        const rangeInRunSql = sql === typedSql ? locateSqlError(sql, message, position) : null;
+        const errorRange = rangeInRunSql && {
+          from: rangeInRunSql.from + selectionStart,
+          to: rangeInRunSql.to + selectionStart,
+        };
         set({ nodes: patchNodeData(get().nodes, id, { errorRange }) });
         recordRun(get, set, id, {
           ranAt: ranAt.toISOString(),
-          sql: block.data.sql,
+          sql: typedSql,
+          isSelection: selection !== undefined,
           status: "error",
           elapsedMs: Date.now() - ranAt.getTime(),
           rowCount: null,

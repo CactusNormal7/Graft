@@ -295,7 +295,10 @@ Graft/
 
 ### Exécution d'une requête
 1. L'utilisateur clique **▶** sur un bloc (ou ⌘↵) → `runBlock(id)` dans le store
-   (`executionSlice`). Si la base du projet est introuvable (`dbStatus:
+   (`executionSlice`). Avec une sélection non vide dans l'éditeur, ⌘↵ appelle
+   `runBlock(id, { from, to })` : seul ce morceau est exécuté, la position d'une
+   erreur est décalée de `from` pour être soulignée au bon endroit du bloc, et
+   l'entrée d'historique porte `isSelection: true`. Si la base du projet est introuvable (`dbStatus:
    "missing"`), l'exécution est **refusée** avec un message : on ne laisse pas
    SQLite créer silencieusement une base vide à la place.
 2. Le store passe le bloc en `running` et appelle la commande Tauri

@@ -11,6 +11,8 @@ export interface RunRecord {
   ranAt: string;
   /** The SQL as written in the block (before `{{favorite}}` expansion). */
   sql: string;
+  /** Only a selection of the block ran: `sql` is that part, not the block. */
+  isSelection?: boolean;
   status: "success" | "error";
   elapsedMs: number;
   /** Rows returned, for a statement that returns rows. */

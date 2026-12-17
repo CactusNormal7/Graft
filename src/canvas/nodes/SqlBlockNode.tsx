@@ -36,7 +36,7 @@ import { shortcutLabel } from "../../components/shortcuts";
 import { ResultTable } from "../results/ResultTable";
 import { usePlan } from "../results/usePlan";
 import { useInnerScroll } from "../results/useInnerScroll";
-import { normalizeResultView, type ChartConfig } from "../../types";
+import { normalizeResultView, type ChartConfig, type TextRange } from "../../types";
 import { BlockConnectors } from "./BlockConnectors";
 import { RunHistoryModal } from "./RunHistoryModal";
 import { BlockTagsModal } from "./BlockTagsModal";
@@ -110,6 +110,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   );
 
   const run = () => void actions().runBlock(id);
+  const runFromEditor = (selection?: TextRange) => void actions().runBlock(id, selection);
   const runChain = () => void actions().runChain(id);
 
   const blockMenu: MenuAction[] = [
@@ -312,7 +313,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
             engine={engine}
             errorRange={data.errorRange}
             onChange={(sql) => actions().updateSql(id, sql)}
-            onRun={run}
+            onRun={runFromEditor}
             onRunChain={runChain}
             onFormat={() => actions().formatBlockSql(id)}
             onFocus={() => actions().setFocusedBlock(id)}

@@ -23,6 +23,7 @@ import {
 } from "@codemirror/language";
 import type { DbEngine } from "../domain/connections";
 import type { SqlErrorRange } from "../domain/sqlErrorLocation";
+import type { TextRange } from "../types";
 import { registerEditor, unregisterEditor } from "./editorRegistry";
 import { showSqlError, sqlErrorHighlight } from "./sqlErrorHighlight";
 
@@ -38,7 +39,8 @@ interface SqlEditorProps {
   /** Where the last run failed, underlined until the next edit. */
   errorRange?: SqlErrorRange | null;
   onChange: (value: string) => void;
-  onRun: () => void;
+  /** Mod+Enter: run the block, or only the selected text when there is one. */
+  onRun: (selection?: TextRange) => void;
   /** Shift+Mod+Enter: run this block and every block linked after it. */
   onRunChain: () => void;
   /** Shift+Alt+F: reformat the SQL. */
@@ -124,8 +126,9 @@ export function SqlEditor({
         keymap.of([
           {
             key: "Mod-Enter",
-            run: () => {
-              runRef.current();
+            run: (view) => {
+              const { from, to, empty } = view.state.selection.main;
+              runRef.current(empty ? undefined : { from, to });
               return true;
             },
           },

@@ -23,7 +23,9 @@ export function RunHistoryModal({ blockTitle, currentSql, history, onRestore, on
               <span className={`status-dot status-dot--${record.status}`} />
               <time dateTime={record.ranAt}>{new Date(record.ranAt).toLocaleTimeString([], TIME_FORMAT)}</time>
               <span className="run-history__summary">{summarizeRun(record)}</span>
-              {record.sql !== currentSql && (
+              {record.isSelection && <span className="run-history__badge">selection</span>}
+              {/* Restoring a selection would replace the whole block with a fragment. */}
+              {!record.isSelection && record.sql !== currentSql && (
                 <button
                   className="button button--ghost run-history__restore"
                   title="Put this SQL back in the block"

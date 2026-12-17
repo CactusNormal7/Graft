@@ -488,6 +488,26 @@ describe("SQL formatting", () => {
   });
 });
 
+describe("running a selection", () => {
+  it("runs only the selected text and places its error in the whole block", async () => {
+    const id = store.getState().addBlock("query");
+    const sql = "SELECT 1;\nSELECT broken;";
+    store.getState().updateSql(id, sql);
+    failingSql = "SELECT broken;";
+    failure = { message: "syntax error", position: 7 };
+    const from = sql.indexOf("SELECT broken");
+    await store.getState().runBlock(id, { from, to: sql.length });
+
+    expect(executedSql[executedSql.length - 1]).toBe("SELECT broken;");
+    const data = store.getState().nodes.find((node) => node.id === id)!.data as {
+      errorRange: { from: number } | null;
+      history: { isSelection?: boolean }[];
+    };
+    expect(data.errorRange?.from).toBe(from + "SELECT ".length);
+    expect(data.history[0].isSelection).toBe(true);
+  });
+});
+
 describe("query plan", () => {
   it("opens an EXPLAIN of the block beside it and runs only the plan", async () => {
     const id = store.getState().addBlock("query");

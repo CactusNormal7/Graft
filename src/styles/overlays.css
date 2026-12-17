@@ -487,6 +487,14 @@
   color: var(--muted);
 }
 
+.run-history__badge {
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--accent-dim);
+  color: var(--accent-text);
+  font-size: var(--text-xs);
+}
+
 .run-history__restore {
   height: 26px;
   font-size: var(--text-sm);

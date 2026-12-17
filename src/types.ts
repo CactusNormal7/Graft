@@ -26,6 +26,12 @@ export interface QueryResult {
   truncated?: boolean;
 }
 
+/** Character offsets in a block's SQL, `from` included, `to` excluded. */
+export interface TextRange {
+  from: number;
+  to: number;
+}
+
 /** `queued`: waiting its turn in a chain run (Run chain / Run all). */
 export type ExecStatus = "idle" | "queued" | "running" | "success" | "error";
 
