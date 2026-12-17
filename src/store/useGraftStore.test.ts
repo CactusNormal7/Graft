@@ -271,6 +271,31 @@ describe("splitting a block", () => {
   });
 });
 
+describe("merging blocks", () => {
+  it("joins the selected blocks in run order into the first one, keeping outside links", () => {
+    const later = store.getState().addBlock("query", { x: 0, y: 0 });
+    const first = store.getState().addBlock("migration", { x: 0, y: 900 });
+    const outside = store.getState().addBlock("query", { x: 900, y: 900 });
+    store.getState().updateSql(later, "INSERT INTO t VALUES (1)");
+    store.getState().updateSql(first, "CREATE TABLE t (a INT)\n-- table");
+    const link = (source: string, target: string) =>
+      store.getState().connectBlocks({ source, target, sourceHandle: null, targetHandle: null });
+    link(first, later);
+    link(later, outside);
+    store.setState({
+      nodes: store.getState().nodes.map((node) => ({ ...node, selected: node.id === first || node.id === later })),
+    });
+
+    store.getState().mergeSelectedBlocks();
+
+    const state = store.getState();
+    expect(state.nodes.some((node) => node.id === later)).toBe(false);
+    const merged = state.nodes.find((node) => node.id === first)!;
+    expect(merged.data.sql).toBe("CREATE TABLE t (a INT)\n-- table\n;\n\nINSERT INTO t VALUES (1);");
+    expect(state.edges.map((edge) => [edge.source, edge.target])).toEqual([[first, outside]]);
+  });
+});
+
 describe("arranging nodes", () => {
   it("aligns the selected nodes and leaves the others alone", () => {
     const first = store.getState().addBlock("query", { x: 100, y: 0 });

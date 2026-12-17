@@ -920,7 +920,12 @@ EVENT` contenant `BEGIN` (corps MySQL/SQLite que les `;` couperaient) et un
 script d'une seule instruction. `splitBlockIntoStatements` garde la première
 instruction dans le bloc (id, liens entrants, résultat), empile les autres
 dessous (`findClearSpot` hors zone), les chaîne par des liens `flow` et
-reporte les liens `flow` sortants sur le dernier bloc.
+reporte les liens `flow` sortants sur le dernier bloc. `mergeSelectedBlocks` fait
+l'inverse : ordre `orderForExecution` (lecture en départage), scripts joints
+dans le premier bloc (un `;` final ajouté si besoin, sur sa propre ligne après
+un commentaire `--`), blocs absorbés supprimés avec leurs résultats, et
+`rewireFlowLinksForMerge` (`links.ts`) reporte les liens extérieurs sur le bloc
+gardé en écartant doublons et boucles.
 
 **Aligner / répartir (`nodeArrangement.ts`)** — `arrangeSelectedNodes`
 travaille sur les rectangles absolus (`absolutePosition` + `nodeSize`) des

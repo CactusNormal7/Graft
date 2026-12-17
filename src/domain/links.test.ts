@@ -4,6 +4,7 @@ import {
   findDownstreamBlocks,
   findUpstreamBlocks,
   orderForExecution,
+  rewireFlowLinksForMerge,
   type LinkEnds,
 } from "./links";
 
@@ -60,5 +61,28 @@ describe("orderForExecution", () => {
 
   it("still runs blocks caught in a loop from a hand-edited file", () => {
     expect(orderForExecution(["a", "b"], [flow("a", "b"), flow("b", "a")]).sort()).toEqual(["a", "b"]);
+  });
+});
+
+describe("rewireFlowLinksForMerge", () => {
+  it("drops links inside the merge and moves outside ones to the kept block", () => {
+    const links = [
+      { source: "before", target: "b", label: "setup" },
+      { source: "a", target: "b" },
+      { source: "b", target: "after" },
+      { source: "a", target: "after" },
+    ];
+    expect(rewireFlowLinksForMerge(links, "a", new Set(["b"]))).toEqual([
+      { source: "a", target: "after" },
+      { source: "before", target: "a", label: "setup" },
+    ]);
+  });
+
+  it("drops a rewired link that would close a loop", () => {
+    const links = [
+      { source: "a", target: "middle" },
+      { source: "middle", target: "c" },
+    ];
+    expect(rewireFlowLinksForMerge(links, "a", new Set(["c"]))).toEqual([{ source: "a", target: "middle" }]);
   });
 });

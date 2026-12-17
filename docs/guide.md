@@ -152,6 +152,10 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      désormais le dernier morceau. Un trigger ou une routine au corps
      `BEGIN … END` n'est pas découpé (les `;` internes ne terminent rien) ; un
      corps PostgreSQL entre `$$` reste entier.
+   - À l'inverse, sélectionner plusieurs blocs puis clic droit → **Merge into
+     one block** les réunit en un seul script, dans l'ordre d'exécution (liens
+     puis lecture), dans le premier d'entre eux ; les liens vers les autres
+     blocs suivent (un lien qui créerait une boucle est retiré).
    - **Run history…** liste les exécutions du bloc depuis l'ouverture du projet
      (20 dernières) : heure, résultat (lignes, durée ou erreur) et SQL exécuté.
      *Restore SQL* remet une ancienne version dans le bloc. L'historique n'est
@@ -334,7 +338,7 @@ affiche toute la sidebar.
   (⌘-clic / Ctrl-clic, ou ⇧ + glisser sur le fond pour un rectangle de
   sélection), puis clic droit sur l'un d'eux : *Align left edges*, *Align top
   edges*, *Distribute horizontally / vertically* (écarts égaux, jamais moins de
-  40 px, l'ordre est conservé). Aussi dans la palette tant que la sélection
+  40 px, l'ordre est conservé), et *Merge into one block* pour des blocs SQL. Aussi dans la palette tant que la sélection
   compte au moins deux éléments.
 - **Zones** : **Zone** dans la barre (ou clic droit sur le fond) crée un cadre
   coloré. Glisse des blocs dedans pour les y attacher : déplacer la zone déplace

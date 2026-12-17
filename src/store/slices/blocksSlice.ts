@@ -12,6 +12,7 @@ import { TABLE_NODE_WIDTH, estimatedTableHeight } from "../../domain/schemaDiagr
 import { diagnosticQueries } from "../../domain/diagnostics";
 import { arrangeBoxes, type Arrangement } from "../../domain/nodeArrangement";
 import { splitScript } from "../../domain/scriptSplit";
+import { orderForExecution, rewireFlowLinksForMerge } from "../../domain/links";
 import { ENGINE_LABEL } from "../../domain/connections";
 import { sqlDialectOf } from "../projectSnapshot";
 import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
@@ -36,6 +37,7 @@ import {
   isTableNode,
   patchNodeData,
   sortGroupsFirst,
+  sqlBlocksInReadingOrder,
   type AnyNode,
   type GroupNode,
   type NoteNode,
@@ -78,6 +80,9 @@ export interface BlocksSlice {
    *  the first statement and its incoming links, the last new block takes
    *  over its outgoing ones. */
   splitBlockIntoStatements: (id: string) => void;
+  /** The selected SQL blocks become one script, in run order, in the first
+   *  of them; links to the outside follow it. */
+  mergeSelectedBlocks: () => void;
   /** Open the block's query plan in a new block beside it and run it.
    *  EXPLAIN only plans: the block's statement is not executed. */
   explainBlock: (id: string) => string | null;
@@ -142,6 +147,16 @@ function diagnosticsZoneSize(blockCount: number): Size {
     width: DIAGNOSTICS_GAP + columns * (BLOCK_SIZE.width + DIAGNOSTICS_GAP),
     height: ZONE_HEADER_HEIGHT + DIAGNOSTICS_GAP + rows * (BLOCK_SIZE.height + DIAGNOSTICS_GAP),
   };
+}
+
+/** Scripts joined into one block must not run into each other. A `;` after
+ *  a trailing line comment would be commented out: it goes on its own line. */
+function withFinalSemicolon(sql: string): string {
+  const trimmed = sql.trimEnd();
+  const code = trimmed.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\n]*/g, "").trimEnd();
+  if (code === "" || code.endsWith(";")) return trimmed;
+  const lastLine = trimmed.slice(trimmed.lastIndexOf("\n") + 1);
+  return lastLine.includes("--") ? `${trimmed}\n;` : `${trimmed};`;
 }
 
 function capitalize(word: string): string {
@@ -331,6 +346,36 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         nodes: [...patchNodeData(get().nodes, id, { sql: firstStatement }), ...newBlocks],
         edges: [...edges, ...chainLinks],
       });
+    },
+
+    mergeSelectedBlocks: () => {
+      const { nodes, edges } = get();
+      const selectedIds = new Set(nodes.filter((node) => node.selected && isSqlNode(node)).map((node) => node.id));
+      if (selectedIds.size < 2) return;
+      const readingOrder = sqlBlocksInReadingOrder(nodes)
+        .map((block) => block.id)
+        .filter((blockId) => selectedIds.has(blockId));
+      const flowLinks = edges.flatMap((edge) =>
+        edge.data?.kind === "flow" ? [{ source: edge.source, target: edge.target, label: edge.data.label }] : [],
+      );
+      const [keptId, ...absorbed] = orderForExecution(
+        readingOrder,
+        flowLinks.map((link) => ({ ...link, kind: "flow" as const })),
+      );
+      const sqlById = new Map(nodes.filter(isSqlNode).map((block) => [block.id, block.data.sql]));
+      const script = [keptId, ...absorbed].map((blockId) => withFinalSemicolon(sqlById.get(blockId)!)).join("\n\n");
+      const absorbedIds = new Set(absorbed);
+      const rewiredFlowLinks = rewireFlowLinksForMerge(flowLinks, keptId, absorbedIds).map((link) =>
+        createLink("flow", link.source, link.target, link.label),
+      );
+
+      get().deleteNodes(absorbed);
+      const otherLinks = get().edges.filter((edge) => edge.data?.kind !== "flow");
+      set({
+        nodes: patchNodeData(get().nodes, keptId, { sql: script }),
+        edges: [...otherLinks, ...rewiredFlowLinks],
+      });
+      get().selectOnlyBlock(keptId);
     },
 
     duplicateBlock: (id) => {

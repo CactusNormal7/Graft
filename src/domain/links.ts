@@ -160,3 +160,37 @@ export function orderForExecution(blockIds: readonly string[], links: readonly L
   const leftovers = blockIds.filter((id) => !ordered.includes(id));
   return [...ordered, ...leftovers];
 }
+
+/** A flow link as merging sees it: its ends and its caption. */
+export interface FlowLinkEnds {
+  source: string;
+  target: string;
+  label?: string;
+}
+
+/**
+ * Flow links once the `absorbedIds` blocks are merged into `keptId`: links
+ * between merged blocks disappear, links to the outside now start or end at
+ * `keptId`. A rewired link that would repeat another or close a loop is
+ * dropped.
+ */
+export function rewireFlowLinksForMerge(
+  links: readonly FlowLinkEnds[],
+  keptId: string,
+  absorbedIds: ReadonlySet<string>,
+): FlowLinkEnds[] {
+  const isMerged = (id: string) => id === keptId || absorbedIds.has(id);
+  const touchesAbsorbed = (link: FlowLinkEnds) => absorbedIds.has(link.source) || absorbedIds.has(link.target);
+  const rewired = links.filter((link) => !touchesAbsorbed(link));
+  const asEnds = () => rewired.map((link) => ({ ...link, kind: "flow" as const }));
+
+  for (const link of links.filter(touchesAbsorbed)) {
+    if (isMerged(link.source) && isMerged(link.target)) continue;
+    const source = absorbedIds.has(link.source) ? keptId : link.source;
+    const target = absorbedIds.has(link.target) ? keptId : link.target;
+    const isDuplicate = rewired.some((existing) => existing.source === source && existing.target === target);
+    if (isDuplicate || findDownstreamBlocks(target, asEnds()).has(source)) continue;
+    rewired.push({ ...link, source, target });
+  }
+  return rewired;
+}

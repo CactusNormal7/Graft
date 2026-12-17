@@ -18,6 +18,7 @@ import {
   Boxes,
   Link2,
   Maximize,
+  Merge,
   Pencil,
   StickyNote,
   Trash2,
@@ -25,7 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { useGraftStore, type AnyNode, type LinkEdge as LinkEdgeType } from "../store/useGraftStore";
-import { isInMultiSelection, isTableNode } from "../store/canvasModel";
+import { isInMultiSelection, isSqlNode, isTableNode } from "../store/canvasModel";
 import { ContextMenu, type MenuAction } from "../components/ui/ContextMenu";
 import { SqlBlockNode } from "./nodes/SqlBlockNode";
 import { ResultBlockNode } from "./nodes/ResultBlockNode";
@@ -162,14 +163,25 @@ export function GraftCanvas() {
   const openSelectionMenu = (event: React.MouseEvent) => {
     event.preventDefault();
     const arrangements = Object.keys(ARRANGEMENT_LABEL) as Arrangement[];
+    const selectedSqlBlockCount = actions().nodes.filter((node) => node.selected && isSqlNode(node)).length;
     setMenu({
       x: event.clientX,
       y: event.clientY,
-      actions: arrangements.map((arrangement) => ({
-        label: ARRANGEMENT_LABEL[arrangement],
-        icon: ARRANGEMENT_ICON[arrangement],
-        onClick: () => actions().arrangeSelectedNodes(arrangement),
-      })),
+      actions: [
+        ...arrangements.map((arrangement) => ({
+          label: ARRANGEMENT_LABEL[arrangement],
+          icon: ARRANGEMENT_ICON[arrangement],
+          onClick: () => actions().arrangeSelectedNodes(arrangement),
+        })),
+        { separator: true },
+        {
+          label: "Merge into one block",
+          icon: <Merge size={MENU_ICON_SIZE} />,
+          hint: "One script in run order; links to other blocks are kept",
+          disabled: selectedSqlBlockCount < 2,
+          onClick: () => actions().mergeSelectedBlocks(),
+        },
+      ],
     });
   };
 
