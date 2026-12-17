@@ -74,6 +74,7 @@ const NEW_QUERY_BLOCK: Command = command(
 );
 const NEW_ZONE: Command = command("block.new_zone", "New Zone", None);
 const NEW_NOTE: Command = command("block.new_note", "New Note", None);
+const SCHEMA_DIAGRAM: Command = command("block.schema_diagram", "Draw Schema Diagram", None);
 const RESET_SESSION: Command = command("block.reset_session", "Reset Database Session", None);
 const CANCEL_QUERY: Command = command("block.cancel_query", "Cancel Running Query", None);
 const RUN_ALL: Command = command("block.run_all", "Run All Blocks", Some("CmdOrCtrl+Shift+R"));
@@ -140,6 +141,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .item(&item(app, &NEW_QUERY_BLOCK)?)
         .item(&item(app, &NEW_ZONE)?)
         .item(&item(app, &NEW_NOTE)?)
+        .item(&item(app, &SCHEMA_DIAGRAM)?)
         .separator()
         .item(&item(app, &RUN_ALL)?)
         .item(&item(app, &CANCEL_QUERY)?)

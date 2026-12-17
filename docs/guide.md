@@ -194,7 +194,7 @@ Les liens donnent un **sens** au canvas : ils décrivent l'ordre d'exécution.
   l'endroit du lâcher.
 - Graft **refuse** (avec un message) un lien vers soi-même, un doublon, un lien
   vers un bloc résultat, ou un lien qui créerait une **boucle**.
-- Il existe trois sortes de liens :
+- Il existe quatre sortes de liens :
   - **Exécution** (trait plein, flèche) : « B s'exécute après A ». Ce sont les
     seuls que tu dessines ;
   - **Résultat** (pointillé) : relie un bloc à son bloc résultat séparé ;
@@ -204,6 +204,8 @@ Les liens donnent un **sens** au canvas : ils décrivent l'ordre d'exécution.
     permanence. Ils s'affichent ou se masquent avec le bouton de la barre (ou le
     clic droit sur le fond). Clic droit sur l'un d'eux → *Turn into an execution
     link* pour le transformer en vrai lien d'exécution.
+  - **Clé étrangère** (trait plein turquoise, entre deux tables dessinées) :
+    voir *Diagramme du schéma* ci-dessous.
 - **Sélectionner un lien d'exécution** (clic) affiche une petite barre :
   **légende** (crayon, ou double-clic sur le lien), **inverser le sens**,
   **supprimer**. Le clic droit propose les mêmes actions. **Suppr** supprime le
@@ -225,6 +227,24 @@ Les liens donnent un **sens** au canvas : ils décrivent l'ordre d'exécution.
   SQLite), le mot fautif est **souligné en rouge** dans l'éditeur et le message
   commence par un bouton **Line n** qui le sélectionne. Le soulignement
   disparaît dès que tu modifies le SQL.
+
+### Diagramme du schéma
+Les tables de la base peuvent être **dessinées sur le canvas**, à côté des blocs
+qui les utilisent :
+
+- Le bouton **schéma** (icône réseau) de la section *Schema* de la sidebar, la
+  palette (*Draw schema diagram*) ou *Block → Draw Schema Diagram* ouvre une
+  **nouvelle page** avec toutes les tables, reliées par leurs **clés
+  étrangères** (le lien porte les colonnes, par exemple `customer_id → id`). Les
+  tables référencées sont à gauche, celles qui les référencent à droite.
+- Au survol d'une table dans la sidebar, le bouton **+** la pose sur la page
+  courante. Chaque bloc qui lit cette table y est alors relié par un lien de
+  dépendance : on voit d'un coup d'œil quelles requêtes, migrations ou procédures
+  la touchent.
+- Une table dessinée affiche ses colonnes (clé primaire, clé étrangère, type),
+  lues depuis la base : après une migration, *Refresh schema* la met à jour.
+  **Double-clic sur son en-tête** ouvre un aperçu de ses lignes ; la corbeille
+  la retire du canvas (la table reste dans la base).
 
 ### Explorateur de schéma (sidebar)
 Les sections de la sidebar se replient individuellement ; ⌘B / Ctrl+B masque ou
@@ -279,7 +299,7 @@ de la fenêtre sur Windows.
 - **Edit** : Annuler, Couper, Copier, Coller (macOS) et la palette de commandes.
 - **View** : zoom, ajuster à l'écran, afficher / masquer la sidebar et les
   dépendances détectées.
-- **Block** : nouveau bloc requête, nouvelle zone, nouvelle note, exécuter tous les blocs,
+- **Block** : nouveau bloc requête, nouvelle zone, nouvelle note, diagramme du schéma, exécuter tous les blocs,
   annuler la requête en cours, repartir d'une session neuve.
 - **Window** : réduire, agrandir, plein écran (macOS).
 

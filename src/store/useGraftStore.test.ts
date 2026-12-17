@@ -395,6 +395,46 @@ describe("page export", () => {
   });
 });
 
+describe("schema diagram", () => {
+  const customers = { name: "customers", kind: "table", columns: [], foreign_keys: [] };
+  const orders = {
+    name: "orders",
+    kind: "table",
+    columns: [],
+    foreign_keys: [{ column: "customer_id", to_table: "customers", to_column: "id" }],
+  };
+
+  it("draws every table on a new page, referenced tables on the left", () => {
+    store.setState({ dbSchema: [orders, customers] });
+    const pageCount = store.getState().pages.length;
+    store.getState().openSchemaDiagram();
+
+    expect(store.getState().pages).toHaveLength(pageCount + 1);
+    const tableNodes = store.getState().nodes.filter((node) => node.type === "table");
+    const xOf = (table: string) => tableNodes.find((node) => node.data.table === table)!.position.x;
+    expect(xOf("customers")).toBeLessThan(xOf("orders"));
+  });
+
+  it("draws a table once per page, and saves it without a fixed height", async () => {
+    store.setState({ dbSchema: [customers] });
+    const id = store.getState().addTableNode("customers");
+    expect(store.getState().addTableNode("customers")).toBe(id);
+
+    await store.getState().saveProject();
+    await store.getState().openProjectByPath("/p/a.graft");
+    const reopened = store.getState().nodes.find((node) => node.id === id)!;
+    expect(reopened.type).toBe("table");
+    expect(reopened.height).toBeUndefined();
+  });
+
+  it("says so instead of opening an empty diagram", () => {
+    store.setState({ dbSchema: [] });
+    const pageCount = store.getState().pages.length;
+    store.getState().openSchemaDiagram();
+    expect(store.getState().pages).toHaveLength(pageCount);
+  });
+});
+
 describe("query plan", () => {
   it("opens an EXPLAIN of the block beside it and runs only the plan", async () => {
     const id = store.getState().addBlock("query");

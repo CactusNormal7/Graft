@@ -14,6 +14,17 @@ describe("deriveDependencyLinks", () => {
     ]);
   });
 
+  it("links a table drawn on the canvas to the blocks using that table", () => {
+    const links = deriveDependencyLinks(
+      [
+        { id: "report", sql: "SELECT * FROM sales.orders" },
+        { id: "other", sql: "SELECT 1" },
+      ],
+      [{ id: "orders-table", table: "sales.orders" }],
+    );
+    expect(links).toEqual([{ source: "orders-table", target: "report", objects: ["orders"] }]);
+  });
+
   it("never links a block to itself", () => {
     expect(deriveDependencyLinks([{ id: "a", sql: "CREATE TABLE t (x INT); ALTER TABLE t ADD y INT;" }])).toEqual([]);
   });

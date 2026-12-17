@@ -141,6 +141,15 @@ export interface NoteBlockData {
   [key: string]: unknown;
 }
 
+/** Data carried by a "table" node (schema diagram). Only the name is stored:
+ *  columns and keys are read from the introspected schema. */
+export interface TableNodeData {
+  /** `TableInfo.name` of the table shown. */
+  table: string;
+  width?: number;
+  [key: string]: unknown;
+}
+
 /** One column of a table/view, as introspected from the database. */
 export interface ColumnInfo {
   name: string;
@@ -233,11 +242,11 @@ export interface Snippet {
 export interface NotebookNode {
   id: string;
   /** Absent in v1 files (all nodes were sqlBlock). */
-  type?: "sqlBlock" | "resultBlock" | "group" | "note";
+  type?: "sqlBlock" | "resultBlock" | "group" | "note" | "table";
   position: { x: number; y: number };
   /** Set on a block that lives inside a group container (v3+). */
   parentId?: string;
-  data: SqlBlockData | ResultBlockData | GroupBlockData | NoteBlockData;
+  data: SqlBlockData | ResultBlockData | GroupBlockData | NoteBlockData | TableNodeData;
 }
 
 /** A serialized link between two blocks. Dependency links are derived from

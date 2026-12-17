@@ -5,13 +5,14 @@
 import type { Edge, Node } from "@xyflow/react";
 import type { LinkData, LinkKind } from "../domain/links";
 import { makeLinkId } from "../domain/links";
-import type { BlockType, GroupBlockData, NoteBlockData, ResultBlockData, SqlBlockData } from "../types";
+import type { BlockType, GroupBlockData, NoteBlockData, ResultBlockData, SqlBlockData, TableNodeData } from "../types";
 
 export type SqlNode = Node<SqlBlockData, "sqlBlock">;
 export type ResultNode = Node<ResultBlockData, "resultBlock">;
 export type GroupNode = Node<GroupBlockData, "group">;
 export type NoteNode = Node<NoteBlockData, "note">;
-export type AnyNode = SqlNode | ResultNode | GroupNode | NoteNode;
+export type TableNode = Node<TableNodeData, "table">;
+export type AnyNode = SqlNode | ResultNode | GroupNode | NoteNode | TableNode;
 
 export type LinkEdge = Edge<LinkData, "link">;
 
@@ -27,6 +28,7 @@ export const isSqlNode = (node: AnyNode): node is SqlNode => node.type === "sqlB
 export const isResultNode = (node: AnyNode): node is ResultNode => node.type === "resultBlock";
 export const isGroupNode = (node: AnyNode): node is GroupNode => node.type === "group";
 export const isNoteNode = (node: AnyNode): node is NoteNode => node.type === "note";
+export const isTableNode = (node: AnyNode): node is TableNode => node.type === "table";
 
 /** Explicit default sizes, so a wide result or a long script scrolls inside
  *  its block instead of stretching it across the canvas. */
@@ -156,7 +158,7 @@ interface Size {
 export function nodeSize(node: AnyNode): Size {
   return {
     width: node.width ?? node.measured?.width ?? node.data.width ?? BLOCK_SIZE.width,
-    height: node.height ?? node.measured?.height ?? node.data.height ?? BLOCK_SIZE.height,
+    height: node.height ?? node.measured?.height ?? (node.data.height as number | undefined) ?? BLOCK_SIZE.height,
   };
 }
 

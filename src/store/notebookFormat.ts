@@ -29,6 +29,7 @@ import {
   type LinkEdge,
   type Page,
 } from "./canvasModel";
+import { TABLE_NODE_WIDTH } from "../domain/schemaDiagram";
 
 export const CURRENT_FILE_VERSION = 7;
 
@@ -88,6 +89,7 @@ export function serializeProject(project: ProjectSnapshot): NotebookFile {
 function defaultSizeFor(kind: AnyNode["type"]): { width: number; height: number } {
   if (kind === "group") return GROUP_SIZE;
   if (kind === "note") return NOTE_SIZE;
+  if (kind === "table") return { width: TABLE_NODE_WIDTH, height: 0 };
   if (kind === "resultBlock") return RESULT_BLOCK_SIZE;
   return BLOCK_SIZE;
 }
@@ -98,8 +100,8 @@ function deserializeNodes(rawNodes: NotebookNode[] | undefined): AnyNode[] {
       const kind = raw.type ?? "sqlBlock";
       const data = raw.data as SqlBlockData & ResultBlockData & GroupBlockData & NoteBlockData;
       const fallback = defaultSizeFor(kind);
-      // A collapsed block must stay header-sized: never force a height on it.
-      const isCollapsed = data.collapsed === true;
+      // A collapsed block stays header-sized and a table fits its columns: never force their height.
+      const hasNaturalHeight = data.collapsed === true || kind === "table";
       return {
         id: raw.id,
         type: kind,
@@ -107,7 +109,7 @@ function deserializeNodes(rawNodes: NotebookNode[] | undefined): AnyNode[] {
         ...(raw.parentId ? { parentId: raw.parentId } : {}),
         data: raw.data,
         width: data.width ?? fallback.width,
-        ...(isCollapsed ? {} : { height: data.height ?? fallback.height }),
+        ...(hasNaturalHeight ? {} : { height: data.height ?? fallback.height }),
       } as AnyNode;
     }),
   );

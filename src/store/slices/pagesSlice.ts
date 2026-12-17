@@ -4,8 +4,9 @@
  * written back into `pages` when switching or saving.
  */
 import { makeLinkId } from "../../domain/links";
+import { TABLE_NODE_WIDTH, layoutSchemaDiagram } from "../../domain/schemaDiagram";
 import type { SliceCreator } from "../graftState";
-import { createId, isResultNode, isSqlNode, type AnyNode, type Page } from "../canvasModel";
+import { createId, isResultNode, isSqlNode, type AnyNode, type Page, type TableNode } from "../canvasModel";
 import { pagesWithActiveCommitted } from "../projectSnapshot";
 
 export interface PagesSlice {
@@ -16,7 +17,11 @@ export interface PagesSlice {
   duplicatePage: (id: string) => void;
   deletePage: (id: string) => void;
   switchPage: (id: string) => void;
+  /** A new page drawing every table of the database, joined by its foreign keys. */
+  openSchemaDiagram: () => void;
 }
+
+const SCHEMA_DIAGRAM_PAGE_NAME = "Schema diagram";
 
 const INITIAL_PAGE: Page = { id: "page-initial", name: "Page 1", nodes: [], edges: [] };
 
@@ -55,6 +60,25 @@ export const createPagesSlice: SliceCreator<PagesSlice> = (set, get) => {
   return {
     pages: [INITIAL_PAGE],
     activePageId: INITIAL_PAGE.id,
+
+    openSchemaDiagram: () => {
+      const tables = get().dbSchema;
+      if (tables.length === 0) {
+        get().notify("info", "No tables to draw.", "Connect a database that has tables, or refresh the schema.");
+        return;
+      }
+      const positions = layoutSchemaDiagram(tables);
+      const nodes: TableNode[] = tables.map((table) => ({
+        id: createId("table"),
+        type: "table",
+        position: positions.get(table.name)!,
+        width: TABLE_NODE_WIDTH,
+        data: { table: table.name, width: TABLE_NODE_WIDTH },
+      }));
+      const pages = pagesWithActiveCommitted(get());
+      const page: Page = { id: createId("page"), name: SCHEMA_DIAGRAM_PAGE_NAME, nodes, edges: [] };
+      openPage([...pages, page], page);
+    },
 
     addPage: () => {
       const pages = pagesWithActiveCommitted(get());

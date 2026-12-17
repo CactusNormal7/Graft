@@ -8,9 +8,11 @@ import {
   Layers,
   Link,
   ListTree,
+  Network,
   RefreshCw,
   Search,
   SquareFunction,
+  SquarePlus,
   Star,
   Table2,
   Trash2,
@@ -29,6 +31,7 @@ import { collectTags } from "../domain/blockTags";
 import { confirmDialog } from "../native";
 import type { BlockType, RoutineInfo, TableInfo } from "../types";
 import { insertIntoEditor } from "./editorRegistry";
+import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
 
 const ICON_SIZE = 13;
 
@@ -64,6 +67,15 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
   const addSelectBlock = useGraftStore((s) => s.addSelectBlock);
   const foreignKeyColumns = new Set(table.foreign_keys.map((key) => key.column));
   const Icon = table.kind === "view" ? Eye : Table2;
+  const { fitView, screenToFlowPosition } = useReactFlow();
+
+  const drawOnCanvas = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    const viewportCentre = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+    const nodeId = useGraftStore.getState().addTableNode(table.name, viewportCentre);
+    // The new node is measured on the next frame.
+    requestAnimationFrame(() => void fitView({ nodes: [{ id: nodeId }], duration: 300, maxZoom: 1.1, padding: 0.6 }));
+  };
 
   return (
     <div className="schema-table">
@@ -77,6 +89,13 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
         <Icon size={ICON_SIZE} className="schema-table__icon" />
         <span className="schema-table__name">{nameWithinSchema(table)}</span>
         <span className="schema-table__count">{table.columns.length}</span>
+        <button
+          className="icon-button icon-button--xs schema-table__action"
+          title="Draw on the canvas, linked to the blocks using it"
+          onClick={drawOnCanvas}
+        >
+          <SquarePlus size={11} />
+        </button>
       </div>
       {isExpanded && (
         <ul className="schema-columns">
@@ -193,6 +212,7 @@ export function Sidebar() {
   const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({});
   const [openSchemas, setOpenSchemas] = useState<Record<string, boolean>>({});
   const blocks = useMemo(() => nodes.filter(isSqlNode), [nodes]);
+  const openSchemaDiagram = useOpenSchemaDiagram();
   const blockTagFilter = useGraftStore((s) => s.blockTagFilter);
   const pageTags = useMemo(() => collectTags(blocks.map((block) => block.data)), [blocks]);
   // A filter on a tag this page does not use (left from another page or project) shows every block.
@@ -249,14 +269,24 @@ export function Sidebar() {
           title="Schema"
           count={dbSchema.length}
           action={
-            <button
-              className="icon-button icon-button--xs"
-              title="Refresh schema"
-              disabled={dbStatus === "none"}
-              onClick={() => void actions().refreshSchema()}
-            >
-              <RefreshCw size={12} />
-            </button>
+            <>
+              <button
+                className="icon-button icon-button--xs"
+                title="Draw every table and its foreign keys on a new page"
+                disabled={dbSchema.length === 0}
+                onClick={openSchemaDiagram}
+              >
+                <Network size={12} />
+              </button>
+              <button
+                className="icon-button icon-button--xs"
+                title="Refresh schema"
+                disabled={dbStatus === "none"}
+                onClick={() => void actions().refreshSchema()}
+              >
+                <RefreshCw size={12} />
+              </button>
+            </>
           }
         >
           {dbStatus === "none" && <p className="sidebar__empty">No database linked.</p>}

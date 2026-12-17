@@ -10,11 +10,14 @@
  *  - `dependency` — derived from the SQL itself: the target reads an object
  *                   (table, view…) that the source creates. Never stored; it is
  *                   recomputed from the blocks' SQL (see `dependencies.ts`).
+ *  - `reference`  — a foreign key between two tables of a schema diagram,
+ *                   from the referencing table. Never stored; read from the
+ *                   introspected schema (see `schemaDiagram.ts`).
  *
  * Pure module: no React, no store, no Tauri.
  */
 
-export type LinkKind = "flow" | "result" | "dependency";
+export type LinkKind = "flow" | "result" | "dependency" | "reference";
 
 /** Data carried by every link (React Flow edge `data`). */
 export interface LinkData {

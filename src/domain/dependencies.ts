@@ -1,10 +1,12 @@
 /**
  * Dependency links derived from the blocks' SQL: block B depends on block A
- * when B uses an object (table, view…) that A creates.
+ * when B uses an object (table, view…) that A creates. A table drawn on the
+ * canvas (schema diagram) stands for its table: every block using it depends
+ * on it.
  *
  * Pure module: no React, no store, no Tauri.
  */
-import { analyzeSqlObjects } from "./sqlObjects";
+import { analyzeSqlObjects, normalizeObjectName } from "./sqlObjects";
 
 export interface BlockSql {
   id: string;
@@ -18,10 +20,23 @@ export interface DependencyLink {
   objects: string[];
 }
 
-export function deriveDependencyLinks(blocks: readonly BlockSql[]): DependencyLink[] {
+/** A table node of the canvas: its node id and the table it shows. */
+export interface TableSource {
+  id: string;
+  table: string;
+}
+
+export function deriveDependencyLinks(
+  blocks: readonly BlockSql[],
+  tableSources: readonly TableSource[] = [],
+): DependencyLink[] {
   const analyses = blocks.map((block) => ({ id: block.id, ...analyzeSqlObjects(block.sql) }));
 
   const creatorsByObject = new Map<string, string[]>();
+  for (const source of tableSources) {
+    const objectName = normalizeObjectName(source.table);
+    creatorsByObject.set(objectName, [...(creatorsByObject.get(objectName) ?? []), source.id]);
+  }
   for (const analysis of analyses) {
     for (const objectName of analysis.creates) {
       creatorsByObject.set(objectName, [...(creatorsByObject.get(objectName) ?? []), analysis.id]);

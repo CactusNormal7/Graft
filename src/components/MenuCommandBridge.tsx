@@ -6,6 +6,7 @@
 import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useReactFlow } from "@xyflow/react";
+import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
 import { useNewBlockPosition } from "../canvas/useNewBlockPosition";
 import { useGraftStore } from "../store/useGraftStore";
 
@@ -20,6 +21,7 @@ const CANVAS_ONLY_PREFIXES = ["view.", "block.", "edit."];
 
 export function MenuCommandBridge() {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const openSchemaDiagram = useOpenSchemaDiagram();
   const newBlockPosition = useNewBlockPosition();
 
   const handlersRef = useRef<MenuCommandHandlers>({});
@@ -45,6 +47,7 @@ export function MenuCommandBridge() {
     "block.new_query": () => void store().addBlock("query", newBlockPosition()),
     "block.new_zone": () => void store().addGroup(newBlockPosition()),
     "block.new_note": () => void store().addNote(newBlockPosition()),
+    "block.schema_diagram": openSchemaDiagram,
     "block.run_all": () => void store().runAll(),
     "block.reset_session": () => void store().resetDatabaseSession(),
     "block.cancel_query": () => void store().cancelRunningQuery(),

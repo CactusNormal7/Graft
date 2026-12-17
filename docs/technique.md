@@ -203,6 +203,7 @@ Graft/
 │   │   ├── explainPlan.ts    # instruction EXPLAIN par moteur et plan d'exécution remis en arbre
 │   │   ├── blockTags.ts      # tags des blocs : normalisation, saisie, liste du projet, texte de recherche
 │   │   ├── pageExport.ts     # export d'une page en script SQL ou en Markdown
+│   │   ├── schemaDiagram.ts  # diagramme du schéma : liens de clés étrangères et placement en colonnes
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
 │   ├── store/
@@ -250,7 +251,7 @@ Graft/
 │   └── canvas/
 │       ├── GraftCanvas.tsx   # <ReactFlow> : nœuds, liens, menus contextuels, suppression clavier, drag→zone
 │       ├── EmptyCanvas.tsx   # aide sur une page vide
-│       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, NoteNode, BlockConnectors, RunHistoryModal, BlockTagsModal, blockChrome, useEditableTitle
+│       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, NoteNode, TableNode, BlockConnectors, RunHistoryModal, BlockTagsModal, blockChrome, useEditableTitle
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
 │       └── results/          # ResultTable, JsonTreeView, ChartView, PlanView/usePlan, useInnerScroll, clipboard
 └── src-tauri/                # backend Rust (Tauri)
@@ -409,6 +410,7 @@ Les liens sont **typés** : chaque type a un sens, un tracé et des règles
 | `flow` | l'utilisateur | « la cible s'exécute après la source » | trait plein accent, flèche |
 | `result` | Graft | bloc SQL → son bloc résultat | tirets gris |
 | `dependency` | **déduit du SQL** | la cible utilise un objet créé par la source | pointillés violets + noms des objets |
+| `reference` | **lu dans le schéma** | clé étrangère : la table source référence la table cible | trait turquoise + colonnes |
 
 **Tracer un lien** : chaque bloc SQL porte un connecteur par côté (visible au
 survol). Pendant le glisser, **tout le bloc cible devient zone de dépôt**
@@ -594,7 +596,7 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
   "pages": [{ "id": "page-...", "name": "Page 1", "nodes": [
     {
       "id": "block-...",
-      "type": "sqlBlock",                  // sqlBlock | resultBlock | group | note
+      "type": "sqlBlock",                  // sqlBlock | resultBlock | group | note | table
       "position": { "x": 80, "y": 80 },
       "data": {
         "title": "Query 1",
@@ -821,6 +823,29 @@ pied du bloc source mais spawne (première fois) ou met à jour un
 `resultBlock` positionné à droite et relié par une arête. Le
 `resultBlock` est en lecture seule, expose le même sélecteur de vue, et
 sa suppression déclenche automatiquement l'unlink côté source.
+
+### Tables dessinées (`table`) et diagramme du schéma
+
+Un nœud `table` (`TableNode.tsx`, data `TableNodeData { table }`) ne stocke que
+le nom (`TableInfo.name`) : colonnes et clés sont lues dans `dbSchema` au rendu,
+donc le dessin suit la base après un *Refresh schema* (une table disparue
+s'affiche en pointillé). Sa hauteur suit ses colonnes : ni `height` forcée au
+chargement, ni poignée de redimensionnement. Ancres passives seulement (pas de
+lien d'exécution vers une table).
+
+- `pagesSlice.openSchemaDiagram()` crée une page « Schema diagram » avec toutes
+  les tables, placées par `domain/schemaDiagram.ts` → `layoutSchemaDiagram` :
+  une colonne par niveau de clés étrangères (une table est un niveau à droite des
+  tables qu'elle référence ; un cycle est coupé là où il est rencontré).
+  `useOpenSchemaDiagram` cadre ensuite la vue (sidebar, palette, menu natif).
+- `blocksSlice.addTableNode(table, position)` pose une table sur la page
+  courante (une seule fois par page) depuis la sidebar.
+- Liens dérivés, jamais enregistrés (`useCanvasLinks.ts`) : `reference` entre
+  deux tables, de la table qui porte la clé vers la table référencée
+  (`deriveForeignKeyLinks`, libellé `colonne → colonne`, toujours affichés) ; et
+  `dependency` d'une table vers chaque bloc qui l'utilise (`deriveDependencyLinks`
+  reçoit les tables comme sources). Un lien partant d'une table ne propose pas
+  *Turn into an execution link*, et un lien `reference` n'a pas de menu.
 
 ### Notes (`note`)
 

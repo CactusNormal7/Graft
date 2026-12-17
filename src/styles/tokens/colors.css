@@ -64,6 +64,7 @@
   --link-flow-glow:  rgba(110, 168, 254, 0.35);
   --link-result:     #8b91a3;   /* block → its result block */
   --link-dependency: #b79cff;   /* detected from the SQL: target uses source's objects */
+  --link-reference:  #4fd1c5;   /* schema diagram: foreign key between two tables */
 }
 
 /* ---- Light Theme ---- */
@@ -115,4 +116,5 @@
   --link-flow-glow:  rgba(47, 107, 223, 0.25);
   --link-result:     #8d93a5;
   --link-dependency: #7c3aed;
+  --link-reference:  #0f8a80;
 }

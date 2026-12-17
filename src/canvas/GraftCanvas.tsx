@@ -11,19 +11,27 @@ import {
 } from "@xyflow/react";
 import { ArrowLeftRight, Boxes, Link2, Maximize, Pencil, StickyNote, Trash2, Workflow, X } from "lucide-react";
 import { useGraftStore, type AnyNode, type LinkEdge as LinkEdgeType } from "../store/useGraftStore";
+import { isTableNode } from "../store/canvasModel";
 import { ContextMenu, type MenuAction } from "../components/ui/ContextMenu";
 import { SqlBlockNode } from "./nodes/SqlBlockNode";
 import { ResultBlockNode } from "./nodes/ResultBlockNode";
 import { GroupNode } from "./nodes/GroupNode";
 import { NoteNode } from "./nodes/NoteNode";
+import { TableNode } from "./nodes/TableNode";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "./nodes/blockChrome";
 import { LinkEdge } from "./links/LinkEdge";
 import { LinkMarkers } from "./links/LinkMarkers";
 import { ConnectionPreview } from "./links/ConnectionPreview";
-import { useDependencyLinks } from "./links/useCanvasLinks";
+import { useDependencyLinks, useForeignKeyLinks } from "./links/useCanvasLinks";
 import { EmptyCanvas } from "./EmptyCanvas";
 
-const NODE_TYPES = { sqlBlock: SqlBlockNode, resultBlock: ResultBlockNode, group: GroupNode, note: NoteNode };
+const NODE_TYPES = {
+  sqlBlock: SqlBlockNode,
+  resultBlock: ResultBlockNode,
+  group: GroupNode,
+  note: NoteNode,
+  table: TableNode,
+};
 const EDGE_TYPES = { link: LinkEdge };
 const DELETE_KEYS = ["Backspace", "Delete"];
 const MENU_ICON_SIZE = 14;
@@ -44,6 +52,7 @@ export function GraftCanvas() {
   const { getIntersectingNodes, getInternalNode, screenToFlowPosition, fitView } = useReactFlow();
 
   const dependencyLinks = useDependencyLinks(storedLinks, showDependencyLinks);
+  const foreignKeyLinks = useForeignKeyLinks();
   // Derived links live outside the store, so their selection is kept here.
   const [selectedDerivedLinkId, setSelectedDerivedLinkId] = useState<string | null>(null);
   const [menu, setMenu] = useState<CanvasMenu | null>(null);
@@ -51,14 +60,17 @@ export function GraftCanvas() {
   const links = useMemo(
     () => [
       ...storedLinks,
-      ...dependencyLinks.map((link) => ({ ...link, selected: link.id === selectedDerivedLinkId })),
+      ...[...dependencyLinks, ...foreignKeyLinks].map((link) => ({
+        ...link,
+        selected: link.id === selectedDerivedLinkId,
+      })),
     ],
-    [storedLinks, dependencyLinks, selectedDerivedLinkId],
+    [storedLinks, dependencyLinks, foreignKeyLinks, selectedDerivedLinkId],
   );
 
   const handleLinkChanges = useCallback(
     (changes: EdgeChange<LinkEdgeType>[]) => {
-      const isDerived = (id: string) => id.startsWith("dependency:");
+      const isDerived = (id: string) => id.startsWith("dependency:") || id.startsWith("reference:");
       for (const change of changes) {
         if (change.type === "select" && isDerived(change.id)) {
           setSelectedDerivedLinkId(change.selected ? change.id : null);
@@ -152,6 +164,10 @@ export function GraftCanvas() {
   const openLinkMenu = (event: React.MouseEvent, link: LinkEdgeType) => {
     event.preventDefault();
     const kind = link.data?.kind;
+    // A foreign key mirrors the database: nothing to do with it on the canvas.
+    if (kind === "reference") return;
+    const sourceNode = nodes.find((node) => node.id === link.source);
+    const isFromTable = sourceNode !== undefined && isTableNode(sourceNode);
     const linkActions: MenuAction[] =
       kind === "flow"
         ? [
@@ -180,13 +196,22 @@ export function GraftCanvas() {
           ]
         : kind === "dependency"
           ? [
-              {
-                label: "Turn into an execution link",
-                icon: <Workflow size={MENU_ICON_SIZE} />,
-                hint: "Run chain will then run the target after the source",
-                onClick: () =>
-                  actions().connectBlocks({ source: link.source, target: link.target, sourceHandle: null, targetHandle: null }),
-              },
+              ...(isFromTable
+                ? []
+                : [
+                    {
+                      label: "Turn into an execution link",
+                      icon: <Workflow size={MENU_ICON_SIZE} />,
+                      hint: "Run chain will then run the target after the source",
+                      onClick: () =>
+                        actions().connectBlocks({
+                          source: link.source,
+                          target: link.target,
+                          sourceHandle: null,
+                          targetHandle: null,
+                        }),
+                    },
+                  ]),
               {
                 label: "Hide detected dependencies",
                 icon: <Link2 size={MENU_ICON_SIZE} />,

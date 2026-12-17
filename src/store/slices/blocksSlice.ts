@@ -5,6 +5,7 @@
 import { applyNodeChanges, type NodeChange } from "@xyflow/react";
 import { quoteTableName } from "../../domain/sqlFormat";
 import { canDrawPlan, explainStatement } from "../../domain/explainPlan";
+import { TABLE_NODE_WIDTH } from "../../domain/schemaDiagram";
 import { sqlDialectOf } from "../projectSnapshot";
 import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
 import type { SliceCreator } from "../graftState";
@@ -24,11 +25,13 @@ import {
   isGroupNode,
   isResultNode,
   isSqlNode,
+  isTableNode,
   patchNodeData,
   sortGroupsFirst,
   type AnyNode,
   type GroupNode,
   type NoteNode,
+  type TableNode,
   type SqlNode,
 } from "../canvasModel";
 
@@ -67,6 +70,8 @@ export interface BlocksSlice {
   setFocusedBlock: (id: string | null) => void;
 
   addGroup: (position?: Position) => void;
+  /** Draw a table of the database on the page (once: an existing one is returned). */
+  addTableNode: (table: string, position?: Position) => string;
   /** A free-text note on the canvas, to explain the blocks around it. */
   addNote: (position?: Position) => string;
   updateNoteText: (id: string, text: string) => void;
@@ -281,6 +286,20 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         },
       };
       set({ nodes: sortGroupsFirst([...get().nodes, group]) });
+    },
+
+    addTableNode: (table, position) => {
+      const existing = get().nodes.find((node) => isTableNode(node) && node.data.table === table);
+      if (existing) return existing.id;
+      const tableNode: TableNode = {
+        id: createId("table"),
+        type: "table",
+        position: placeNewNode(position),
+        width: TABLE_NODE_WIDTH,
+        data: { table, width: TABLE_NODE_WIDTH },
+      };
+      set({ nodes: [...get().nodes, tableNode] });
+      return tableNode.id;
     },
 
     addNote: (position) => {

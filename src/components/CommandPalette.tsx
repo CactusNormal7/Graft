@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReactFlow } from "@xyflow/react";
+import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
 import {
   Boxes,
   Command,
@@ -8,6 +9,7 @@ import {
   FileText,
   House,
   Link2,
+  Network,
   PanelLeft,
   Play,
   RotateCcw,
@@ -60,6 +62,7 @@ function usePaletteEntries(): PaletteEntry[] {
   const snippets = useGraftStore((s) => s.snippets);
   const focusedBlockId = useGraftStore((s) => s.focusedBlockId);
   const { fitView } = useReactFlow();
+  const openSchemaDiagram = useOpenSchemaDiagram();
   const actions = useGraftStore.getState;
 
   // Pages are read through actions() below; `nodes`, `pages` and
@@ -75,6 +78,14 @@ function usePaletteEntries(): PaletteEntry[] {
       })),
       { id: "new-zone", section: "Commands", label: "New zone", icon: <Boxes size={ICON_SIZE} />, run: () => actions().addGroup() },
       { id: "new-note", section: "Commands", label: "New note", icon: <StickyNote size={ICON_SIZE} />, run: () => void actions().addNote() },
+      {
+        id: "schema-diagram",
+        section: "Commands",
+        label: "Draw schema diagram",
+        detail: "every table and its foreign keys, on a new page",
+        icon: <Network size={ICON_SIZE} />,
+        run: openSchemaDiagram,
+      },
       { id: "run-all", section: "Commands", label: "Run all blocks", detail: shortcutLabel("Shift+Mod+R"), icon: <Play size={ICON_SIZE} />, run: () => void actions().runAll() },
       {
         id: "toggle-dependencies",
@@ -190,7 +201,7 @@ function usePaletteEntries(): PaletteEntry[] {
     }));
 
     return [...commands, ...blocks, ...notes, ...favorites];
-  }, [nodes, pages, activePageId, snippets, focusedBlockId, fitView, actions]);
+  }, [nodes, pages, activePageId, snippets, focusedBlockId, fitView, openSchemaDiagram, actions]);
 }
 
 /** ⌘K / Ctrl+K: run a command, jump to a block, or use a favorite. */

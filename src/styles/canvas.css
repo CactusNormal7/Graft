@@ -547,3 +547,109 @@
 .note__text::placeholder {
   color: var(--muted);
 }
+
+/* ---------------------------------------------------------------------------
+   Table node — a database table drawn on the canvas (schema diagram)
+   --------------------------------------------------------------------------- */
+.table-node {
+  width: 100%;
+  border: 1px solid color-mix(in srgb, var(--link-reference) 35%, var(--border));
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.table-node.is-selected {
+  border-color: var(--link-reference);
+}
+
+.table-node.is-missing {
+  border-style: dashed;
+  opacity: 0.7;
+}
+
+.table-node__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--link-reference) 10%, var(--panel));
+}
+
+.table-node__icon {
+  flex: none;
+  color: var(--link-reference);
+}
+
+.table-node__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.table-node__remove {
+  opacity: 0;
+}
+
+.table-node:hover .table-node__remove {
+  opacity: 1;
+}
+
+.table-node__columns {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+}
+
+.table-node__column {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 12px 0 8px;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.table-node__marker {
+  display: inline-grid;
+  place-items: center;
+  width: 12px;
+  flex: none;
+}
+
+.table-node__marker .is-key {
+  color: var(--warning);
+}
+
+.table-node__marker .is-foreign {
+  color: var(--link-reference);
+}
+
+.table-node__column-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table-node__type {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.table-node__missing {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}

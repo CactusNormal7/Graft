@@ -463,3 +463,12 @@
 .statusbar__spacer {
   flex: 1;
 }
+
+/* "Draw on the canvas", shown on hover like the other row actions. */
+.schema-table__action {
+  opacity: 0;
+}
+
+.schema-table__row:hover .schema-table__action {
+  opacity: 1;
+}

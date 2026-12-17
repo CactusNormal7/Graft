@@ -3,6 +3,7 @@
    - flow       : solid accent line, arrow — "runs after" (Run chain)
    - result     : short dashed grey line — block → its result block
    - dependency : dotted violet line — detected from the SQL ("uses")
+   - reference  : solid teal line — foreign key between two tables (schema diagram)
    ============================================================================= */
 
 .link-markers {
@@ -21,6 +22,10 @@
 
 .link-marker--dependency path {
   fill: var(--link-dependency);
+}
+
+.link-marker--reference path {
+  fill: var(--link-reference);
 }
 
 .react-flow__edge-path.link-path {
@@ -45,6 +50,12 @@
   stroke-width: 1.5;
   stroke-dasharray: 1 6;
   opacity: 0.65;
+}
+
+.link-path--reference {
+  stroke: var(--link-reference);
+  stroke-width: 1.5;
+  opacity: 0.8;
 }
 
 .react-flow__edge:hover .link-path,
@@ -99,6 +110,13 @@
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   opacity: 0.8;
+}
+
+.link-label--reference {
+  border-color: color-mix(in srgb, var(--link-reference) 45%, var(--border));
+  color: var(--link-reference);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 
 .link-label.is-highlighted {

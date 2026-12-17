@@ -1,7 +1,7 @@
 import type { LinkKind } from "../../domain/links";
 import { arrowMarkerId } from "./linkStyle";
 
-const KINDS: LinkKind[] = ["flow", "result", "dependency"];
+const KINDS: LinkKind[] = ["flow", "result", "dependency", "reference"];
 
 /**
  * Arrowheads for every link kind, defined once for the whole canvas. Colours
