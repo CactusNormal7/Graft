@@ -138,6 +138,16 @@
   transform: scale(1.06);
 }
 
+.run-button.is-cancel {
+  background: var(--error);
+  box-shadow: none;
+}
+
+.run-button.is-cancel:hover {
+  background: var(--error);
+  filter: brightness(1.1);
+}
+
 .type-badge {
   height: 20px;
   padding: 0 8px;

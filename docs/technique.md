@@ -84,6 +84,17 @@ demande (*Reset session* dans les réglages, la palette et le menu Block).
 L'introspection et le test de connexion utilisent leurs propres connexions
 courtes ; ils ne voient donc pas les changements non validés de la session.
 
+**Annulation** : à l'ouverture, la session note son identifiant sur le serveur
+(`pg_backend_pid()`, `CONNECTION_ID()`) dans un `CancelTarget` rangé hors du
+verrou de la session (un `std::sync::Mutex` à part), car ce verrou est tenu
+pendant toute l'exécution. `cancel_query` ouvre une seconde connexion courte et
+envoie `pg_cancel_backend(pid)` (PostgreSQL : l'instruction échoue avec
+*canceling statement due to user request*, une transaction ouverte est
+avortée) ou `KILL QUERY id` (MySQL : la connexion reste ouverte). SQLite ne
+peut pas être interrompu par ce chemin : `cancel_query` répond `false` et
+l'interface le dit. Bouton ■ sur un bloc en cours, **Stop** à la place de
+*Run all* pendant une chaîne, palette et menu *Block*.
+
 ### Plateformes cibles
 
 Graft vise **macOS** et **Windows** comme plateformes de distribution. Ce sont
@@ -489,6 +500,7 @@ la base.
 | `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
 | `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`). PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
 | `reset_session` | `() -> Result<(), String>` | ferme la session partagée par les blocs (transaction en cours annulée) |
+| `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours de la session (PostgreSQL, MySQL) ; `false` pour SQLite ou sans session |
 | `test_connection` | `(connection: ConnectionConfig, password: Option<String>) -> Result<String, String>` | vérifie une connexion avant de l'enregistrer ; renvoie la version du serveur |
 | `save_password` / `delete_password` / `has_password` | `(credential_id, …)` | mot de passe d'une connexion dans le trousseau du système (jamais relu par le webview) |
 | `save_notebook` | `(path: String, contents: String) -> Result<(), String>` | écrit un `.graft` (atomique) |
@@ -945,10 +957,11 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   utilisateur sont introspectés (tables et routines hors `search_path`
   qualifiées). Séquences, types et vues matérialisées en tant que tels ne sont
   pas encore distingués dans l'explorateur.
-- Une seule session à la fois, exécutions sérialisées : pas encore d'annulation
-  d'une requête longue en cours.
-- Pas encore de **gestionnaire de connexions** nommées partagées entre projets :
-  chaque projet porte sa connexion.
+- Une seule session à la fois, exécutions sérialisées. Une requête longue
+  s'annule sur PostgreSQL et MySQL, pas sur SQLite.
+- Chaque projet porte sa connexion ; les connexions qui ont fonctionné sont
+  reproposées (`savedConnections.ts`), mais pas encore nommées ni éditables
+  dans un gestionnaire dédié.
 - Les liens ont désormais une sémantique d'exécution (`flow`, chaînes) ; la
   granularité des blocs reste une question ouverte.
 - Les éléments de la barre de menus ne sont pas encore grisés selon le contexte

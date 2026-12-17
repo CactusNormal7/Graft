@@ -27,6 +27,10 @@ export function readSqlError(error: unknown): SqlError {
   return { message: String(error), position: null };
 }
 
+/** Interrupt the statement running on the session. Resolves to false when
+ *  the engine cannot (SQLite) or nothing runs. */
+export const cancelQuery = () => invoke<boolean>("cancel_query");
+
 /** Close the session shared by the blocks: temporary tables, settings and
  *  an open transaction (rolled back) are discarded. */
 export const resetSession = () => invoke<void>("reset_session");

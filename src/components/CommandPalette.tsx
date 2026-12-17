@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { Boxes, Command, FileInput, House, Link2, PanelLeft, Play, RotateCcw, Save, Settings, Star } from "lucide-react";
+import { Boxes, Command, FileInput, House, Link2, PanelLeft, Play, RotateCcw, Save, Settings, Square, Star } from "lucide-react";
 import { useGraftStore } from "../store/useGraftStore";
 import { isSqlNode } from "../store/canvasModel";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
@@ -47,6 +47,14 @@ function usePaletteEntries(): PaletteEntry[] {
         label: "Show / hide detected dependencies",
         icon: <Link2 size={ICON_SIZE} />,
         run: () => actions().toggleDependencyLinks(),
+      },
+      {
+        id: "cancel-query",
+        section: "Commands",
+        label: "Cancel running query",
+        detail: "PostgreSQL and MySQL",
+        icon: <Square size={ICON_SIZE} />,
+        run: () => void actions().cancelRunningQuery(),
       },
       {
         id: "reset-session",

@@ -10,6 +10,7 @@ import {
   Maximize,
   Minus,
   Play,
+  Square,
   Plus,
   Save,
   Search,
@@ -99,14 +100,24 @@ export function Toolbar() {
         <button className="button" title="Add a coloured zone to group blocks" onClick={() => actions().addGroup(viewportCentre())}>
           <Boxes size={ICON_SIZE} /> Zone
         </button>
-        <button
-          className="button"
-          title="Run every block, following execution links; stops at the first error"
-          disabled={!hasBlocks || isRunningBatch}
-          onClick={() => void actions().runAll()}
-        >
-          <Play size={ICON_SIZE} /> Run all
-        </button>
+        {isRunningBatch ? (
+          <button
+            className="button button--danger"
+            title="Cancel the running statement; the rest of the run is skipped"
+            onClick={() => void actions().cancelRunningQuery()}
+          >
+            <Square size={ICON_SIZE} /> Stop
+          </button>
+        ) : (
+          <button
+            className="button"
+            title="Run every block, following execution links; stops at the first error"
+            disabled={!hasBlocks}
+            onClick={() => void actions().runAll()}
+          >
+            <Play size={ICON_SIZE} /> Run all
+          </button>
+        )}
       </div>
 
       <div className="toolbar__group toolbar__group--end">

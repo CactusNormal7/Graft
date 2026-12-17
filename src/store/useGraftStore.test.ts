@@ -25,6 +25,8 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
       return { tables: [], routines: [] };
     case "create_project_paths":
       return { projectPath: `${args!.dir}/${args!.name}.graft`, dbPath: `${args!.dir}/${args!.name}.db` };
+    case "cancel_query":
+      return false;
     case "reset_session":
       sessionResets += 1;
       return null;
@@ -334,6 +336,12 @@ describe("SQL errors", () => {
 });
 
 describe("database session", () => {
+  it("says so when the database cannot interrupt a query", async () => {
+    await store.getState().cancelRunningQuery();
+    const lastToast = store.getState().toasts[store.getState().toasts.length - 1];
+    expect(lastToast).toMatchObject({ tone: "info", message: "This database can't interrupt a running query." });
+  });
+
   it("closes the session when leaving the project, so no transaction stays open", async () => {
     const before = sessionResets;
     await store.getState().closeProject();

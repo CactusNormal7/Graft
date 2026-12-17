@@ -3,7 +3,7 @@
  * Chains follow flow links (source before target) and stop at the first error,
  * like a migration run would.
  */
-import { executeSql, readSqlError } from "../../database";
+import { cancelQuery, executeSql, readSqlError } from "../../database";
 import { findDownstreamBlocks, findUpstreamBlocks, orderForExecution } from "../../domain/links";
 import type { ExecStatus, QueryResult } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
@@ -33,6 +33,9 @@ export interface ExecutionSlice {
   runUpTo: (id: string) => Promise<void>;
   /** Run every SQL block of the page, in link order then reading order. */
   runAll: () => Promise<void>;
+  /** Interrupt the running statement (PostgreSQL, MySQL); the block then
+   *  fails, which also stops a chain. */
+  cancelRunningQuery: () => Promise<void>;
 }
 
 /** Rows fetched per run. The UI paginates, so shipping a huge result set over
@@ -186,6 +189,21 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
 
     runAll: async () => {
       await runSequence(orderForExecution(readingOrder(), flowLinks(get())));
+    },
+
+    cancelRunningQuery: async () => {
+      try {
+        const wasCancelled = await cancelQuery();
+        if (!wasCancelled) {
+          get().notify(
+            "info",
+            "This database can't interrupt a running query.",
+            "SQLite finishes the statement it started.",
+          );
+        }
+      } catch (error) {
+        get().notify("error", "Could not cancel the query.", String(error));
+      }
     },
   };
 };

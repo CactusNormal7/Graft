@@ -110,6 +110,15 @@ pre {
   border-color: transparent;
 }
 
+.button--danger {
+  border-color: var(--error);
+  color: var(--error-text);
+}
+
+.button--danger:hover:not(:disabled) {
+  background: var(--error-dim);
+}
+
 .button--ghost {
   background: transparent;
   border-color: transparent;

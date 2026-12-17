@@ -44,6 +44,7 @@ export function MenuCommandBridge() {
     "block.new_zone": () => void store().addGroup(newBlockPosition()),
     "block.run_all": () => void store().runAll(),
     "block.reset_session": () => void store().resetDatabaseSession(),
+    "block.cancel_query": () => void store().cancelRunningQuery(),
   };
 
   useEffect(() => {

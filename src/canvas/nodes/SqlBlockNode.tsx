@@ -13,6 +13,7 @@ import {
   PanelRight,
   Pencil,
   Play,
+  Square,
   Star,
   Trash2,
   Workflow,
@@ -217,14 +218,24 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
           >
             <MoreHorizontal size={14} />
           </button>
-          <button
-            className="run-button"
-            title={`Run (${shortcutLabel("Mod+Enter")})`}
-            disabled={isBusy}
-            onClick={run}
-          >
-            <Play size={12} fill="currentColor" />
-          </button>
+          {data.status === "running" ? (
+            <button
+              className="run-button is-cancel"
+              title="Cancel the running statement"
+              onClick={() => void actions().cancelRunningQuery()}
+            >
+              <Square size={10} fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              className="run-button"
+              title={`Run (${shortcutLabel("Mod+Enter")})`}
+              disabled={isBusy}
+              onClick={run}
+            >
+              <Play size={12} fill="currentColor" />
+            </button>
+          )}
         </div>
       </header>
 
