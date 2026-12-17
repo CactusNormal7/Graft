@@ -264,6 +264,15 @@ pub async fn execute_sql(
         .await
 }
 
+/// Interrupt the statement running on the project's session. Answers false
+/// when the engine offers no way to (SQLite) or nothing is running.
+#[tauri::command]
+pub async fn cancel_query(sessions: State<'_, SessionStore>) -> Result<bool, String> {
+    sessions
+        .cancel(|server| server.resolve_password(None))
+        .await
+}
+
 /// Close the session: discards temporary tables and settings, and rolls back
 /// a transaction left open. The next run starts a fresh session.
 #[tauri::command]

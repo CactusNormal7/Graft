@@ -87,6 +87,30 @@ pub(super) async fn run_on(
     Ok(collector.finish())
 }
 
+/// The server process serving `connection`, to cancel its statements.
+pub(super) async fn backend_pid(connection: &mut PgConnection) -> Result<i32, String> {
+    sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(connection)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Ask the server to cancel the statement `backend_pid` is running; the
+/// statement then fails with "canceling statement due to user request".
+pub(super) async fn cancel_backend(
+    server: &ServerConnection,
+    password: Option<&str>,
+    backend_pid: i32,
+) -> Result<(), String> {
+    let mut connection = connect(server, password).await?;
+    sqlx::query("SELECT pg_cancel_backend($1)")
+        .bind(backend_pid)
+        .execute(&mut connection)
+        .await
+        .map_err(|error| error.to_string())?;
+    connection.close().await.map_err(|error| error.to_string())
+}
+
 /// Where PostgreSQL located an error in the submitted SQL, as a 0-based
 /// character offset. None for other engines' errors and for errors raised
 /// inside a function body (their position refers to the function's code).

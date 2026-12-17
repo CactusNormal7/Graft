@@ -6,11 +6,16 @@
 //! so the store keeps a single session; running against another database
 //! closes the previous one. A connection that broke (server restart, network
 //! loss) is dropped so the next run reconnects.
+//!
+//! A running statement can be interrupted from a second connection
+//! (PostgreSQL `pg_cancel_backend`, MySQL `KILL QUERY`): the store keeps the
+//! session's id on the server outside the session lock for that purpose.
 
 use sqlx::mysql::MySqlConnection;
 use sqlx::postgres::PgConnection;
 use sqlx::sqlite::SqliteConnection;
 use sqlx::Connection;
+use std::sync::{Mutex as SyncMutex, MutexGuard};
 use tokio::sync::Mutex;
 
 use super::{mysql, postgres, sqlite, ConnectionConfig, QueryResult, ServerConnection, SqlError};
@@ -36,6 +41,28 @@ impl EngineConnection {
         })
     }
 
+    /// How to interrupt this connection's statements from another one.
+    async fn cancel_target(
+        &mut self,
+        config: &ConnectionConfig,
+    ) -> Result<Option<CancelTarget>, String> {
+        Ok(match (self, config) {
+            (Self::Postgres(connection), ConnectionConfig::Postgres(server)) => {
+                Some(CancelTarget::Postgres {
+                    server: server.clone(),
+                    backend_pid: postgres::backend_pid(connection).await?,
+                })
+            }
+            (Self::Mysql(connection), ConnectionConfig::Mysql(server)) => {
+                Some(CancelTarget::Mysql {
+                    server: server.clone(),
+                    connection_id: mysql::connection_id(connection).await?,
+                })
+            }
+            _ => None,
+        })
+    }
+
     async fn run(&mut self, sql: &str, max_rows: usize) -> Result<QueryResult, sqlx::Error> {
         match self {
             Self::Sqlite(connection) => sqlite::run_on(connection, sql, max_rows).await,
@@ -55,6 +82,20 @@ impl EngineConnection {
     }
 }
 
+/// The server and the session's id on it: enough to interrupt its running
+/// statement from a second connection. SQLite offers no such way here.
+#[derive(Clone)]
+enum CancelTarget {
+    Postgres {
+        server: ServerConnection,
+        backend_pid: i32,
+    },
+    Mysql {
+        server: ServerConnection,
+        connection_id: u64,
+    },
+}
+
 struct Session {
     /// Which database this connection belongs to (see [`session_key`]).
     key: String,
@@ -64,6 +105,8 @@ struct Session {
 #[derive(Default)]
 pub struct SessionStore {
     current: Mutex<Option<Session>>,
+    /// Readable while a statement holds `current`, so it can be cancelled.
+    cancel_target: SyncMutex<Option<CancelTarget>>,
 }
 
 impl SessionStore {
@@ -80,12 +123,14 @@ impl SessionStore {
         let mut current = self.current.lock().await;
         if current.as_ref().is_some_and(|session| session.key != key) {
             if let Some(previous) = current.take() {
+                *self.lock_cancel_target() = None;
                 previous.connection.close().await;
             }
         }
         if current.is_none() {
             let password = resolve_password()?;
-            let connection = EngineConnection::open(config, password.as_deref()).await?;
+            let mut connection = EngineConnection::open(config, password.as_deref()).await?;
+            *self.lock_cancel_target() = connection.cancel_target(config).await?;
             *current = Some(Session { key, connection });
         }
 
@@ -95,6 +140,7 @@ impl SessionStore {
             Err(error) => {
                 if is_connection_lost(&error) {
                     *current = None;
+                    *self.lock_cancel_target() = None;
                     return Err(SqlError::from(format!(
                         "{error} (the connection was lost; the next run reconnects)"
                     )));
@@ -109,7 +155,42 @@ impl SessionStore {
 
     /// Close the session: temporary tables, settings and any open transaction
     /// are discarded (an uncommitted transaction is rolled back by the server).
+    /// Interrupt the statement running on the session. Answers false when
+    /// there is nothing to interrupt this way: no session, or SQLite.
+    pub async fn cancel(
+        &self,
+        resolve_password: impl FnOnce(&ServerConnection) -> Result<Option<String>, String>,
+    ) -> Result<bool, String> {
+        let target = self.lock_cancel_target().clone();
+        match target {
+            None => return Ok(false),
+            Some(CancelTarget::Postgres {
+                server,
+                backend_pid,
+            }) => {
+                let password = resolve_password(&server)?;
+                postgres::cancel_backend(&server, password.as_deref(), backend_pid).await?;
+            }
+            Some(CancelTarget::Mysql {
+                server,
+                connection_id,
+            }) => {
+                let password = resolve_password(&server)?;
+                mysql::kill_query(&server, password.as_deref(), connection_id).await?;
+            }
+        }
+        Ok(true)
+    }
+
+    fn lock_cancel_target(&self) -> MutexGuard<'_, Option<CancelTarget>> {
+        // The value is a plain id: a panic elsewhere cannot leave it half-written.
+        self.cancel_target
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     pub async fn reset(&self) {
+        *self.lock_cancel_target() = None;
         if let Some(session) = self.current.lock().await.take() {
             session.connection.close().await;
         }
@@ -235,6 +316,95 @@ mod tests {
 
         std::fs::remove_dir_all(first_dir).ok();
         std::fs::remove_dir_all(second_dir).ok();
+    }
+
+    /// Start a long statement, cancel it from the side, and check it stopped
+    /// early and the session still works.
+    async fn cancels_a_long_statement(
+        config: ConnectionConfig,
+        password: String,
+        long_statement: &str,
+    ) {
+        let sessions = std::sync::Arc::new(SessionStore::default());
+        let with_password = {
+            let password = password.clone();
+            move || Ok(Some(password))
+        };
+        sessions
+            .run(&config, with_password.clone(), "SELECT 1", 10)
+            .await
+            .unwrap();
+
+        let started = std::time::Instant::now();
+        let running = {
+            let sessions = sessions.clone();
+            let config = config.clone();
+            let long_statement = long_statement.to_owned();
+            tokio::spawn(async move {
+                sessions
+                    .run(&config, with_password, &long_statement, 10)
+                    .await
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let was_cancelled = sessions
+            .cancel(|_| Ok(Some(password.clone())))
+            .await
+            .unwrap();
+        assert!(was_cancelled);
+        let _ = running.await.unwrap();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(4),
+            "the statement stopped early"
+        );
+
+        let after = sessions
+            .run(&config, || Ok(Some(password.clone())), "SELECT 2", 10)
+            .await;
+        assert!(after.is_ok(), "the session survives a cancel: {after:?}");
+        sessions.reset().await;
+    }
+
+    #[tokio::test]
+    async fn cancels_a_long_postgres_statement() {
+        let Some((server, password)) =
+            super::super::test_support::server_from_env("GRAFT_TEST_POSTGRES")
+        else {
+            return;
+        };
+        cancels_a_long_statement(
+            ConnectionConfig::Postgres(server),
+            password,
+            "SELECT pg_sleep(10)",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn cancels_a_long_mysql_statement() {
+        let Some((server, password)) =
+            super::super::test_support::server_from_env("GRAFT_TEST_MYSQL")
+        else {
+            return;
+        };
+        cancels_a_long_statement(
+            ConnectionConfig::Mysql(server),
+            password,
+            "SELECT SLEEP(10)",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn sqlite_sessions_cannot_be_cancelled() {
+        let (dir, config) = temporary_database("cancel");
+        let sessions = SessionStore::default();
+        sessions
+            .run(&config, no_password, "SELECT 1", 10)
+            .await
+            .unwrap();
+        assert!(!sessions.cancel(|_| Ok(None)).await.unwrap());
+        std::fs::remove_dir_all(dir).ok();
     }
 
     /// Needs `GRAFT_TEST_POSTGRES` (see `test_support.rs`).

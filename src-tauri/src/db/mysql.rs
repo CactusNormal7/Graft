@@ -148,6 +148,30 @@ pub async fn introspect(
     Ok(DatabaseSchema { tables, routines })
 }
 
+/// The id of `connection` on the server, to interrupt its statements.
+pub(super) async fn connection_id(connection: &mut MySqlConnection) -> Result<u64, String> {
+    sqlx::query_scalar("SELECT CONNECTION_ID()")
+        .fetch_one(connection)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Interrupt the statement connection `connection_id` is running, leaving the
+/// connection itself open.
+pub(super) async fn kill_query(
+    server: &ServerConnection,
+    password: Option<&str>,
+    connection_id: u64,
+) -> Result<(), String> {
+    let mut connection = connect(server, password).await?;
+    // KILL takes no bound parameter; the id is a number, not user text.
+    connection
+        .execute(format!("KILL QUERY {connection_id}").as_str())
+        .await
+        .map_err(|error| error.to_string())?;
+    connection.close().await.map_err(|error| error.to_string())
+}
+
 fn quote_identifier(name: &str) -> String {
     format!("`{}`", name.replace('`', "``"))
 }
