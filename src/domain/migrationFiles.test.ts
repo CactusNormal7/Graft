@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { migrationFiles, migrationSlug } from "./migrationFiles";
+import { migrationFiles, migrationSlug, migrationsFromFiles } from "./migrationFiles";
 
 describe("migrationSlug", () => {
   it("keeps lowercase ASCII words joined by underscores", () => {
@@ -27,5 +27,48 @@ describe("migrationFiles", () => {
   it("widens the numbers past 999 files so they still sort", () => {
     const files = migrationFiles(Array.from({ length: 1000 }, (_, index) => ({ title: `m${index}`, sql: "" })));
     expect(files[0].name).toBe("0001_m0.sql");
+  });
+});
+
+describe("migrationsFromFiles", () => {
+  it("orders the files as a migration tool does, numbers compared as numbers", () => {
+    const migrations = migrationsFromFiles([
+      { name: "10_add_index.sql", contents: "CREATE INDEX i ON t (a);" },
+      { name: "2_create_t.sql", contents: "CREATE TABLE t (a int);" },
+      { name: "3_seed-data.sql", contents: "INSERT INTO t VALUES (1);" },
+    ]);
+    expect(migrations.map((migration) => migration.title)).toEqual(["Create t", "Seed data", "Add index"]);
+  });
+
+  it("reads Flyway version prefixes", () => {
+    const [migration] = migrationsFromFiles([
+      { name: "V1_2__add_email.sql", contents: "ALTER TABLE t ADD email text;" },
+    ]);
+    expect(migration.title).toBe("Add email");
+  });
+
+  it("leaves out rollback files and empty files, and reads up files by their name", () => {
+    const migrations = migrationsFromFiles([
+      { name: "001_users.up.sql", contents: "CREATE TABLE users (id int);" },
+      { name: "001_users.down.sql", contents: "DROP TABLE users;" },
+      { name: "002_empty.sql", contents: "\n  \n" },
+    ]);
+    expect(migrations).toEqual([{ title: "Users", sql: "CREATE TABLE users (id int);" }]);
+  });
+
+  it("gives back the titles and SQL of files it wrote", () => {
+    const written = migrationFiles([
+      { title: "Create users (v2)", sql: "CREATE TABLE users (id int);" },
+      { title: "Add orders", sql: "-- keeps comments\nCREATE TABLE orders (id int);" },
+    ]);
+    expect(migrationsFromFiles(written)).toEqual([
+      { title: "Create users (v2)", sql: "CREATE TABLE users (id int);" },
+      { title: "Add orders", sql: "-- keeps comments\nCREATE TABLE orders (id int);" },
+    ]);
+  });
+
+  it("keeps a first comment that is not the migration's title as SQL", () => {
+    const [migration] = migrationsFromFiles([{ name: "001_init.sql", contents: "-- Author: Jo\nSELECT 1;" }]);
+    expect(migration).toEqual({ title: "Init", sql: "-- Author: Jo\nSELECT 1;" });
   });
 });

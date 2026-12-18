@@ -12,8 +12,8 @@ import { orderForExecution } from "../../domain/links";
 import { expandSnippets } from "../../domain/snippets";
 import { PAGE_EXPORT_EXTENSION, exportPage, type PageExportFormat } from "../../domain/pageExport";
 import { RESULT_FORMAT_EXTENSION, formatResult, type ResultFormat } from "../../domain/resultExport";
-import { pickExportDirectory, pickExportFile, pickImportFile, type ExportFileKind } from "../../native";
-import { migrationFiles } from "../../domain/migrationFiles";
+import { pickExportDirectory, pickExportFile, pickImportDirectory, pickImportFile, type ExportFileKind } from "../../native";
+import { migrationFiles, migrationsFromFiles, type MigrationFile } from "../../domain/migrationFiles";
 import type { QueryResult } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
 import { absolutePosition, displayedResult, isNoteNode, isSqlNode, sqlBlocksInReadingOrder } from "../canvasModel";
@@ -35,6 +35,9 @@ export interface DataTransferSlice {
   /** Write the active page's migration blocks, in execution order, as
    *  numbered `.sql` files into a chosen folder. */
   exportMigrationFiles: () => Promise<void>;
+  /** A migrations folder's `.sql` files as migration blocks chained in the
+   *  order a migration tool applies them (not run). */
+  importMigrationFolder: () => Promise<void>;
 }
 
 const INSERTS_FILE: ExportFileKind = { title: "Export INSERTs", filterName: "SQL", extension: "sql" };
@@ -197,6 +200,25 @@ export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, g
       } catch (error) {
         get().notify("error", "Could not write the migration files.", String(error));
       }
+    },
+
+    importMigrationFolder: async () => {
+      const directory = await pickImportDirectory("Import a migrations folder");
+      if (!directory) return;
+      let files: MigrationFile[];
+      try {
+        files = await invoke<MigrationFile[]>("read_sql_files", { directory });
+      } catch (error) {
+        get().notify("error", "Could not read the migrations folder.", String(error));
+        return;
+      }
+      const migrations = migrationsFromFiles(files);
+      if (migrations.length === 0) {
+        get().notify("info", `No migration files in ${basename(directory)}.`);
+        return;
+      }
+      get().openMigrationChain(migrations);
+      get().notify("success", `Imported ${migrations.length} migration(s) from ${basename(directory)}.`);
     },
 
     importDataFile: async () => {

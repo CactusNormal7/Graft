@@ -69,15 +69,19 @@ fn read_granted(scope: &FileScope, path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| e.to_string())
 }
 
-/// One file to write into an export folder.
-#[derive(serde::Deserialize)]
+/// One `.sql` file of an export or import folder.
+#[derive(serde::Deserialize, Serialize)]
 pub struct NamedFile {
     name: String,
     contents: String,
 }
 
-/// Extension of the files an export folder may receive.
+/// Extension of the files an export folder may receive or an import folder offers.
 const SQL_EXTENSION: &str = "sql";
+
+/// Most `.sql` files read from one import folder: a migrations folder holds
+/// dozens or hundreds; past this, the folder was most likely picked by mistake.
+const MAX_IMPORTED_SQL_FILES: usize = 1000;
 
 /// `Ok` for a plain `.sql` file name: no folder part, no hidden or parent
 /// entry, nothing Windows forbids.
@@ -112,6 +116,41 @@ pub fn write_sql_files(
         write_atomic(&directory.join(&file.name), &file.contents).map_err(|e| e.to_string())?;
     }
     Ok(files.len())
+}
+
+/// The `.sql` files directly inside `directory` (not its subfolders, not
+/// hidden files), sorted by name.
+fn sql_files_in(directory: &Path) -> Result<Vec<NamedFile>, String> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_file = entry.file_type().map_err(|e| e.to_string())?.is_file();
+        if !is_file || require_sql_file_name(&name).is_err() {
+            continue;
+        }
+        if files.len() == MAX_IMPORTED_SQL_FILES {
+            return Err(format!(
+                "more than {MAX_IMPORTED_SQL_FILES} .{SQL_EXTENSION} files in {}",
+                directory.display()
+            ));
+        }
+        let contents = fs::read_to_string(entry.path()).map_err(|e| format!("{name}: {e}"))?;
+        files.push(NamedFile { name, contents });
+    }
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(files)
+}
+
+/// Read the `.sql` files directly inside a folder chosen in the import dialog.
+#[tauri::command]
+pub fn read_sql_files(
+    scope: State<'_, FileScope>,
+    directory: String,
+) -> Result<Vec<NamedFile>, String> {
+    let directory = Path::new(&directory);
+    scope.check(Access::ReadInto, directory)?;
+    sql_files_in(directory)
 }
 
 /// Write UTF-8 text (atomically) to a path chosen in the export dialog.
@@ -302,6 +341,22 @@ mod tests {
         write_atomic(&file, "two").unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "two");
         assert!(!dir.join("n.graft.tmp").exists());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reads_only_the_sql_files_of_a_folder_sorted_by_name() {
+        let dir = scratch_dir("sql-folder");
+        fs::write(dir.join("002_orders.sql"), "CREATE TABLE orders ();").unwrap();
+        fs::write(dir.join("001_users.SQL"), "CREATE TABLE users ();").unwrap();
+        fs::write(dir.join("README.md"), "notes").unwrap();
+        fs::write(dir.join(".hidden.sql"), "DROP TABLE users;").unwrap();
+        fs::create_dir(dir.join("nested.sql")).unwrap();
+
+        let files = sql_files_in(&dir).unwrap();
+        let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
+        assert_eq!(names, ["001_users.SQL", "002_orders.sql"]);
+        assert_eq!(files[1].contents, "CREATE TABLE orders ();");
         fs::remove_dir_all(&dir).ok();
     }
 

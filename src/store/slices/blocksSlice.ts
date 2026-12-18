@@ -16,6 +16,7 @@ import { splitScript } from "../../domain/scriptSplit";
 import { orderForExecution, rewireFlowLinksForMerge } from "../../domain/links";
 import { copyNodes, pasteNodes, type CanvasClipboard } from "../canvasClipboard";
 import { recordApplication } from "../../domain/migrationStatus";
+import type { MigrationSource } from "../../domain/migrationFiles";
 import { showStatementResult } from "../../domain/resultSets";
 import { migrationTarget } from "../pendingMigrations";
 import { ENGINE_LABEL } from "../../domain/connections";
@@ -98,6 +99,9 @@ export interface BlocksSlice {
    *  the first statement and its incoming links, the last new block takes
    *  over its outgoing ones. */
   splitBlockIntoStatements: (id: string) => void;
+  /** Migration blocks stacked in a column and chained by execution links, in
+   *  the given order (not run); returns their ids. */
+  openMigrationChain: (migrations: MigrationSource[]) => string[];
   /** The selected SQL blocks become one script, in run order, in the first
    *  of them; links to the outside follow it. */
   mergeSelectedBlocks: () => void;
@@ -152,7 +156,7 @@ const DUPLICATE_OFFSET = 40;
 /** Shift of each successive paste, so copies never hide one another. */
 const PASTE_OFFSET = 40;
 /** Vertical space between the blocks a split stacks under the original. */
-const SPLIT_BLOCK_GAP = 60;
+const STACKED_BLOCK_GAP = 60;
 const PLAN_BLOCK_GAP = 60;
 /** Taller than a default block: the plan tree needs room under the EXPLAIN text. */
 const PLAN_BLOCK_SIZE = { width: BLOCK_SIZE.width, height: 560 };
@@ -414,7 +418,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const { height } = nodeSize(block);
       const newBlocks: SqlNode[] = [];
       for (const [index, sql] of otherStatements.entries()) {
-        const below = { x: block.position.x, y: block.position.y + (index + 1) * (height + SPLIT_BLOCK_GAP) };
+        const below = { x: block.position.x, y: block.position.y + (index + 1) * (height + STACKED_BLOCK_GAP) };
         // Inside a zone, positions are relative to it: stacking is all that fits.
         const position = block.parentId ? below : findClearSpot(below, BLOCK_SIZE, [...get().nodes, ...newBlocks]);
         const fields = { title: `${block.data.title} (${index + 2})`, blockType: block.data.blockType, sql };
@@ -433,6 +437,21 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         nodes: [...patchNodeData(get().nodes, id, { sql: firstStatement }), ...newBlocks],
         edges: [...edges, ...chainLinks],
       });
+    },
+
+    openMigrationChain: (migrations) => {
+      const newBlocks: SqlNode[] = [];
+      let position = placeNewNode(undefined, BLOCK_SIZE);
+      for (const { title, sql } of migrations) {
+        position = findClearSpot(position, BLOCK_SIZE, [...get().nodes, ...newBlocks]);
+        newBlocks.push(createSqlNode(position, { title, blockType: "migration", sql }));
+        position = { x: position.x, y: position.y + BLOCK_SIZE.height + STACKED_BLOCK_GAP };
+      }
+      const chainLinks = newBlocks
+        .slice(1)
+        .map((block, index) => createLink("flow", newBlocks[index].id, block.id));
+      set({ nodes: [...get().nodes, ...newBlocks], edges: [...get().edges, ...chainLinks] });
+      return newBlocks.map((block) => block.id);
     },
 
     mergeSelectedBlocks: () => {

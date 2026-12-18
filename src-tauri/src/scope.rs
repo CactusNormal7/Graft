@@ -18,6 +18,8 @@ pub enum Access {
     Write,
     /// Write files directly inside a directory (an export folder).
     WriteInto,
+    /// Read the files directly inside a directory (an import folder).
+    ReadInto,
 }
 
 /// Paths the user explicitly chose this session, per access kind.

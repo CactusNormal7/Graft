@@ -486,8 +486,9 @@ Graft a une vraie barre de menus native : en haut de l'écran sur macOS, en haut
 de la fenêtre sur Windows. Sur l'écran d'accueil, seuls *New Project…* et
 *Open…* sont actifs ; le reste est grisé jusqu'à l'ouverture d'un projet.
 
-- **File** : New Project…, Open…, Save, Import .sql, .csv or .json…, Export Page as
-  SQL… / as Markdown…, Project Settings…, Close Project (et Quit sous Windows).
+- **File** : New Project…, Open…, Save, Import .sql, .csv or .json…, Import
+  Migrations Folder…, Export Page as SQL… / as Markdown…, Export Migrations as
+  Files…, Project Settings…, Close Project (et Quit sous Windows).
 - **Edit** : Annuler, Couper, Copier, Coller (macOS) la palette de commandes et *Replace in All Blocks…*.
 - **View** : zoom, ajuster à l'écran, afficher / masquer la sidebar et les
   dépendances détectées.
@@ -553,6 +554,15 @@ le dossier choisi : `001_create_users.sql`, `002_add_orders.sql`… (le nom vien
 du titre du bloc, chaque fichier commence par ce titre en commentaire). Prêt
 pour le dossier de migrations d'un dépôt ou un outil qui applique les fichiers
 par ordre de nom ; un fichier du même nom est remplacé.
+
+À l'inverse, **File → Import Migrations Folder…** amène sur le canvas les
+migrations existantes d'un dépôt : chaque `.sql` du dossier (pas des
+sous-dossiers) devient un bloc **migration**, empilé en colonne et chaîné au
+suivant, dans l'ordre où un outil de migration les applique (`2_…` avant
+`10_…`). Le titre vient du nom (`003_add_orders.sql` → *Add orders*, préfixes
+Flyway `V1__` compris) ; les fichiers de rollback `*.down.sql` et les fichiers
+vides sont ignorés. Rien n'est exécuté : marquez comme appliquées celles que la
+base a déjà, puis *Run pending migrations* lance les autres.
 
 ### Données imbriquées ↔ INSERT multi-tables (ORM)
 Une requête avec jointures donne une vue imbriquée (*JSON tree*), et cette vue est une

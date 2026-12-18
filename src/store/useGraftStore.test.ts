@@ -32,6 +32,12 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
       for (const file of written) files.set(`${args!.directory}/${file.name}`, file.contents);
       return written.length;
     }
+    case "read_sql_files":
+      return [
+        { name: "002_add_orders.sql", contents: "CREATE TABLE orders (id int);" },
+        { name: "001_create_users.sql", contents: "-- Create users\nCREATE TABLE users (id int);\n" },
+        { name: "001_create_users.down.sql", contents: "DROP TABLE users;" },
+      ];
     case "path_exists":
       return existingDatabases.has(args!.path as string);
     case "introspect_schema":
@@ -76,6 +82,7 @@ vi.mock("../native", () => ({
   confirmDialog,
   pickExportFile,
   pickExportDirectory: vi.fn(async () => "/out/migrations"),
+  pickImportDirectory: vi.fn(async () => "/repo/migrations"),
   pickImportFile: vi.fn(),
   pickProjectFile: vi.fn(),
   pickSqliteFile: vi.fn(),
@@ -85,6 +92,7 @@ vi.mock("../native", () => ({
 const { useGraftStore, hasUnsavedChanges } = await import("./useGraftStore");
 const store = useGraftStore;
 const { CANVAS_STEP_DELAY_MS } = await import("./slices/historySlice");
+const { isSqlNode } = await import("./canvasModel");
 const unsaved = () => hasUnsavedChanges(store.getState());
 
 function writeProject(path: string, name: string, extra: Record<string, unknown> = {}) {
@@ -806,6 +814,20 @@ describe("migration files", () => {
 
     expect(files.get("/out/migrations/001_create_users.sql")).toBe("-- Create users\nCREATE TABLE users (id int);\n");
     expect(files.has("/out/migrations/002_add_orders.sql")).toBe(true);
+  });
+
+  it("imports a migrations folder as chained migration blocks, rollbacks left out", async () => {
+    store.setState({ nodes: [], edges: [] });
+    await store.getState().importMigrationFolder();
+
+    const blocks = store.getState().nodes.filter(isSqlNode);
+    expect(blocks.map((block) => [block.data.title, block.data.blockType, block.data.sql])).toEqual([
+      ["Create users", "migration", "CREATE TABLE users (id int);"],
+      ["Add orders", "migration", "CREATE TABLE orders (id int);"],
+    ]);
+    const [link] = store.getState().edges;
+    expect([link.source, link.target, link.data?.kind]).toEqual([blocks[0].id, blocks[1].id, "flow"]);
+    expect(blocks[1].position.y).toBeGreaterThan(blocks[0].position.y);
   });
 });
 

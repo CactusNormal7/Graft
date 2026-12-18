@@ -12,6 +12,7 @@ import {
   FileInput,
   FileOutput,
   FileText,
+  FolderInput,
   FolderOutput,
   House,
   Link2,
@@ -219,6 +220,14 @@ function usePaletteEntries(): PaletteEntry[] {
         detail: "for a review or a wiki",
         icon: <FileText size={ICON_SIZE} />,
         run: () => void actions().exportActivePage("markdown"),
+      },
+      {
+        id: "import-migrations",
+        section: "Commands",
+        label: "Import a migrations folder…",
+        detail: "one chained migration block per .sql file",
+        icon: <FolderInput size={ICON_SIZE} />,
+        run: () => void actions().importMigrationFolder(),
       },
       {
         id: "export-migrations",

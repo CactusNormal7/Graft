@@ -303,7 +303,7 @@ Graft/
 │   │   ├── schemaDiagram.ts  # diagramme du schéma : liens de clés étrangères et placement en colonnes
 │   │   ├── schemaDump.ts     # tout le schéma en un script SQL, tables triées par clés étrangères
 │   │   ├── enumCompletion.ts # valeurs d'enum proposées dans `colonne = '…` (PostgreSQL)
-│   │   ├── migrationFiles.ts # blocs migration → fichiers numérotés 001_nom.sql
+│   │   ├── migrationFiles.ts # blocs migration ↔ fichiers numérotés 001_nom.sql
 │   │   ├── schemaCompare.ts  # écarts entre le schéma du projet et celui d'une autre base (rapport texte)
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
@@ -691,6 +691,8 @@ la base.
 | `pick_import_file` | `() -> Result<Option<String>, String>` | dialogue import `.json`/`.csv`/`.sql` ; **accorde la lecture** du chemin choisi |
 | `pick_export_file` | `(title, default_name, filter_name, extension: String) -> Result<Option<String>, String>` | dialogue d'export (`.sql`, `.md`) ; **accorde l'écriture** du chemin choisi |
 | `pick_export_directory` | `(title: String) -> Result<Option<String>, String>` | dialogue « choisir un dossier » d'export ; **accorde l'écriture de fichiers dedans** (`Access::WriteInto`) |
+| `pick_import_directory` | `(title: String) -> Result<Option<String>, String>` | dialogue « choisir un dossier » d'import ; **accorde la lecture des fichiers dedans** (`Access::ReadInto`) |
+| `read_sql_files` | `(directory: String) -> Result<[{ name, contents }], String>` | les `.sql` directement dans un dossier accordé (ni sous-dossiers ni fichiers cachés), triés par nom, 1000 au plus |
 | `write_sql_files` | `(directory: String, files: [{ name, contents }]) -> Result<usize, String>` | écrit des `.sql` (atomiques) directement dans un dossier accordé ; chaque nom est validé avant toute écriture (pas de dossier, pas de `..` ni de fichier caché, extension `.sql`) |
 | `confirm_dialog` | `(title, message, ok_label) -> Result<bool, String>` | confirmation native OK/Annuler |
 | `set_unsaved_changes` | `(dirty: bool)` | reflète l'état « non sauvegardé » pour la garde fermeture/quit |
@@ -906,7 +908,13 @@ SQL). L'écriture passe par `pick_export_file` puis `write_text_file`.
 avec l'export de page), `domain/migrationFiles.ts` les nomme
 (`001_<slug du titre>.sql`, numéros élargis au-delà de 999 pour rester triés)
 et ajoute le titre en commentaire ; `pick_export_directory` puis
-`write_sql_files` les écrivent.
+`write_sql_files` les écrivent. Dans l'autre sens, `importMigrationFolder()`
+lit un dossier (`pick_import_directory` puis `read_sql_files`) ;
+`migrationsFromFiles` trie par nom (nombres comparés comme des nombres), écarte
+les `*.down.sql` et les fichiers vides, tire le titre du nom (préfixe de
+version retiré) ou de l'en-tête `-- titre` qu'il a lui-même écrit, et
+`openMigrationChain` (blocksSlice) empile les blocs et les chaîne par des liens
+d'exécution, sans rien exécuter.
 
 **Pages en mémoire** — le store garde `pages: Page[]` + `activePageId`, et
 `nodes`/`edges` (top-level) = **copie de travail de la page active** (les

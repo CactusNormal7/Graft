@@ -17,6 +17,9 @@ export const pickDirectory = () => invoke<string | null>("pick_directory");
 /** Folder to export files into — the backend grants writing files in it. */
 export const pickExportDirectory = (title: string) => invoke<string | null>("pick_export_directory", { title });
 
+/** A folder to import files from — the backend grants reading the files directly in it. */
+export const pickImportDirectory = (title: string) => invoke<string | null>("pick_import_directory", { title });
+
 /** `.json` / `.csv` / `.sql` to import — the backend grants read access to it. */
 export const pickImportFile = () => invoke<string | null>("pick_import_file");
 

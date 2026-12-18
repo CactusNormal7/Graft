@@ -37,6 +37,8 @@ const NEW_PROJECT: Command = command("file.new_project", "New Project…", Some(
 const OPEN_PROJECT: Command = command("file.open_project", "Open…", Some("CmdOrCtrl+O"));
 const SAVE_PROJECT: Command = command("file.save_project", "Save", Some("CmdOrCtrl+S"));
 const IMPORT_FILE: Command = command("file.import", "Import .sql, .csv or .json…", None);
+const IMPORT_MIGRATIONS: Command =
+    command("file.import_migrations", "Import Migrations Folder…", None);
 const EXPORT_PAGE_SQL: Command = command("file.export_page_sql", "Export Page as SQL…", None);
 const EXPORT_PAGE_MARKDOWN: Command = command(
     "file.export_page_markdown",
@@ -146,6 +148,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             .separator()
             .item(&item(app, &SAVE_PROJECT)?)
             .item(&item(app, &IMPORT_FILE)?)
+            .item(&item(app, &IMPORT_MIGRATIONS)?)
             .item(&item(app, &EXPORT_PAGE_SQL)?)
             .item(&item(app, &EXPORT_PAGE_MARKDOWN)?)
             .item(&item(app, &EXPORT_MIGRATIONS)?)
