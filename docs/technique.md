@@ -303,6 +303,7 @@ Graft/
 │   │   ├── schemaDiagram.ts  # diagramme du schéma : liens de clés étrangères et placement en colonnes
 │   │   ├── schemaDump.ts     # tout le schéma en un script SQL, tables triées par clés étrangères
 │   │   ├── enumCompletion.ts # valeurs d'enum proposées dans `colonne = '…` (PostgreSQL)
+│   │   ├── migrationFiles.ts # blocs migration → fichiers numérotés 001_nom.sql
 │   │   ├── schemaCompare.ts  # écarts entre le schéma du projet et celui d'une autre base (rapport texte)
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
@@ -689,6 +690,8 @@ la base.
 | `pick_directory` | `() -> Result<Option<String>, String>` | dialogue « choisir un dossier » (emplacement projet) |
 | `pick_import_file` | `() -> Result<Option<String>, String>` | dialogue import `.json`/`.csv`/`.sql` ; **accorde la lecture** du chemin choisi |
 | `pick_export_file` | `(title, default_name, filter_name, extension: String) -> Result<Option<String>, String>` | dialogue d'export (`.sql`, `.md`) ; **accorde l'écriture** du chemin choisi |
+| `pick_export_directory` | `(title: String) -> Result<Option<String>, String>` | dialogue « choisir un dossier » d'export ; **accorde l'écriture de fichiers dedans** (`Access::WriteInto`) |
+| `write_sql_files` | `(directory: String, files: [{ name, contents }]) -> Result<usize, String>` | écrit des `.sql` (atomiques) directement dans un dossier accordé ; chaque nom est validé avant toute écriture (pas de dossier, pas de `..` ni de fichier caché, extension `.sql`) |
 | `confirm_dialog` | `(title, message, ok_label) -> Result<bool, String>` | confirmation native OK/Annuler |
 | `set_unsaved_changes` | `(dirty: bool)` | reflète l'état « non sauvegardé » pour la garde fermeture/quit |
 | `set_project_commands_enabled` | `(enabled: bool)` | grise (ou réactive) les éléments de menu qui demandent un projet ouvert |
@@ -897,6 +900,13 @@ forme : script `.sql` (notes en commentaires `--`, jamais `/* */` qu'une note
 pourrait fermer ; un titre par bloc avec type et tags) ou document `.md` (une
 section par bloc, clôture de code plus longue que toute suite de backticks du
 SQL). L'écriture passe par `pick_export_file` puis `write_text_file`.
+
+**Export des migrations en fichiers** — `exportMigrationFiles()` prend les blocs
+`migration` de la page dans le même ordre (`pageBlocksInExecutionOrder`, partagé
+avec l'export de page), `domain/migrationFiles.ts` les nomme
+(`001_<slug du titre>.sql`, numéros élargis au-delà de 999 pour rester triés)
+et ajoute le titre en commentaire ; `pick_export_directory` puis
+`write_sql_files` les écrivent.
 
 **Pages en mémoire** — le store garde `pages: Page[]` + `activePageId`, et
 `nodes`/`edges` (top-level) = **copie de travail de la page active** (les

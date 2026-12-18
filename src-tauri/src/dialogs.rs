@@ -74,6 +74,21 @@ pub async fn pick_directory<R: Runtime>(app: AppHandle<R>) -> Result<Option<Stri
     Ok(pick(builder, Pick::Folder).await?.map(to_string))
 }
 
+/// Choose a folder to export files into; grants writing files directly in it.
+#[tauri::command]
+pub async fn pick_export_directory<R: Runtime>(
+    app: AppHandle<R>,
+    scope: State<'_, FileScope>,
+    title: String,
+) -> Result<Option<String>, String> {
+    let builder = app.dialog().file().set_title(title);
+    let picked = pick(builder, Pick::Folder).await?;
+    if let Some(path) = &picked {
+        scope.grant(Access::WriteInto, path);
+    }
+    Ok(picked.map(to_string))
+}
+
 /// Choose a `.json` / `.csv` / `.sql` file to import; grants read access to it.
 #[tauri::command]
 pub async fn pick_import_file<R: Runtime>(
@@ -129,9 +144,13 @@ pub async fn confirm_dialog<R: Runtime>(
         .message(message)
         .title(title)
         .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(ok_label, "Cancel".into()))
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            ok_label,
+            "Cancel".into(),
+        ))
         .show(move |ok| {
             let _ = tx.send(ok);
         });
-    rx.await.map_err(|_| "the dialog closed unexpectedly".to_string())
+    rx.await
+        .map_err(|_| "the dialog closed unexpectedly".to_string())
 }

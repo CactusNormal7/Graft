@@ -14,7 +14,10 @@ export const pickSqliteFile = () => invoke<string | null>("pick_sqlite_file");
 
 export const pickDirectory = () => invoke<string | null>("pick_directory");
 
-/** `.json` / `.sql` to import — the backend grants read access to it. */
+/** Folder to export files into — the backend grants writing files in it. */
+export const pickExportDirectory = (title: string) => invoke<string | null>("pick_export_directory", { title });
+
+/** `.json` / `.csv` / `.sql` to import — the backend grants read access to it. */
 export const pickImportFile = () => invoke<string | null>("pick_import_file");
 
 export interface ExportFileKind {

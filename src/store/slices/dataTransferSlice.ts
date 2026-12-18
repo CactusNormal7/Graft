@@ -12,7 +12,8 @@ import { orderForExecution } from "../../domain/links";
 import { expandSnippets } from "../../domain/snippets";
 import { PAGE_EXPORT_EXTENSION, exportPage, type PageExportFormat } from "../../domain/pageExport";
 import { RESULT_FORMAT_EXTENSION, formatResult, type ResultFormat } from "../../domain/resultExport";
-import { pickExportFile, pickImportFile, type ExportFileKind } from "../../native";
+import { pickExportDirectory, pickExportFile, pickImportFile, type ExportFileKind } from "../../native";
+import { migrationFiles } from "../../domain/migrationFiles";
 import type { QueryResult } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
 import { absolutePosition, displayedResult, isNoteNode, isSqlNode, sqlBlocksInReadingOrder } from "../canvasModel";
@@ -31,6 +32,9 @@ export interface DataTransferSlice {
   exportResult: (blockId: string, format: ResultFormat) => Promise<void>;
   /** Write the active page to a file: its notes, then its blocks in execution order. */
   exportActivePage: (format: PageExportFormat) => Promise<void>;
+  /** Write the active page's migration blocks, in execution order, as
+   *  numbered `.sql` files into a chosen folder. */
+  exportMigrationFiles: () => Promise<void>;
 }
 
 const INSERTS_FILE: ExportFileKind = { title: "Export INSERTs", filterName: "SQL", extension: "sql" };
@@ -45,6 +49,21 @@ const RESULT_FILE: Record<ResultFormat, ExportFileKind> = {
 };
 const RESULT_FORMAT_LABEL: Record<ResultFormat, string> = { csv: "CSV", json: "JSON", markdown: "a Markdown table" };
 const CHARACTERS_NOT_IN_FILE_NAMES = /[\\/:*?"<>|]/g;
+
+/** The SQL blocks of the active page in execution order, favorites expanded. */
+function pageBlocksInExecutionOrder(state: GraftState) {
+  const blocksById = new Map(state.nodes.filter(isSqlNode).map((block) => [block.id, block]));
+  const readingOrder = sqlBlocksInReadingOrder(state.nodes).map((block) => block.id);
+  const flowLinks = state.edges.map((edge) => ({
+    source: edge.source,
+    target: edge.target,
+    kind: edge.data?.kind ?? "flow",
+  }));
+  return orderForExecution(readingOrder, flowLinks).map((id) => {
+    const { title, blockType, sql, tags } = blocksById.get(id)!.data;
+    return { title, blockType, tags, sql: expandSnippets(sql, state.snippets) };
+  });
+}
 
 /** Notes of the page, top to bottom then left to right. */
 function notesInReadingOrder(state: GraftState): string[] {
@@ -152,17 +171,7 @@ export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, g
 
     exportActivePage: async (format) => {
       const state = get();
-      const blocksById = new Map(state.nodes.filter(isSqlNode).map((block) => [block.id, block]));
-      const readingOrder = sqlBlocksInReadingOrder(state.nodes).map((block) => block.id);
-      const flowLinks = state.edges.map((edge) => ({
-        source: edge.source,
-        target: edge.target,
-        kind: edge.data?.kind ?? "flow",
-      }));
-      const blocks = orderForExecution(readingOrder, flowLinks).map((id) => {
-        const { title, blockType, sql, tags } = blocksById.get(id)!.data;
-        return { title, blockType, tags, sql: expandSnippets(sql, state.snippets) };
-      });
+      const blocks = pageBlocksInExecutionOrder(state);
       const notes = notesInReadingOrder(state);
       if (blocks.length === 0 && notes.length === 0) {
         get().notify("info", "This page has no blocks or notes to export.");
@@ -172,6 +181,22 @@ export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, g
       const projectName = state.projectName ?? "untitled";
       const contents = exportPage({ projectName, pageName, blocks, notes }, format);
       await writeExport(`${projectName} - ${pageName}.${PAGE_EXPORT_EXTENSION[format]}`, PAGE_FILE[format], contents);
+    },
+
+    exportMigrationFiles: async () => {
+      const migrations = pageBlocksInExecutionOrder(get()).filter((block) => block.blockType === "migration");
+      if (migrations.length === 0) {
+        get().notify("info", "This page has no migration blocks to export.");
+        return;
+      }
+      const directory = await pickExportDirectory("Export migrations as files");
+      if (!directory) return;
+      try {
+        const written = await invoke<number>("write_sql_files", { directory, files: migrationFiles(migrations) });
+        get().notify("success", `Exported ${written} migration file(s) to ${basename(directory)}.`);
+      } catch (error) {
+        get().notify("error", "Could not write the migration files.", String(error));
+      }
     },
 
     importDataFile: async () => {

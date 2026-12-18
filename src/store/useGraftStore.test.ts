@@ -27,6 +27,11 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
     case "write_text_file":
       files.set(args!.path as string, args!.contents as string);
       return null;
+    case "write_sql_files": {
+      const written = args!.files as { name: string; contents: string }[];
+      for (const file of written) files.set(`${args!.directory}/${file.name}`, file.contents);
+      return written.length;
+    }
     case "path_exists":
       return existingDatabases.has(args!.path as string);
     case "introspect_schema":
@@ -70,6 +75,7 @@ const pickExportFile = vi.fn(async (): Promise<string | null> => "/out/export.sq
 vi.mock("../native", () => ({
   confirmDialog,
   pickExportFile,
+  pickExportDirectory: vi.fn(async () => "/out/migrations"),
   pickImportFile: vi.fn(),
   pickProjectFile: vi.fn(),
   pickSqliteFile: vi.fn(),
@@ -783,6 +789,23 @@ describe("page export", () => {
     pickExportFile.mockClear();
     await store.getState().exportActivePage("markdown");
     expect(pickExportFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("migration files", () => {
+  it("writes the page's migrations as numbered files, in execution order", async () => {
+    store.setState({ nodes: [], edges: [] });
+    const second = store.getState().addBlock("migration", { x: 0, y: 600 });
+    const first = store.getState().addBlock("migration", { x: 0, y: 0 });
+    store.getState().addBlock("query", { x: 0, y: 300 });
+    store.getState().renameBlock(first, "Create users");
+    store.getState().renameBlock(second, "Add orders");
+    store.getState().updateSql(first, "CREATE TABLE users (id int);");
+
+    await store.getState().exportMigrationFiles();
+
+    expect(files.get("/out/migrations/001_create_users.sql")).toBe("-- Create users\nCREATE TABLE users (id int);\n");
+    expect(files.has("/out/migrations/002_add_orders.sql")).toBe(true);
   });
 });
 

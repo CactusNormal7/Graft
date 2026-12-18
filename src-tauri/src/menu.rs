@@ -43,6 +43,11 @@ const EXPORT_PAGE_MARKDOWN: Command = command(
     "Export Page as Markdown…",
     None,
 );
+const EXPORT_MIGRATIONS: Command = command(
+    "file.export_migrations",
+    "Export Migrations as Files…",
+    None,
+);
 const PROJECT_SETTINGS: Command = command(
     "file.project_settings",
     "Project Settings…",
@@ -143,6 +148,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             .item(&item(app, &IMPORT_FILE)?)
             .item(&item(app, &EXPORT_PAGE_SQL)?)
             .item(&item(app, &EXPORT_PAGE_MARKDOWN)?)
+            .item(&item(app, &EXPORT_MIGRATIONS)?)
             .separator()
             .item(&item(app, &PROJECT_SETTINGS)?)
             .item(&item(app, &CLOSE_PROJECT)?);

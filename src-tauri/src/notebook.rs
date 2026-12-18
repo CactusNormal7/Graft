@@ -52,7 +52,10 @@ fn require_project_file(path: &Path) -> Result<(), String> {
     if is_project {
         Ok(())
     } else {
-        Err(format!("not a .{PROJECT_EXTENSION} project file: {}", path.display()))
+        Err(format!(
+            "not a .{PROJECT_EXTENSION} project file: {}",
+            path.display()
+        ))
     }
 }
 
@@ -64,6 +67,51 @@ fn write_granted(scope: &FileScope, path: &Path, contents: &str) -> Result<(), S
 fn read_granted(scope: &FileScope, path: &Path) -> Result<String, String> {
     scope.check(Access::Read, path)?;
     fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+/// One file to write into an export folder.
+#[derive(serde::Deserialize)]
+pub struct NamedFile {
+    name: String,
+    contents: String,
+}
+
+/// Extension of the files an export folder may receive.
+const SQL_EXTENSION: &str = "sql";
+
+/// `Ok` for a plain `.sql` file name: no folder part, no hidden or parent
+/// entry, nothing Windows forbids.
+fn require_sql_file_name(name: &str) -> Result<(), String> {
+    let is_plain = !name.starts_with('.')
+        && !name.contains(FORBIDDEN_NAME_CHARS)
+        && Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(SQL_EXTENSION));
+    if is_plain {
+        Ok(())
+    } else {
+        Err(format!("not a plain .{SQL_EXTENSION} file name: {name}"))
+    }
+}
+
+/// Write `.sql` files (atomically) directly inside a folder chosen in the
+/// export dialog; an existing file of the same name is replaced. Answers how
+/// many files were written.
+#[tauri::command]
+pub fn write_sql_files(
+    scope: State<'_, FileScope>,
+    directory: String,
+    files: Vec<NamedFile>,
+) -> Result<usize, String> {
+    let directory = Path::new(&directory);
+    scope.check(Access::WriteInto, directory)?;
+    for file in &files {
+        require_sql_file_name(&file.name)?;
+    }
+    for file in &files {
+        write_atomic(&directory.join(&file.name), &file.contents).map_err(|e| e.to_string())?;
+    }
+    Ok(files.len())
 }
 
 /// Write UTF-8 text (atomically) to a path chosen in the export dialog.
@@ -225,7 +273,10 @@ mod tests {
 
         scope.grant(Access::Write, &file);
         write_granted(&scope, &file, "SELECT 1;").unwrap();
-        assert!(read_granted(&scope, &file).is_err(), "write grant is not a read grant");
+        assert!(
+            read_granted(&scope, &file).is_err(),
+            "write grant is not a read grant"
+        );
 
         scope.grant(Access::Read, &file);
         assert_eq!(read_granted(&scope, &file).unwrap(), "SELECT 1;");
@@ -252,5 +303,21 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "two");
         assert!(!dir.join("n.graft.tmp").exists());
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn accepts_only_plain_sql_file_names() {
+        assert!(require_sql_file_name("001_create_users.sql").is_ok());
+        assert!(require_sql_file_name("002_SEED.SQL").is_ok());
+        for name in [
+            "../escape.sql",
+            "sub/file.sql",
+            "sub\\file.sql",
+            ".hidden.sql",
+            "notes.txt",
+            "a:b.sql",
+        ] {
+            assert!(require_sql_file_name(name).is_err(), "{name}");
+        }
     }
 }

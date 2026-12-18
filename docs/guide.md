@@ -547,6 +547,13 @@ l'ordre d'exécution** (les liens d'abord, puis de haut en bas). Les référence
 le même contenu en document (`.md`) avec un bloc de code SQL par bloc, pratique
 pour une revue de code ou un wiki.
 
+**File → Export Migrations as Files…** (ou la palette) écrit les blocs
+**migration** de la page, dans l'ordre d'exécution, en fichiers numérotés dans
+le dossier choisi : `001_create_users.sql`, `002_add_orders.sql`… (le nom vient
+du titre du bloc, chaque fichier commence par ce titre en commentaire). Prêt
+pour le dossier de migrations d'un dépôt ou un outil qui applique les fichiers
+par ordre de nom ; un fichier du même nom est remplacé.
+
 ### Données imbriquées ↔ INSERT multi-tables (ORM)
 Une requête avec jointures donne une vue imbriquée (*JSON tree*), et cette vue est une
 **vraie source de données** : tu peux la réinjecter sous forme d'INSERT.
