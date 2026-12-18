@@ -232,6 +232,22 @@
 .migration-chip--pending,
 .migration-chip--appliedElsewhere { background: var(--panel-3); color: var(--text-2); }
 
+.auto-refresh-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--accent-dim);
+  color: var(--accent-text);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.auto-refresh-chip:hover { filter: brightness(1.15); }
+
 .block-editor {
   display: flex;
   flex-direction: column;

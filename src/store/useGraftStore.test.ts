@@ -833,6 +833,61 @@ describe("migration files", () => {
   });
 });
 
+describe("auto-refresh", () => {
+  const REFRESH_SECONDS = 5;
+  const refreshCount = (sql: string) => executedSql.filter((executed) => executed === sql).length;
+
+  it("re-runs a read-only block until told to stop", async () => {
+    vi.useFakeTimers();
+    try {
+      const block = store.getState().addBlock("query");
+      store.getState().updateSql(block, "SELECT * FROM pg_stat_activity");
+      store.getState().setAutoRefresh(block, REFRESH_SECONDS);
+      await vi.advanceTimersByTimeAsync(REFRESH_SECONDS * 1000 * 2);
+      expect(refreshCount("SELECT * FROM pg_stat_activity")).toBe(3);
+      expect(store.getState().autoRefreshSeconds[block]).toBe(REFRESH_SECONDS);
+
+      store.getState().setAutoRefresh(block, null);
+      await vi.advanceTimersByTimeAsync(REFRESH_SECONDS * 1000 * 2);
+      expect(refreshCount("SELECT * FROM pg_stat_activity")).toBe(3);
+      expect(store.getState().autoRefreshSeconds).toEqual({});
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses SQL that may write", () => {
+    const block = store.getState().addBlock("query");
+    store.getState().updateSql(block, "DELETE FROM jobs");
+    store.getState().setAutoRefresh(block, REFRESH_SECONDS);
+    expect(store.getState().autoRefreshSeconds).toEqual({});
+    expect(executedSql).not.toContain("DELETE FROM jobs");
+  });
+
+  it("stops after a failed run, and when the block is deleted", async () => {
+    vi.useFakeTimers();
+    try {
+      const failing = store.getState().addBlock("query");
+      store.getState().updateSql(failing, "SELECT broken");
+      failingSql = "SELECT broken";
+      store.getState().setAutoRefresh(failing, REFRESH_SECONDS);
+      await vi.advanceTimersByTimeAsync(REFRESH_SECONDS * 1000 * 2);
+      expect(refreshCount("SELECT broken")).toBe(1);
+
+      const deleted = store.getState().addBlock("query");
+      store.getState().updateSql(deleted, "SELECT 2");
+      store.getState().setAutoRefresh(deleted, REFRESH_SECONDS);
+      await vi.advanceTimersByTimeAsync(0);
+      store.getState().deleteNodes([deleted]);
+      await vi.advanceTimersByTimeAsync(REFRESH_SECONDS * 1000 * 2);
+      expect(refreshCount("SELECT 2")).toBe(1);
+      expect(store.getState().autoRefreshSeconds).toEqual({});
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("migration rollback", () => {
   it("opens a draft rollback beside the migration, not linked and not run", () => {
     store.setState({ nodes: [], edges: [] });

@@ -3,6 +3,7 @@
  * slice lives in `./slices/` and only reaches into the others through `get()`.
  */
 import type { StateCreator } from "zustand";
+import type { AutoRefreshSlice } from "./slices/autoRefreshSlice";
 import type { BlocksSlice } from "./slices/blocksSlice";
 import type { DataTransferSlice } from "./slices/dataTransferSlice";
 import type { ExecutionSlice } from "./slices/executionSlice";
@@ -21,6 +22,7 @@ export type GraftState = ProjectSlice &
   SnippetsSlice &
   DataTransferSlice &
   UiSlice &
-  HistorySlice;
+  HistorySlice &
+  AutoRefreshSlice;
 
 export type SliceCreator<Slice> = StateCreator<GraftState, [], [], Slice>;

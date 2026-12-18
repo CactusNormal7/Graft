@@ -21,6 +21,7 @@ import {
   Star,
   Tag,
   Undo2,
+  RefreshCw,
   Trash2,
   WandSparkles,
   Workflow,
@@ -62,11 +63,19 @@ import { useEditableTitle } from "./useEditableTitle";
 import { migrationState } from "../../domain/migrationStatus";
 import { explainAnalyzeRefusal } from "../../domain/explainPlan";
 import { migrationTarget } from "../../store/pendingMigrations";
+import { mayModifyDatabase } from "../../domain/sqlStatements";
+import { AUTO_REFRESH_CHOICES_SECONDS, AUTO_REFRESH_WRITE_REFUSAL } from "../../store/slices/autoRefreshSlice";
 
 const MIN_SIZE = { width: 320, height: 160 };
 const MENU_ICON_SIZE = 14;
 const PLAN_REVEAL = { duration: 300, maxZoom: 1, padding: 0.15 };
 const TABLE_DEFINITION_REVEAL = { duration: 300, maxZoom: 1.1, padding: 0.4 };
+const SECONDS_PER_MINUTE = 60;
+
+/** `5 s`, `1 min`. */
+function secondsLabel(seconds: number): string {
+  return seconds < SECONDS_PER_MINUTE ? `${seconds} s` : `${seconds / SECONDS_PER_MINUTE} min`;
+}
 
 type MenuAnchor = { x: number; y: number; kind: "block" | "type" };
 
@@ -87,6 +96,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   );
   const engine = useGraftStore(sqlDialectOf);
   const isRunningBatch = useGraftStore((s) => s.isRunningBatch);
+  const autoRefreshSeconds = useGraftStore((s) => s.autoRefreshSeconds[id]);
   const hasLinksAfter = useGraftStore((s) =>
     s.edges.some((edge) => edge.source === id && edge.data?.kind === "flow"),
   );
@@ -175,6 +185,21 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
     };
   }
 
+  function autoRefreshActions(): MenuAction[] {
+    const refusal = mayModifyDatabase(data.sql) ? AUTO_REFRESH_WRITE_REFUSAL : null;
+    return AUTO_REFRESH_CHOICES_SECONDS.map((seconds) => {
+      const isChosen = autoRefreshSeconds === seconds;
+      return {
+        label: `Refresh every ${secondsLabel(seconds)}`,
+        icon: <RefreshCw size={MENU_ICON_SIZE} />,
+        isChecked: isChosen,
+        hint: refusal ?? (isChosen ? "Click again to stop" : "Re-runs it on its own, for this session"),
+        disabled: refusal !== null,
+        onClick: () => actions().setAutoRefresh(id, isChosen ? null : seconds),
+      };
+    });
+  }
+
   const rollbackAction: MenuAction = {
     label: "Draft rollback",
     icon: <Undo2 size={MENU_ICON_SIZE} />,
@@ -206,6 +231,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
       onClick: () => openPlan(false),
     },
     ...(engine === "postgres" ? [explainAnalyzeAction()] : []),
+    ...(isMigration ? [] : autoRefreshActions()),
     { separator: true },
     {
       label: "Format SQL",
@@ -343,6 +369,16 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
         )}
         {isMigration && <MigrationStateChip state={appliedState} application={data.appliedMigration} />}
         <StatusPill status={data.status} />
+        {autoRefreshSeconds !== undefined && (
+          <button
+            className="auto-refresh-chip nodrag"
+            title={`Refreshing every ${secondsLabel(autoRefreshSeconds)}: click to stop`}
+            onClick={() => actions().setAutoRefresh(id, null)}
+          >
+            <RefreshCw size={10} />
+            {secondsLabel(autoRefreshSeconds)}
+          </button>
+        )}
 
         <div className="block-header__actions nodrag">
           {hasLinksAfter && (

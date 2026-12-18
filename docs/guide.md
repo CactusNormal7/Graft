@@ -225,6 +225,15 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      (×10 ou plus) est surligné en orange, signe de statistiques périmées
      (`ANALYZE` la table). Comme la requête s'exécute vraiment, l'action est
      grisée pour une instruction qui modifie des données.
+   - **Refresh every 5 s / 30 s / 1 min** (menu ⋯, sauf migrations) relance
+     le bloc tout seul, pour surveiller ce qui bouge : sessions actives,
+     verrous, longueur d'une file, retard de réplication. Une pastille bleue
+     *↻ 5 s* dans l'en-tête le rappelle ; un clic dessus (ou sur l'entrée
+     cochée) l'arrête. Réservé au SQL en lecture seule. Le rafraîchissement
+     s'arrête de lui-même si une exécution échoue, si le SQL se met à écrire,
+     ou si le bloc quitte le canvas (supprimé, autre page, autre projet). Il
+     saute un tour tant que le bloc tourne encore ou que la fenêtre est
+     cachée, et ne dure que la session : rouvrir un projet ne lance rien.
 5. **Résultats** : sous l'éditeur, avec trois vues au choix (**Table**, **JSON
    tree** pour les données imbriquées, **Chart**, et **Plan** quand le résultat
    est un plan d'exécution). Les résultats peuvent aussi

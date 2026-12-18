@@ -327,6 +327,7 @@ Graft/
 │   │       ├── executionSlice.ts    # exécution : bloc, chaîne, « jusqu'ici », tout
 │   │       ├── snippetsSlice.ts     # favoris {{nom}}
 │   │       ├── dataTransferSlice.ts # INSERT générés, import .json/.csv/.sql
+│   │       ├── autoRefreshSlice.ts  # relance périodique d'un bloc en lecture seule (session seulement)
 │   │       └── uiSlice.ts           # toasts, palette, réglages, préférences d'affichage
 │   ├── styles/
 │   │   ├── app.css           # point d'entrée : importe les feuilles ci-dessous
@@ -1142,6 +1143,16 @@ rebranche liens et parents, et sélectionne les copies ; `pasteClipboard`
 décale de 40 px par collage successif, ou pose le coin haut-gauche sous le
 pointeur (*Paste here*). Les raccourcis passent par `useCanvasEditShortcuts`
 (keydown hors champ ; une sélection de texte garde ⌘C natif).
+
+**Rafraîchissement automatique (`slices/autoRefreshSlice.ts`)** —
+`setAutoRefresh(id, secondes | null)` garde un `setInterval` par bloc (dans la
+fermeture du slice) et `autoRefreshSeconds` (id → secondes) pour l'interface ;
+rien n'est enregistré dans le `.graft`. Chaque tour relit le bloc : absent du
+canvas → arrêt silencieux ; SQL qui peut écrire (`mayModifyDatabase`) → arrêt
+avec un toast ; bloc `running` / `queued` ou fenêtre cachée → tour sauté ;
+sinon `runBlock`, et un échec arrête aussi. Le premier tour part tout de
+suite. Les exécutions passent par le chemin normal (historique, résultat),
+sans étape d'annulation.
 
 **Annuler sur le canvas (`store/canvasHistory.ts`, `slices/historySlice.ts`)**
 — une souscription du store appelle `trackCanvasChange(scope)` à chaque
