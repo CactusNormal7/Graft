@@ -273,6 +273,7 @@ Graft/
 │   │   ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject
 │   │   ├── orm.ts            # résultat / JSON imbriqué → INSERT multi-tables
 │   │   ├── csvImport.ts      # fichier CSV → INSERT multi-lignes dans une table
+│   │   ├── schemaChangeSql.ts # changements de schéma depuis l'explorateur (colonne, table, index) → SQL de migration par moteur
 │   │   ├── tableSql.ts       # modèles SELECT / INSERT / UPDATE / DELETE / CREATE TABLE d'une table de l'explorateur
 │   │   ├── resultDiff.ts     # écart entre un résultat de référence et le dernier (par clé primaire ou ligne entière)
 │   │   ├── migrationStatus.ts # état d'une migration (pending / applied / edited / applied elsewhere), empreinte du SQL
@@ -1034,6 +1035,19 @@ alors. `checks` vient de
 `pg_get_constraintdef` (PostgreSQL) et de `information_schema.CHECK_CONSTRAINTS`
 joint à `TABLE_CONSTRAINTS` (MySQL 8.0.16+, MariaDB ; un serveur plus ancien
 n'a pas cette table et donne une liste vide plutôt qu'une erreur).
+
+**Changements de schéma (`schemaChangeSql.ts`)** — clic droit sur une table,
+une colonne ou un index de l'explorateur (`ColumnRow`, `IndexRow` dans
+`Sidebar.tsx`). `columnChangeSql(table, colonne, changement, dialecte)`
+(`index`, `rename`, `changeType`, `toggleRequired`, `drop`), `tableChangeSql`
+(`addColumn`, `rename`, `drop`) et `dropIndexSql` rendent `{ title, sql }`,
+ouvert dans un bloc `migration` non exécuté. MySQL passe par `MODIFY COLUMN`,
+qui redéclare toute la colonne : type, `NULL` / `NOT NULL` et `DEFAULT` sont
+repris de `ColumnInfo`. Sur PostgreSQL, `DROP INDEX` reprend le schéma de la
+table, et un index unique rappelle en commentaire le `DROP CONSTRAINT` à
+utiliser si une contrainte le possède. `columnChangeRefusal` (SQLite n'a pas
+d'`ALTER COLUMN`) et `indexDropRefusal` (index de clé primaire) grisent les
+entrées avec leur raison.
 
 **Comparaison de schémas (`schemaCompare.ts`)** — `compareSchemaWith(autre,
 libellé, position)` (projectSlice) rafraîchit le schéma du projet, lit celui de

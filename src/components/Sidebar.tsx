@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { useReactFlow } from "@xyflow/react";
 import {
   ChevronDown,
@@ -20,6 +20,10 @@ import {
   Trash2,
   Zap,
   ScrollText,
+  PencilLine,
+  Plus,
+  Asterisk,
+  Replace,
 } from "lucide-react";
 import {
   describeIndexKind,
@@ -33,7 +37,7 @@ import { isSqlNode } from "../store/canvasModel";
 import { collectTags } from "../domain/blockTags";
 import { activeBlockTag } from "../store/activeBlockTag";
 import { confirmDialog } from "../native";
-import type { BlockType, EnumInfo, RoutineInfo, TableInfo } from "../types";
+import type { BlockType, ColumnInfo, EnumInfo, IndexInfo, RoutineInfo, TableInfo } from "../types";
 import { insertIntoEditor } from "./editorRegistry";
 import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 import { TABLE_STATEMENT_LABEL, type TableStatement } from "../domain/tableSql";
@@ -41,6 +45,16 @@ import { rowEstimateLabel } from "../domain/tableHover";
 import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
 import { useOpenSchemaDump } from "./useOpenSchemaDump";
 import { createEnumSql } from "../domain/schemaDump";
+import {
+  columnChangeRefusal,
+  columnChangeSql,
+  dropIndexSql,
+  indexDropRefusal,
+  tableChangeSql,
+  type ColumnChange,
+  type SchemaChange,
+} from "../domain/schemaChangeSql";
+import { sqlDialectOf } from "../store/projectSnapshot";
 
 const ICON_SIZE = 13;
 
@@ -79,7 +93,7 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
   const Icon = isView ? Eye : Table2;
   const { fitView, screenToFlowPosition } = useReactFlow();
 
-  const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  const { menuPosition, openMenu, closeMenu } = useRowMenu();
 
   // A new node is measured on the next frame.
   const revealNode = (nodeId: string) =>
@@ -94,6 +108,37 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
     const blockId = useGraftStore.getState().addTableStatementBlock(table.name, statement);
     if (blockId) revealNode(blockId);
   };
+
+  /** Open a schema change as a migration block, for the user to review and run. */
+  const openSchemaChange = (change: SchemaChange | null) => {
+    if (!change) return;
+    revealNode(useGraftStore.getState().openSqlBlock({ ...change, blockType: "migration" }));
+  };
+  const dialect = () => sqlDialectOf(useGraftStore.getState());
+
+  const tableChangeActions: MenuAction[] = [
+    ...(isView
+      ? []
+      : [
+          {
+            label: "Add a column…",
+            icon: <Plus size={ICON_SIZE} />,
+            onClick: () => openSchemaChange(tableChangeSql(table, "addColumn", dialect())),
+          },
+          {
+            label: "Rename…",
+            icon: <PencilLine size={ICON_SIZE} />,
+            onClick: () => openSchemaChange(tableChangeSql(table, "rename", dialect())),
+          },
+        ]),
+    {
+      label: isView ? "Drop view" : "Drop table",
+      icon: <Trash2 size={ICON_SIZE} />,
+      danger: true,
+      hint: "Opens the DROP in a migration block: nothing is run",
+      onClick: () => openSchemaChange(tableChangeSql(table, "drop", dialect())),
+    },
+  ];
 
   const templates: TableStatement[] = isView ? ["select"] : ["select", "insert", "update", "delete", "create"];
   const menuActions: MenuAction[] = [
@@ -121,6 +166,8 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
       onClick: () => useGraftStore.getState().setPaletteOpen(true, nameWithinSchema(table)),
     },
     { label: "Draw on the canvas", icon: <SquarePlus size={ICON_SIZE} />, onClick: drawOnCanvas },
+    { separator: true },
+    ...tableChangeActions,
   ];
 
   return (
@@ -129,11 +176,8 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
         className="schema-table__row"
         onClick={onToggle}
         onDoubleClick={() => addSelectBlock(table.name)}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          setMenuPosition({ x: event.clientX, y: event.clientY });
-        }}
-        title={[rowEstimateLabel(table), "Double-click to preview its rows · right-click for SQL templates"]
+        onContextMenu={openMenu}
+        title={[rowEstimateLabel(table), "Double-click to preview its rows · right-click for SQL templates and changes"]
           .filter(Boolean)
           .join(" · ")}
       >
@@ -155,39 +199,17 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
       {isExpanded && (
         <ul className="schema-columns">
           {table.columns.map((column) => (
-            <li
+            <ColumnRow
               key={column.name}
-              className="schema-column"
-              title={
-                focusedBlockId
-                  ? `Double-click to insert ${table.name}.${column.name} in the focused block`
-                  : column.data_type
-              }
-              onDoubleClick={() => focusedBlockId && insertIntoEditor(focusedBlockId, `${table.name}.${column.name}`)}
-            >
-              <span className="schema-column__marker">
-                {column.pk ? (
-                  <KeyRound size={11} className="is-key" />
-                ) : foreignKeyColumns.has(column.name) ? (
-                  <Link size={11} className="is-foreign" />
-                ) : null}
-              </span>
-              <span className="schema-column__name">{column.name}</span>
-              <span className="schema-column__type">{column.data_type.toLowerCase()}</span>
-            </li>
+              table={table}
+              column={column}
+              isForeignKey={foreignKeyColumns.has(column.name)}
+              focusedBlockId={focusedBlockId}
+              onSchemaChange={openSchemaChange}
+            />
           ))}
           {table.indexes?.map((index) => (
-            <li
-              key={index.name}
-              className="schema-column schema-index"
-              title={`${index.name} (${describeIndexKind(index)})`}
-            >
-              <span className="schema-column__marker">
-                <ListTree size={11} />
-              </span>
-              <span className="schema-column__name">{index.columns.join(", ")}</span>
-              <span className="schema-column__type">{describeIndexKind(index)}</span>
-            </li>
+            <IndexRow key={index.name} table={table} index={index} onSchemaChange={openSchemaChange} />
           ))}
           {table.triggers?.map((trigger) => (
             <li
@@ -205,15 +227,118 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
           ))}
         </ul>
       )}
-      {menuPosition && (
-        <ContextMenu
-          x={menuPosition.x}
-          y={menuPosition.y}
-          actions={menuActions}
-          onClose={() => setMenuPosition(null)}
-        />
-      )}
+      {menuPosition && <ContextMenu {...menuPosition} actions={menuActions} onClose={closeMenu} />}
     </div>
+  );
+}
+
+/** Right-click position of a row's context menu, or null while closed. */
+function useRowMenu() {
+  const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  const openMenu = (event: MouseEvent) => {
+    event.preventDefault();
+    setMenuPosition({ x: event.clientX, y: event.clientY });
+  };
+  return { menuPosition, openMenu, closeMenu: () => setMenuPosition(null) };
+}
+
+const COLUMN_CHANGE_LABEL: Record<ColumnChange, (column: ColumnInfo) => string> = {
+  index: () => "Add an index on it",
+  rename: () => "Rename…",
+  changeType: () => "Change type…",
+  toggleRequired: (column) => (column.notnull ? "Make optional (allow NULL)" : "Make required (NOT NULL)"),
+  drop: () => "Drop column",
+};
+const COLUMN_CHANGE_ICON: Record<ColumnChange, ReactNode> = {
+  index: <ListTree size={ICON_SIZE} />,
+  rename: <PencilLine size={ICON_SIZE} />,
+  changeType: <Replace size={ICON_SIZE} />,
+  toggleRequired: <Asterisk size={ICON_SIZE} />,
+  drop: <Trash2 size={ICON_SIZE} />,
+};
+const COLUMN_CHANGES: ColumnChange[] = ["index", "rename", "changeType", "toggleRequired", "drop"];
+const SCHEMA_CHANGE_HINT = "Opens a migration block to review: nothing is run";
+
+interface ColumnRowProps {
+  table: TableInfo;
+  column: ColumnInfo;
+  isForeignKey: boolean;
+  focusedBlockId: string | null;
+  onSchemaChange: (change: SchemaChange | null) => void;
+}
+
+function ColumnRow({ table, column, isForeignKey, focusedBlockId, onSchemaChange }: ColumnRowProps) {
+  const { menuPosition, openMenu, closeMenu } = useRowMenu();
+  const isView = table.kind === "view";
+
+  const changeActions = (): MenuAction[] => {
+    const dialect = sqlDialectOf(useGraftStore.getState());
+    return COLUMN_CHANGES.map((change) => {
+      const refusal = columnChangeRefusal(change, dialect);
+      return {
+        label: COLUMN_CHANGE_LABEL[change](column),
+        icon: COLUMN_CHANGE_ICON[change],
+        hint: refusal ?? SCHEMA_CHANGE_HINT,
+        disabled: refusal !== null,
+        danger: change === "drop",
+        onClick: () => onSchemaChange(columnChangeSql(table, column, change, dialect)),
+      };
+    });
+  };
+
+  return (
+    <li
+      className="schema-column"
+      title={
+        focusedBlockId ? `Double-click to insert ${table.name}.${column.name} in the focused block` : column.data_type
+      }
+      onDoubleClick={() => focusedBlockId && insertIntoEditor(focusedBlockId, `${table.name}.${column.name}`)}
+      onContextMenu={isView ? undefined : openMenu}
+    >
+      <span className="schema-column__marker">
+        {column.pk ? (
+          <KeyRound size={11} className="is-key" />
+        ) : isForeignKey ? (
+          <Link size={11} className="is-foreign" />
+        ) : null}
+      </span>
+      <span className="schema-column__name">{column.name}</span>
+      <span className="schema-column__type">{column.data_type.toLowerCase()}</span>
+      {menuPosition && <ContextMenu {...menuPosition} actions={changeActions()} onClose={closeMenu} />}
+    </li>
+  );
+}
+
+interface IndexRowProps {
+  table: TableInfo;
+  index: IndexInfo;
+  onSchemaChange: (change: SchemaChange | null) => void;
+}
+
+function IndexRow({ table, index, onSchemaChange }: IndexRowProps) {
+  const { menuPosition, openMenu, closeMenu } = useRowMenu();
+  const refusal = indexDropRefusal(index);
+  const dropAction: MenuAction = {
+    label: "Drop index",
+    icon: <Trash2 size={ICON_SIZE} />,
+    hint: refusal ?? SCHEMA_CHANGE_HINT,
+    disabled: refusal !== null,
+    danger: true,
+    onClick: () => onSchemaChange(dropIndexSql(table, index, sqlDialectOf(useGraftStore.getState()))),
+  };
+  return (
+    <li
+      className="schema-column schema-index"
+      title={`${index.name} (${describeIndexKind(index)})`}
+      onContextMenu={openMenu}
+    >
+      <span className="schema-column__marker">
+        <ListTree size={11} />
+      </span>
+      <span className="schema-column__name">{index.columns.join(", ")}</span>
+      <span className="schema-column__type">{describeIndexKind(index)}</span>
+      {menuPosition && <ContextMenu {...menuPosition} actions={[dropAction]} onClose={closeMenu} />}
+    </li>
   );
 }
 

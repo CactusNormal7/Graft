@@ -432,6 +432,15 @@ affiche toute la sidebar.
   Chacun s'ouvre dans un nouveau bloc, sans être exécuté. *Find blocks using
   it* ouvre la palette déjà filtrée sur le nom de la table, pour retrouver
   tous les blocs, de toutes les pages, qui la mentionnent.
+  **Modifier le schéma** depuis l'explorateur : clic droit sur une table →
+  *Add a column…*, *Rename…*, *Drop table* (ou *Drop view*) ; clic droit sur
+  une colonne → *Add an index on it*, *Rename…*, *Change type…*, *Make
+  required / optional*, *Drop column* ; clic droit sur un index → *Drop index*.
+  Chaque action ouvre un bloc **migration** avec le SQL du moteur
+  (`ALTER COLUMN` sur PostgreSQL, `MODIFY COLUMN` qui reprend NULL et DEFAULT
+  sur MySQL) ; les nouveaux noms sont à remplacer (`total_new`, `new_column`).
+  Rien n'est exécuté. SQLite ne sait pas modifier une colonne en place :
+  *Change type* et *Make required* y sont grisés.
 - **Favorites** : les blocs enregistrés comme favoris (voir plus bas).
 - **Blocks** : la liste des blocs de la page. Un clic centre la vue sur le bloc.
   Quand des blocs ont des **tags**, ils s'affichent au-dessus de la liste : un
