@@ -833,6 +833,33 @@ describe("migration files", () => {
   });
 });
 
+describe("migration rollback", () => {
+  it("opens a draft rollback beside the migration, not linked and not run", () => {
+    store.setState({ nodes: [], edges: [] });
+    const migration = store.getState().addBlock("migration", { x: 0, y: 0 });
+    store.getState().renameBlock(migration, "Create users");
+    store.getState().updateSql(migration, "CREATE TABLE users (id int);");
+    const executedBefore = executedSql.length;
+
+    const rollbackId = store.getState().addRollbackBlock(migration)!;
+
+    const rollback = store.getState().nodes.find((node) => node.id === rollbackId)!;
+    expect((rollback.data as { title: string; sql: string }).title).toBe("Rollback · Create users");
+    expect((rollback.data as { sql: string }).sql).toContain("DROP TABLE users;");
+    expect(rollback.position.x).toBeGreaterThan(0);
+    expect(store.getState().edges).toEqual([]);
+    expect(executedSql).toHaveLength(executedBefore);
+  });
+
+  it("opens nothing when no statement can be undone", () => {
+    store.setState({ nodes: [], edges: [] });
+    const migration = store.getState().addBlock("migration", { x: 0, y: 0 });
+    store.getState().updateSql(migration, "UPDATE users SET name = 'x';");
+    expect(store.getState().addRollbackBlock(migration)).toBeNull();
+    expect(store.getState().nodes).toHaveLength(1);
+  });
+});
+
 describe("schema comparison", () => {
   const table = (name: string) => ({ name, kind: "table", columns: [], foreign_keys: [] });
 

@@ -17,6 +17,7 @@ import { orderForExecution, rewireFlowLinksForMerge } from "../../domain/links";
 import { copyNodes, pasteNodes, type CanvasClipboard } from "../canvasClipboard";
 import { recordApplication } from "../../domain/migrationStatus";
 import type { MigrationSource } from "../../domain/migrationFiles";
+import { migrationRollback } from "../../domain/migrationRollback";
 import { showStatementResult } from "../../domain/resultSets";
 import { migrationTarget } from "../pendingMigrations";
 import { ENGINE_LABEL } from "../../domain/connections";
@@ -99,6 +100,10 @@ export interface BlocksSlice {
    *  the first statement and its incoming links, the last new block takes
    *  over its outgoing ones. */
   splitBlockIntoStatements: (id: string) => void;
+  /** A draft rollback of the block's SQL in a new script block beside it,
+   *  not linked and not run; returns its id, or null when nothing could be
+   *  undone from the text. */
+  addRollbackBlock: (id: string) => string | null;
   /** Migration blocks in a new zone, one under the other, chained by
    *  execution links in the given order (not run); returns the zone's id. */
   openMigrationZone: (title: string, migrations: MigrationSource[]) => string;
@@ -157,7 +162,8 @@ const DUPLICATE_OFFSET = 40;
 const PASTE_OFFSET = 40;
 /** Vertical space between the blocks a split stacks under the original. */
 const SPLIT_BLOCK_GAP = 60;
-const PLAN_BLOCK_GAP = 60;
+/** Space between a block and one opened beside it (a plan, a rollback). */
+const SIDE_BLOCK_GAP = 60;
 /** Taller than a default block: the plan tree needs room under the EXPLAIN text. */
 const PLAN_BLOCK_SIZE = { width: BLOCK_SIZE.width, height: 560 };
 
@@ -412,6 +418,27 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         }),
       }),
 
+    addRollbackBlock: (id) => {
+      const nodes = get().nodes;
+      const source = nodes.find((node) => node.id === id);
+      if (!source || !isSqlNode(source)) return null;
+      const rollback = migrationRollback(source.data.title, source.data.sql, sqlDialectOf(get()));
+      if (rollback.reversedCount === 0) {
+        get().notify(
+          "info",
+          "Nothing to roll back automatically.",
+          "Only created or added objects and renames can be undone from the SQL alone.",
+        );
+        return null;
+      }
+      const sourcePosition = absolutePosition(source, nodes);
+      const besideSource = { x: sourcePosition.x + nodeSize(source).width + SIDE_BLOCK_GAP, y: sourcePosition.y };
+      return get().openSqlBlock(
+        { title: `Rollback · ${source.data.title}`, blockType: "script", sql: rollback.sql },
+        findClearSpot(besideSource, BLOCK_SIZE, nodes),
+      );
+    },
+
     explainBlock: (id, isAnalyzed = false) => {
       const nodes = get().nodes;
       const source = nodes.find((node) => node.id === id);
@@ -423,7 +450,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         return null;
       }
       const sourcePosition = absolutePosition(source, nodes);
-      const besideSource = { x: sourcePosition.x + nodeSize(source).width + PLAN_BLOCK_GAP, y: sourcePosition.y };
+      const besideSource = { x: sourcePosition.x + nodeSize(source).width + SIDE_BLOCK_GAP, y: sourcePosition.y };
       const planId = get().openSqlBlock(
         {
           title: `${isAnalyzed ? "Measured plan" : "Plan"} · ${source.data.title}`,

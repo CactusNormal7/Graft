@@ -304,6 +304,7 @@ Graft/
 │   │   ├── schemaDump.ts     # tout le schéma en un script SQL, tables triées par clés étrangères
 │   │   ├── enumCompletion.ts # valeurs d'enum proposées dans `colonne = '…` (PostgreSQL)
 │   │   ├── migrationFiles.ts # blocs migration ↔ fichiers numérotés 001_nom.sql
+│   │   ├── migrationRollback.ts # brouillon de rollback d'une migration (CREATE → DROP, ADD → DROP, renommages inversés)
 │   │   ├── schemaCompare.ts  # écarts entre le schéma du projet et celui d'une autre base (rapport texte)
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
@@ -1075,6 +1076,19 @@ confirmation production. `setMigrationApplied` marque à la main (migration
 passée par un autre outil) ou oublie la marque. Dupliquer, copier ou coller
 un bloc ne reprend pas la marque ; elle fait partie des données vivantes de
 `canvasHistory` (une exécution ne crée pas d'étape d'annulation).
+
+**Brouillon de rollback (`migrationRollback.ts`)** — `migrationRollback(title,
+sql, dialect)` découpe le SQL (`splitStatements`), le parcourt à l'envers et
+défait par expressions régulières ce que le texte seul permet : création de
+table, index (le `DROP INDEX` reprend le schéma de la table sur PostgreSQL,
+nomme la table sur MySQL), vue (pas `CREATE OR REPLACE`, dont l'ancienne
+définition est perdue), trigger (`ON table` sur PostgreSQL), séquence, schéma,
+type, extension, domaine ; `ALTER TABLE` à **une seule** action : `ADD COLUMN`,
+`ADD CONSTRAINT nom`, `RENAME TO`, `RENAME COLUMN`. Les noms sont recopiés tels
+qu'écrits (guillemets compris). Le reste devient un commentaire « To undo by
+hand ». `addRollbackBlock` ouvre le résultat dans un bloc `script` à côté (ni
+lien, ni exécution) ; rien n'est ouvert quand aucune instruction n'a pu être
+défaite.
 
 **Liens conditionnels (`runConditions.ts`)** — `LinkData.condition`
 (`"ifRows"` / `"ifNoRows"`, absent = toujours) n'existe que sur les liens

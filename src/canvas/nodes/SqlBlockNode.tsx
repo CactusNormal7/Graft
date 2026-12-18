@@ -20,6 +20,7 @@ import {
   Square,
   Star,
   Tag,
+  Undo2,
   Trash2,
   WandSparkles,
   Workflow,
@@ -174,6 +175,13 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
     };
   }
 
+  const rollbackAction: MenuAction = {
+    label: "Draft rollback",
+    icon: <Undo2 size={MENU_ICON_SIZE} />,
+    hint: "Undoes created objects, added columns and renames, in a new block to review (nothing is run)",
+    onClick: () => actions().addRollbackBlock(id),
+  };
+
   const blockMenu: MenuAction[] = [
     { label: "Run", icon: <Play size={MENU_ICON_SIZE} />, shortcut: shortcutLabel("Mod+Enter"), onClick: run },
     {
@@ -214,7 +222,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
       hint: "Chained by execution links, so Run chain still runs them in order",
       onClick: () => actions().splitBlockIntoStatements(id),
     },
-    ...(isMigration ? [migrationMarkAction()] : []),
+    ...(isMigration ? [migrationMarkAction(), rollbackAction] : []),
     ...moveToPageActions,
     {
       label: isCollapsed ? "Expand" : "Collapse",

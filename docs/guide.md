@@ -177,6 +177,13 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      palette et le menu Block) les exécute dans l'ordre de *Run all*, en
      s'arrêtant à la première erreur. Ce suivi est enregistré dans le
      `.graft` : c'est la mémoire du projet, pas une table de la base.
+     *Draft rollback* (menu ⋯ d'une migration) ouvre à côté un bloc *script*
+     qui défait la migration, dernière instruction d'abord : `CREATE TABLE` →
+     `DROP TABLE`, index, vues, triggers, séquences, types, `ADD COLUMN` /
+     `ADD CONSTRAINT` → `DROP …`, renommages inversés. Ce que le SQL seul ne
+     permet pas de défaire (données modifiées, `DROP`, changement de type,
+     `CREATE OR REPLACE`) y figure en commentaire *To undo by hand*. Le
+     brouillon n'est ni lié ni exécuté : relisez-le avant de le lancer.
    - **Move to <page>** (quand le projet a plusieurs pages) déplace le bloc, et
      son bloc résultat, vers cette page ; ses liens avec les blocs restés sur
      la page d'origine sont retirés, car un lien relie deux blocs d'une même page.
