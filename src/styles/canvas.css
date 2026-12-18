@@ -474,7 +474,7 @@
 }
 
 .empty-canvas__card {
-  max-width: 420px;
+  max-width: 460px;
   padding: 28px;
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
@@ -508,8 +508,22 @@
 
 .empty-canvas__actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
+}
+
+.empty-canvas__subtitle {
+  margin: 20px 0 10px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.empty-canvas kbd {
+  padding: 0 5px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  font-family: inherit;
 }
 
 /* ---------------------------------------------------------------------------

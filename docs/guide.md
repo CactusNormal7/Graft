@@ -99,6 +99,11 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
   connectée, orange = fichier introuvable ou serveur injoignable),
   **+ Block** (menu des types), **Zone**, **Run all**, bascule des
   **dépendances détectées**, **Import**, recherche (⌘K), **Save**, zoom.
+- **Page vide** : une carte rappelle les gestes de base (double-clic, clic
+  droit, glisser un lien, `?`), propose un bloc *Query*, *Migration* ou
+  *Procedure*, et, quand une base est liée, de **partir de la base** : diagramme
+  du schéma, schéma en SQL (si la base a des tables), zone de diagnostic ou
+  import d'un fichier.
 - **Réglages du projet** (clic sur le nom ou sur la puce) : renommer le projet,
   voir l'état de la base (nombre de tables, ou l'erreur), **revérifier**,
   changer de fichier SQLite, **modifier la connexion serveur** (laisser le mot
