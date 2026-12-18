@@ -816,7 +816,7 @@ describe("migration files", () => {
     expect(files.has("/out/migrations/002_add_orders.sql")).toBe(true);
   });
 
-  it("imports a migrations folder as chained migration blocks, rollbacks left out", async () => {
+  it("imports a migrations folder as chained migration blocks in a zone, rollbacks left out", async () => {
     store.setState({ nodes: [], edges: [] });
     await store.getState().importMigrationFolder();
 
@@ -828,6 +828,8 @@ describe("migration files", () => {
     const [link] = store.getState().edges;
     expect([link.source, link.target, link.data?.kind]).toEqual([blocks[0].id, blocks[1].id, "flow"]);
     expect(blocks[1].position.y).toBeGreaterThan(blocks[0].position.y);
+    const zone = store.getState().nodes.find((node) => node.id === blocks[0].parentId)!;
+    expect((zone.data as { title: string }).title).toBe("Migrations · migrations");
   });
 });
 

@@ -35,8 +35,8 @@ export interface DataTransferSlice {
   /** Write the active page's migration blocks, in execution order, as
    *  numbered `.sql` files into a chosen folder. */
   exportMigrationFiles: () => Promise<void>;
-  /** A migrations folder's `.sql` files as migration blocks chained in the
-   *  order a migration tool applies them (not run). */
+  /** A migrations folder's `.sql` files as migration blocks, in a zone named
+   *  after the folder, chained in the order a migration tool applies them (not run). */
   importMigrationFolder: () => Promise<void>;
 }
 
@@ -217,7 +217,7 @@ export const createDataTransferSlice: SliceCreator<DataTransferSlice> = (_set, g
         get().notify("info", `No migration files in ${basename(directory)}.`);
         return;
       }
-      get().openMigrationChain(migrations);
+      get().openMigrationZone(`Migrations · ${basename(directory)}`, migrations);
       get().notify("success", `Imported ${migrations.length} migration(s) from ${basename(directory)}.`);
     },
 

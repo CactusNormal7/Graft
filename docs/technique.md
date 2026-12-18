@@ -913,8 +913,10 @@ lit un dossier (`pick_import_directory` puis `read_sql_files`) ;
 `migrationsFromFiles` trie par nom (nombres comparés comme des nombres), écarte
 les `*.down.sql` et les fichiers vides, tire le titre du nom (préfixe de
 version retiré) ou de l'en-tête `-- titre` qu'il a lui-même écrit, et
-`openMigrationChain` (blocksSlice) empile les blocs et les chaîne par des liens
-d'exécution, sans rien exécuter.
+`openMigrationZone` (blocksSlice) les range en colonne dans une nouvelle zone
+et les chaîne par des liens d'exécution, sans rien exécuter. La zone est
+dimensionnée par la même grille que la zone de diagnostics
+(`createZoneOfBlocks`).
 
 **Pages en mémoire** — le store garde `pages: Page[]` + `activePageId`, et
 `nodes`/`edges` (top-level) = **copie de travail de la page active** (les

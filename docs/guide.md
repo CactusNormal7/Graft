@@ -557,8 +557,8 @@ par ordre de nom ; un fichier du même nom est remplacé.
 
 À l'inverse, **File → Import Migrations Folder…** amène sur le canvas les
 migrations existantes d'un dépôt : chaque `.sql` du dossier (pas des
-sous-dossiers) devient un bloc **migration**, empilé en colonne et chaîné au
-suivant, dans l'ordre où un outil de migration les applique (`2_…` avant
+sous-dossiers) devient un bloc **migration**, rangé dans une zone
+*Migrations · <dossier>* et chaîné au suivant, dans l'ordre où un outil de migration les applique (`2_…` avant
 `10_…`). Le titre vient du nom (`003_add_orders.sql` → *Add orders*, préfixes
 Flyway `V1__` compris) ; les fichiers de rollback `*.down.sql` et les fichiers
 vides sont ignorés. Rien n'est exécuté : marquez comme appliquées celles que la

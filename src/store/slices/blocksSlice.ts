@@ -99,9 +99,9 @@ export interface BlocksSlice {
    *  the first statement and its incoming links, the last new block takes
    *  over its outgoing ones. */
   splitBlockIntoStatements: (id: string) => void;
-  /** Migration blocks stacked in a column and chained by execution links, in
-   *  the given order (not run); returns their ids. */
-  openMigrationChain: (migrations: MigrationSource[]) => string[];
+  /** Migration blocks in a new zone, one under the other, chained by
+   *  execution links in the given order (not run); returns the zone's id. */
+  openMigrationZone: (title: string, migrations: MigrationSource[]) => string;
   /** The selected SQL blocks become one script, in run order, in the first
    *  of them; links to the outside follow it. */
   mergeSelectedBlocks: () => void;
@@ -156,32 +156,35 @@ const DUPLICATE_OFFSET = 40;
 /** Shift of each successive paste, so copies never hide one another. */
 const PASTE_OFFSET = 40;
 /** Vertical space between the blocks a split stacks under the original. */
-const STACKED_BLOCK_GAP = 60;
+const SPLIT_BLOCK_GAP = 60;
 const PLAN_BLOCK_GAP = 60;
 /** Taller than a default block: the plan tree needs room under the EXPLAIN text. */
 const PLAN_BLOCK_SIZE = { width: BLOCK_SIZE.width, height: 560 };
 
-/** Diagnostics zone layout: blocks in a grid under the zone header. */
+/** Zones filled at once (diagnostics, imported migrations): blocks in a grid
+ *  under the zone header. */
 const DIAGNOSTICS_COLUMNS = 2;
-const DIAGNOSTICS_GAP = 40;
+/** One column: a migration chain reads top to bottom. */
+const MIGRATION_COLUMNS = 1;
+const ZONE_GRID_GAP = 40;
 const ZONE_HEADER_HEIGHT = 36;
 
-/** Position of the `index`-th block inside a diagnostics zone. */
-function diagnosticsBlockOffset(index: number): Position {
-  const column = index % DIAGNOSTICS_COLUMNS;
-  const row = Math.floor(index / DIAGNOSTICS_COLUMNS);
+/** Position of the `index`-th block inside a zone grid of `columns` columns. */
+function zoneGridOffset(index: number, columns: number): Position {
+  const column = index % columns;
+  const row = Math.floor(index / columns);
   return {
-    x: DIAGNOSTICS_GAP + column * (BLOCK_SIZE.width + DIAGNOSTICS_GAP),
-    y: ZONE_HEADER_HEIGHT + DIAGNOSTICS_GAP + row * (BLOCK_SIZE.height + DIAGNOSTICS_GAP),
+    x: ZONE_GRID_GAP + column * (BLOCK_SIZE.width + ZONE_GRID_GAP),
+    y: ZONE_HEADER_HEIGHT + ZONE_GRID_GAP + row * (BLOCK_SIZE.height + ZONE_GRID_GAP),
   };
 }
 
-function diagnosticsZoneSize(blockCount: number): Size {
-  const columns = Math.min(blockCount, DIAGNOSTICS_COLUMNS);
-  const rows = Math.ceil(blockCount / DIAGNOSTICS_COLUMNS);
+function zoneGridSize(blockCount: number, columns: number): Size {
+  const usedColumns = Math.min(blockCount, columns);
+  const rows = Math.ceil(blockCount / columns);
   return {
-    width: DIAGNOSTICS_GAP + columns * (BLOCK_SIZE.width + DIAGNOSTICS_GAP),
-    height: ZONE_HEADER_HEIGHT + DIAGNOSTICS_GAP + rows * (BLOCK_SIZE.height + DIAGNOSTICS_GAP),
+    width: ZONE_GRID_GAP + usedColumns * (BLOCK_SIZE.width + ZONE_GRID_GAP),
+    height: ZONE_HEADER_HEIGHT + ZONE_GRID_GAP + rows * (BLOCK_SIZE.height + ZONE_GRID_GAP),
   };
 }
 
@@ -227,6 +230,35 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
   const placeNewNode = (position: Position | undefined, size: Size) => {
     const nodes = get().nodes;
     return findClearSpot(position ?? gridPosition(nodes.length), size, nodes);
+  };
+
+  /** A new zone sized to hold `blockFields` as blocks in a grid, and those blocks. */
+  const createZoneOfBlocks = (
+    title: string,
+    blockFields: Pick<SqlBlockData, "title" | "blockType" | "sql">[],
+    columns: number,
+    position?: Position,
+  ) => {
+    const size = zoneGridSize(blockFields.length, columns);
+    const groupCount = get().nodes.filter(isGroupNode).length;
+    const zone: GroupNode = {
+      id: createId("group"),
+      type: "group",
+      position: placeNewNode(position, size),
+      width: size.width,
+      height: size.height,
+      data: {
+        title,
+        color: GROUP_COLORS[groupCount % GROUP_COLORS.length],
+        width: size.width,
+        height: size.height,
+      },
+    };
+    const blocks: SqlNode[] = blockFields.map((fields, index) => ({
+      ...createSqlNode(zoneGridOffset(index, columns), fields),
+      parentId: zone.id,
+    }));
+    return { zone, blocks };
   };
 
   const addSqlNode = (node: SqlNode) => {
@@ -418,7 +450,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const { height } = nodeSize(block);
       const newBlocks: SqlNode[] = [];
       for (const [index, sql] of otherStatements.entries()) {
-        const below = { x: block.position.x, y: block.position.y + (index + 1) * (height + STACKED_BLOCK_GAP) };
+        const below = { x: block.position.x, y: block.position.y + (index + 1) * (height + SPLIT_BLOCK_GAP) };
         // Inside a zone, positions are relative to it: stacking is all that fits.
         const position = block.parentId ? below : findClearSpot(below, BLOCK_SIZE, [...get().nodes, ...newBlocks]);
         const fields = { title: `${block.data.title} (${index + 2})`, blockType: block.data.blockType, sql };
@@ -439,19 +471,12 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       });
     },
 
-    openMigrationChain: (migrations) => {
-      const newBlocks: SqlNode[] = [];
-      let position = placeNewNode(undefined, BLOCK_SIZE);
-      for (const { title, sql } of migrations) {
-        position = findClearSpot(position, BLOCK_SIZE, [...get().nodes, ...newBlocks]);
-        newBlocks.push(createSqlNode(position, { title, blockType: "migration", sql }));
-        position = { x: position.x, y: position.y + BLOCK_SIZE.height + STACKED_BLOCK_GAP };
-      }
-      const chainLinks = newBlocks
-        .slice(1)
-        .map((block, index) => createLink("flow", newBlocks[index].id, block.id));
-      set({ nodes: [...get().nodes, ...newBlocks], edges: [...get().edges, ...chainLinks] });
-      return newBlocks.map((block) => block.id);
+    openMigrationZone: (title, migrations) => {
+      const blockFields = migrations.map((migration) => ({ ...migration, blockType: "migration" as const }));
+      const { zone, blocks } = createZoneOfBlocks(title, blockFields, MIGRATION_COLUMNS);
+      const chainLinks = blocks.slice(1).map((block, index) => createLink("flow", blocks[index].id, block.id));
+      set({ nodes: sortGroupsFirst([...get().nodes, zone, ...blocks]), edges: [...get().edges, ...chainLinks] });
+      return zone.id;
     },
 
     mergeSelectedBlocks: () => {
@@ -629,26 +654,9 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         get().notify("info", "Connect the project to a database first.");
         return null;
       }
-      const queries = diagnosticQueries(engine);
-      const size = diagnosticsZoneSize(queries.length);
-      const groupCount = get().nodes.filter(isGroupNode).length;
-      const zone: GroupNode = {
-        id: createId("group"),
-        type: "group",
-        position: placeNewNode(position, size),
-        width: size.width,
-        height: size.height,
-        data: {
-          title: `Diagnostics · ${ENGINE_LABEL[engine]}`,
-          color: GROUP_COLORS[groupCount % GROUP_COLORS.length],
-          width: size.width,
-          height: size.height,
-        },
-      };
-      const blocks = queries.map((query, index) => ({
-        ...createSqlNode(diagnosticsBlockOffset(index), { ...query, blockType: "query" }),
-        parentId: zone.id,
-      }));
+      const queries = diagnosticQueries(engine).map((query) => ({ ...query, blockType: "query" as const }));
+      const title = `Diagnostics · ${ENGINE_LABEL[engine]}`;
+      const { zone, blocks } = createZoneOfBlocks(title, queries, DIAGNOSTICS_COLUMNS, position);
       set({ nodes: sortGroupsFirst([...get().nodes, zone, ...blocks]) });
       return zone.id;
     },
