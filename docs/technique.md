@@ -286,6 +286,7 @@ Graft/
 │   │   ├── nodeArrangement.ts # aligner / répartir une sélection (rectangles absolus → coins)
 │   │   ├── diagnostics.ts    # requêtes de santé DBA par moteur (sessions, verrous, tailles, index, clés, rôles…)
 │   │   ├── rowSql.ts         # SQL des actions par ligne (UPDATE / DELETE / dupliquer / ouvrir)
+│   │   ├── sessionControl.ts # colonnes d'identifiant de session d'un résultat, SQL pour arrêter une session
 │   │   ├── sqlFormat.ts      # quoteIdent / quoteTableName / sqlLiteral (échappement SQL centralisé)
 │   │   ├── sqlErrorLocation.ts # où une erreur SQL se situe dans le bloc (position PG, messages SQLite/MySQL)
 │   │   ├── schemaTree.ts     # regroupement des tables par schéma pour la sidebar
@@ -1217,6 +1218,15 @@ vues système (`pg_stat_activity`, `pg_blocking_pids`, `pg_stat_user_*`,
 `information_schema.processlist` / `innodb_trx`, `sys.*`, `PRAGMA`, `dbstat`
 — activé dans le SQLite embarqué de `libsqlite3-sys`). Vérifiées sur
 PostgreSQL 16, MariaDB 10.11 et SQLite.
+
+**Arrêter une session (`sessionControl.ts`)** — `sessionIdColumns(colonnes,
+dialecte)` repère les identifiants de session : `pid` / `*_pid` sur
+PostgreSQL ; `session_id`, `*_pid`, `processlist_id`, `thread_id` sur MySQL, et
+`id` seulement à côté de `command` et `host` (forme de la processlist). Le
+menu de ligne de `ResultTable` propose une entrée par identifiant entier
+(`sessionIdOf` n'accepte que des chiffres, seule chose qui entre dans le SQL)
+et ouvre `stopSessionSql` dans un bloc `script` : annulation de l'instruction,
+fin de session en commentaire.
 
 **Actions par ligne (`rowSql.ts`)** — les entrées « Edit value / Set NULL /
 Open row / Duplicate row / Delete row » du menu contextuel **génèrent du SQL dans un

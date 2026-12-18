@@ -284,6 +284,14 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      (typiquement un `SELECT * FROM table`). Sinon elles sont grisées et leur
      infobulle dit pourquoi (jointure, clé primaire non sélectionnée, table sans
      clé primaire…).
+
+     **Arrêter une session** (PostgreSQL, MySQL) : sur une ligne qui montre
+     une session (*Running queries*, *Blocked sessions*, *Open transactions*
+     des diagnostics, ou toute requête avec une colonne `pid`, `blocking_pid`,
+     `session_id`…), clic droit → *Stop session 4242 (pid) → new block* ouvre
+     `SELECT pg_cancel_backend(4242);` (ou `KILL QUERY 4242;`). Terminer toute
+     la session (`pg_terminate_backend`, `KILL`) y figure en commentaire, car
+     cela annule aussi sa transaction. Rien n'est exécuté avant votre clic.
 6. **Redimensionner** : approche le curseur d'un bord ou d'un coin du bloc
    sélectionné. La taille est enregistrée dans le `.graft`.
 7. **Supprimer** : **Suppr / Backspace** sur un bloc sélectionné, ou *Delete*

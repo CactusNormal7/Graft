@@ -20,6 +20,7 @@ import {
   type RowSort,
 } from "../../domain/resultRows";
 import { diffResults, summarizeDiff, type ResultDiff } from "../../domain/resultDiff";
+import { sessionIdColumns, sessionIdOf, stopSessionSql } from "../../domain/sessionControl";
 import {
   buildNestedGroups,
   detectNestedShape,
@@ -677,8 +678,26 @@ function cellActions(ctx: CellCtx, env: ActionEnv): MenuAction[] {
   ];
 }
 
+/** One "stop session" entry per session id the row holds (running queries,
+ *  blocked sessions…), opening the statement in a block to review. */
+function stopSessionActions(ctx: RowCtx, env: ActionEnv): MenuAction[] {
+  return sessionIdColumns(ctx.columns, env.dialect).flatMap(({ name, index }) => {
+    const sessionId = sessionIdOf(ctx.row[index]);
+    if (sessionId === null) return [];
+    return [
+      {
+        label: `Stop session ${sessionId} (${name}) → new block`,
+        hint: "Cancels its running statement; ending the whole session is left commented out",
+        danger: true,
+        onClick: () => env.openSql(`Stop session ${sessionId}`, stopSessionSql(sessionId, env.dialect)),
+      },
+    ];
+  });
+}
+
 function rowActions(ctx: RowCtx, env: ActionEnv): MenuAction[] {
   const { row, columns } = ctx;
+  const sessionActions = stopSessionActions(ctx, env);
   return [
     { label: "View row as record…", hint: "One line per column", onClick: () => env.viewRow(ctx) },
     { separator: true },
@@ -706,5 +725,6 @@ function rowActions(ctx: RowCtx, env: ActionEnv): MenuAction[] {
       (t) => ({ title: `Delete row — ${t.table}`, sql: deleteRowSql(t, row, columns) }),
       true,
     ),
+    ...(sessionActions.length > 0 ? [{ separator: true as const }, ...sessionActions] : []),
   ];
 }
