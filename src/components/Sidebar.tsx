@@ -49,6 +49,8 @@ import {
   columnChangeRefusal,
   columnChangeSql,
   dropIndexSql,
+  foreignKeyRefusal,
+  foreignKeySql,
   indexDropRefusal,
   tableChangeSql,
   type ColumnChange,
@@ -256,7 +258,8 @@ const COLUMN_CHANGE_ICON: Record<ColumnChange, ReactNode> = {
   toggleRequired: <Asterisk size={ICON_SIZE} />,
   drop: <Trash2 size={ICON_SIZE} />,
 };
-const COLUMN_CHANGES: ColumnChange[] = ["index", "rename", "changeType", "toggleRequired", "drop"];
+/** Listed after the index and foreign key entries. */
+const EDITING_COLUMN_CHANGES: ColumnChange[] = ["rename", "changeType", "toggleRequired", "drop"];
 const SCHEMA_CHANGE_HINT = "Opens a migration block to review: nothing is run";
 
 interface ColumnRowProps {
@@ -271,20 +274,37 @@ function ColumnRow({ table, column, isForeignKey, focusedBlockId, onSchemaChange
   const { menuPosition, openMenu, closeMenu } = useRowMenu();
   const isView = table.kind === "view";
 
-  const changeActions = (): MenuAction[] => {
+  const foreignKeyAction = (): MenuAction => {
+    const { dbSchema } = useGraftStore.getState();
     const dialect = sqlDialectOf(useGraftStore.getState());
-    return COLUMN_CHANGES.map((change) => {
-      const refusal = columnChangeRefusal(change, dialect);
-      return {
-        label: COLUMN_CHANGE_LABEL[change](column),
-        icon: COLUMN_CHANGE_ICON[change],
-        hint: refusal ?? SCHEMA_CHANGE_HINT,
-        disabled: refusal !== null,
-        danger: change === "drop",
-        onClick: () => onSchemaChange(columnChangeSql(table, column, change, dialect)),
-      };
-    });
+    const refusal = foreignKeyRefusal(table, column, dialect);
+    return {
+      label: "Add a foreign key",
+      icon: <Link size={ICON_SIZE} />,
+      hint: refusal ?? "Points it at the table its name suggests; opens a migration block to review",
+      disabled: refusal !== null,
+      onClick: () => onSchemaChange(foreignKeySql(table, column, dbSchema, dialect)),
+    };
   };
+
+  const columnChangeAction = (change: ColumnChange): MenuAction => {
+    const dialect = sqlDialectOf(useGraftStore.getState());
+    const refusal = columnChangeRefusal(change, dialect);
+    return {
+      label: COLUMN_CHANGE_LABEL[change](column),
+      icon: COLUMN_CHANGE_ICON[change],
+      hint: refusal ?? SCHEMA_CHANGE_HINT,
+      disabled: refusal !== null,
+      danger: change === "drop",
+      onClick: () => onSchemaChange(columnChangeSql(table, column, change, dialect)),
+    };
+  };
+
+  const changeActions = (): MenuAction[] => [
+    columnChangeAction("index"),
+    foreignKeyAction(),
+    ...EDITING_COLUMN_CHANGES.map(columnChangeAction),
+  ];
 
   return (
     <li

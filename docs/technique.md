@@ -1046,9 +1046,13 @@ ouvert dans un bloc `migration` non exécuté. MySQL passe par `MODIFY COLUMN`,
 qui redéclare toute la colonne : type, `NULL` / `NOT NULL` et `DEFAULT` sont
 repris de `ColumnInfo`. Sur PostgreSQL, `DROP INDEX` reprend le schéma de la
 table, et un index unique rappelle en commentaire le `DROP CONSTRAINT` à
-utiliser si une contrainte le possède. `columnChangeRefusal` (SQLite n'a pas
-d'`ALTER COLUMN`) et `indexDropRefusal` (index de clé primaire) grisent les
-entrées avec leur raison.
+utiliser si une contrainte le possède. `foreignKeySql` devine la table visée
+d'après le nom de la colonne (`guessReferencedTable` : suffixe `_id` / `Id` /
+`_fk` retiré, puis singulier, `+s`, `+es`, `y → ies`) et vise sa clé primaire ;
+sans correspondance, un `referenced_table (id)` à remplir. `columnChangeRefusal`
+(SQLite n'a pas d'`ALTER COLUMN`), `foreignKeyRefusal` (colonne déjà liée, ou
+SQLite) et `indexDropRefusal` (index de clé primaire) grisent les entrées avec
+leur raison.
 
 **Comparaison de schémas (`schemaCompare.ts`)** — `compareSchemaWith(autre,
 libellé, position)` (projectSlice) rafraîchit le schéma du projet, lit celui de

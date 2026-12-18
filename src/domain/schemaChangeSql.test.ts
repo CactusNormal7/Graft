@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { ColumnInfo, IndexInfo, TableInfo } from "../types";
-import { columnChangeRefusal, columnChangeSql, dropIndexSql, tableChangeSql } from "./schemaChangeSql";
+import {
+  columnChangeRefusal,
+  columnChangeSql,
+  dropIndexSql,
+  foreignKeyRefusal,
+  foreignKeySql,
+  guessReferencedTable,
+  tableChangeSql,
+} from "./schemaChangeSql";
 
 const total: ColumnInfo = { name: "total", data_type: "numeric(10,2)", notnull: true, pk: false, default: "0" };
 const orders: TableInfo = { name: "app.orders", kind: "table", columns: [total], foreign_keys: [] };
@@ -79,5 +87,42 @@ describe("dropIndexSql", () => {
 
   it("refuses the primary key's index", () => {
     expect(dropIndexSql(orders, index({ primary: true }), "postgres")).toBeNull();
+  });
+});
+
+describe("foreign keys", () => {
+  const id: ColumnInfo = { name: "id", data_type: "integer", notnull: true, pk: true };
+  const customerId: ColumnInfo = { name: "customer_id", data_type: "integer", notnull: true, pk: false };
+  const customers: TableInfo = { name: "app.customers", kind: "table", columns: [id], foreign_keys: [] };
+  const categories: TableInfo = { name: "categories", kind: "table", columns: [id], foreign_keys: [] };
+  const invoices: TableInfo = { name: "app.invoices", kind: "table", columns: [id, customerId], foreign_keys: [] };
+
+  it("guesses the referenced table from the column's name", () => {
+    const schema = [customers, categories, invoices];
+    expect(guessReferencedTable(customerId, schema)).toBe(customers);
+    expect(guessReferencedTable({ ...customerId, name: "categoryId" }, schema)).toBe(categories);
+    expect(guessReferencedTable({ ...customerId, name: "owner_id" }, schema)).toBeNull();
+    expect(guessReferencedTable(id, schema)).toBeNull();
+  });
+
+  it("references the guessed table's primary key", () => {
+    expect(foreignKeySql(invoices, customerId, [customers, invoices], "postgres")).toEqual({
+      title: "Foreign key invoices.customer_id",
+      sql:
+        'ALTER TABLE "app"."invoices" ADD CONSTRAINT "invoices_customer_id_fkey"\n' +
+        '  FOREIGN KEY ("customer_id") REFERENCES "app"."customers" ("id");',
+    });
+  });
+
+  it("leaves a placeholder to fill when nothing matches", () => {
+    const sql = foreignKeySql(invoices, { ...customerId, name: "owner_id" }, [customers], "mysql")?.sql;
+    expect(sql).toContain("-- set the referenced table and column");
+    expect(sql).toContain("REFERENCES `referenced_table` (`id`);");
+  });
+
+  it("refuses a column that already references a table, and SQLite", () => {
+    const linked = { ...invoices, foreign_keys: [{ column: "customer_id", to_table: "customers", to_column: "id" }] };
+    expect(foreignKeyRefusal(linked, customerId, "postgres")).toBe("It already references customers.id.");
+    expect(foreignKeySql(invoices, customerId, [customers], "sqlite")).toBeNull();
   });
 });

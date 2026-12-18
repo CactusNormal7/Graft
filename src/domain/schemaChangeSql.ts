@@ -1,6 +1,7 @@
 /**
- * Schema changes started from the explorer: index a column, rename it,
- * change its type, make it required or optional, drop it; add a column to a
+ * Schema changes started from the explorer: index a column, point it at
+ * another table (foreign key), rename it, change its type, make it required
+ * or optional, drop it; add a column to a
  * table, rename or drop the table; drop an index. Each is a migration for the
  * user to read (and finish: new names are placeholders) before running it.
  * Nothing here runs anything.
@@ -145,4 +146,52 @@ export function dropIndexSql(table: TableInfo, index: IndexInfo, dialect: DbEngi
     return { title, sql: `${constraintHint}\n${statement}` };
   }
   return { title, sql: statement };
+}
+
+const SQLITE_FOREIGN_KEY_REFUSAL = "SQLite can't add a foreign key to an existing table: rebuild the table instead.";
+/** `customer_id`, `customerId`, `customer_fk` → `customer`. */
+const REFERENCE_SUFFIX = /(?:_id|_fk|Id)$/;
+const PLACEHOLDER_TABLE = "referenced_table";
+const PLACEHOLDER_COLUMN = "id";
+
+/** Why a foreign key can't be added from `column`, or null when it can. */
+export function foreignKeyRefusal(table: TableInfo, column: ColumnInfo, dialect: DbEngine): string | null {
+  const existing = table.foreign_keys.find((key) => key.column === column.name);
+  if (existing) return `It already references ${existing.to_table}.${existing.to_column}.`;
+  return dialect === "sqlite" ? SQLITE_FOREIGN_KEY_REFUSAL : null;
+}
+
+/** The table a column most likely points to, from its name: `customer_id`
+ *  → `customer` or `customers`, `category_id` → `categories`. */
+export function guessReferencedTable(column: ColumnInfo, schema: readonly TableInfo[]): TableInfo | null {
+  const stem = column.name.replace(REFERENCE_SUFFIX, "").toLowerCase();
+  if (stem === column.name.toLowerCase()) return null;
+  const candidates = [stem, `${stem}s`, `${stem}es`, stem.replace(/y$/, "ies")];
+  const tables = schema.filter((candidate) => candidate.kind === "table");
+  return tables.find((candidate) => candidates.includes(bareTableName(candidate).toLowerCase())) ?? null;
+}
+
+export function foreignKeySql(
+  table: TableInfo,
+  column: ColumnInfo,
+  schema: readonly TableInfo[],
+  dialect: DbEngine,
+): SchemaChange | null {
+  if (foreignKeyRefusal(table, column, dialect)) return null;
+  const target = guessReferencedTable(column, schema);
+  const targetKey = target?.columns.find((candidate) => candidate.pk);
+  const targetSql = target ? quoteTableName(target.name, dialect) : quoteIdent(PLACEHOLDER_TABLE, dialect);
+  const targetColumnSql = quoteIdent(targetKey?.name ?? PLACEHOLDER_COLUMN, dialect);
+  const constraintName = quoteIdent(
+    `${migrationSlug(bareTableName(table))}_${migrationSlug(column.name)}_fkey`,
+    dialect,
+  );
+  const note = target && targetKey ? "" : "-- set the referenced table and column\n";
+  return {
+    title: `Foreign key ${bareTableName(table)}.${column.name}`,
+    sql:
+      note +
+      `ALTER TABLE ${quoteTableName(table.name, dialect)} ADD CONSTRAINT ${constraintName}\n` +
+      `  FOREIGN KEY (${quoteIdent(column.name, dialect)}) REFERENCES ${targetSql} (${targetColumnSql});`,
+  };
 }
