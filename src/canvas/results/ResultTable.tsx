@@ -11,6 +11,7 @@ import { PlanView } from "./PlanView";
 import { usePlan } from "./usePlan";
 import { copyToClipboard as copy } from "./clipboard";
 import { CellValueModal } from "./CellValueModal";
+import { RowRecordModal } from "./RowRecordModal";
 import { ArrowDown, ArrowUp, Search } from "lucide-react";
 import {
   filterRows,
@@ -22,6 +23,7 @@ import { diffResults, summarizeDiff, type ResultDiff } from "../../domain/result
 import {
   buildNestedGroups,
   detectNestedShape,
+  rowAsJson,
   rowToObject,
   uniqueKey,
   type Cell,
@@ -92,6 +94,8 @@ interface ActionEnv {
   editCell: (ctx: CellCtx) => void;
   /** Show the whole value in a dialog. */
   viewCell: (ctx: CellCtx) => void;
+  /** Show the row as a record, a line per column. */
+  viewRow: (ctx: RowCtx) => void;
 }
 
 /** The result cell being edited, by its place in the displayed rows. */
@@ -136,12 +140,14 @@ export const ResultTable = memo(function ResultTable({
 
   const [editedCell, setEditedCell] = useState<CellCtx | null>(null);
   const [viewedCell, setViewedCell] = useState<CellCtx | null>(null);
+  const [viewedRowIndex, setViewedRowIndex] = useState<number | null>(null);
   const env: ActionEnv = {
     dialect,
     target,
     openSql: (title, sql) => openSqlBlock({ title, sql, blockType: "script" }),
     editCell: setEditedCell,
     viewCell: setViewedCell,
+    viewRow: (ctx) => setViewedRowIndex(ctx.rowIndex),
   };
 
   const submitCellEdit = (text: string) => {
@@ -342,6 +348,14 @@ export const ResultTable = memo(function ResultTable({
       )}
       {viewedCell && (
         <CellValueModal column={viewedCell.col} value={viewedCell.value} onClose={() => setViewedCell(null)} />
+      )}
+      {viewedRowIndex !== null && (
+        <RowRecordModal
+          columns={result.columns}
+          rows={tableRows}
+          initialIndex={viewedRowIndex}
+          onClose={() => setViewedRowIndex(null)}
+        />
       )}
     </div>
   );
@@ -569,10 +583,6 @@ function groupToObject(
 // ============================================================================
 // Cell / row context-menu actions (table view)
 // ============================================================================
-function rowAsJson(row: Cell[], columns: string[]): string {
-  return JSON.stringify(rowToObject(row, columns), null, 2);
-}
-
 function rowAsInsert(row: Cell[], columns: string[], table: string, dialect: DbEngine): string {
   const cols = columns.map((column) => quoteIdent(column, dialect)).join(", ");
   const vals = row.map((value) => sqlLiteral(value, dialect)).join(", ");
@@ -628,6 +638,7 @@ function cellActions(ctx: CellCtx, env: ActionEnv): MenuAction[] {
 
   return [
     { label: "View value…", hint: "The whole value; JSON is pretty-printed", onClick: () => env.viewCell(ctx) },
+    { label: "View row as record…", hint: "One line per column", onClick: () => env.viewRow(ctx) },
     { label: "Copy value", onClick: () => copy(text), disabled: value === null },
     { label: "Copy column name", onClick: () => copy(col) },
     { label: "Copy as JSON", onClick: () => copy(JSON.stringify(value)) },
@@ -669,6 +680,8 @@ function cellActions(ctx: CellCtx, env: ActionEnv): MenuAction[] {
 function rowActions(ctx: RowCtx, env: ActionEnv): MenuAction[] {
   const { row, columns } = ctx;
   return [
+    { label: "View row as record…", hint: "One line per column", onClick: () => env.viewRow(ctx) },
+    { separator: true },
     { label: "Copy row as JSON", onClick: () => copy(rowAsJson(row, columns)) },
     {
       label: "Copy row as INSERT",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildNestedGroups, detectNestedShape, rowToObject } from "./resultShape";
+import { rowAsJson, buildNestedGroups, detectNestedShape, rowToObject } from "./resultShape";
 import type { QueryResult } from "../types";
 
 const join: QueryResult = {
@@ -22,7 +22,15 @@ describe("detectNestedShape", () => {
   });
 
   it("returns null when there is nothing to group", () => {
-    expect(detectNestedShape({ ...join, rows: [[1, "a", 1, "x"], [2, "b", 2, "y"]] })).toBeNull();
+    expect(
+      detectNestedShape({
+        ...join,
+        rows: [
+          [1, "a", 1, "x"],
+          [2, "b", 2, "y"],
+        ],
+      }),
+    ).toBeNull();
   });
 });
 
@@ -42,5 +50,11 @@ describe("rowToObject", () => {
 
   it("is not fooled by inherited property names", () => {
     expect(rowToObject([1], ["constructor"])).toEqual({ constructor: 1 });
+  });
+});
+
+describe("rowAsJson", () => {
+  it("keys a row by column, suffixing a repeated name", () => {
+    expect(JSON.parse(rowAsJson([1, "Ada", 7], ["id", "name", "id"]))).toEqual({ id: 1, name: "Ada", id_2: 7 });
   });
 });

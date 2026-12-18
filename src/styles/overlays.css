@@ -584,3 +584,44 @@
   font-size: var(--text-xs);
   white-space: nowrap;
 }
+
+/* A result row read as a record */
+.row-record {
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) 1fr;
+  max-height: 60vh;
+  margin: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--editor-bg);
+  font-family: var(--font-mono);
+  font-size: var(--mono-size-sm);
+}
+
+.row-record__field {
+  display: contents;
+}
+
+.row-record__column,
+.row-record__value {
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.row-record__column {
+  color: var(--muted);
+}
+
+.row-record__value {
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.row-record__value.is-null {
+  color: var(--muted-2);
+  font-style: italic;
+}

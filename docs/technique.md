@@ -359,7 +359,7 @@ Graft/
 │       ├── EmptyCanvas.tsx   # aide sur une page vide
 │       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, NoteNode, TableNode, BlockConnectors, RunHistoryModal, BlockTagsModal, blockChrome, useEditableTitle
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
-│       └── results/          # ResultTable, CellValueModal (visionneuse de valeur), JsonTreeView, ChartView, PlanView/usePlan, useInnerScroll, clipboard
+│       └── results/          # ResultTable, CellValueModal (visionneuse de valeur), RowRecordModal (ligne en fiche), JsonTreeView, ChartView, PlanView/usePlan, useInnerScroll, clipboard
 └── src-tauri/                # backend Rust (Tauri)
     ├── Cargo.toml            # deps Rust (tauri, sqlx, libsqlite3-sys, tokio, keyring, plugins)
     ├── tauri.conf.json       # config app (fenêtre, bundle, identifier)

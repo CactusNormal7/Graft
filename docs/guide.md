@@ -247,6 +247,10 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    - **Clic droit sur une cellule** → **View value…** ouvre la valeur entière
      dans une fenêtre (texte long replié à la ligne, JSON mis en forme, nombre
      de caractères, bouton *Copy*) : pratique pour une colonne JSON ou JSONB.
+     **View row as record…** (cellule ou numéro de ligne) affiche la ligne en
+     **fiche**, une colonne par ligne, pour lire une table large de haut en bas ;
+     *Previous* / *Next* passent aux lignes voisines, dans l'ordre affiché (tri
+     et filtre compris).
      Le même menu permet aussi de copier la valeur, la ligne (JSON, TSV,
      INSERT), une clause `WHERE`, un modèle `UPDATE`… et des actions qui
      **créent un bloc** pré-rempli : *Edit value → new block* (la cellule

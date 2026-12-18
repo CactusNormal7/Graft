@@ -157,6 +157,11 @@ export function rowToObject(row: Cell[], columns: string[]): Record<string, Cell
   return o;
 }
 
+/** A row as pretty-printed JSON, keyed by column. */
+export function rowAsJson(row: Cell[], columns: string[]): string {
+  return JSON.stringify(rowToObject(row, columns), null, 2);
+}
+
 /** `name`, or the first `name_N` not yet present in `o`. */
 export function uniqueKey(o: object, name: string): string {
   // Own-property check: `in` would also see inherited keys like "constructor".
