@@ -119,7 +119,8 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    le fond** → *New query / migration / …*.
 2. **Écrire du SQL** dans l'éditeur du bloc (coloration et autocomplétion des
    tables et colonnes du schéma, alias compris : `o.` propose les colonnes de
-   `orders o`). Une table qui n'existe ni dans la base ni dans un bloc de la page
+   `orders o` ; sur PostgreSQL, `status = '` ou `status IN ('open', '` propose
+   les valeurs du type énuméré de la colonne). Une table qui n'existe ni dans la base ni dans un bloc de la page
    est **soulignée en orange** dès la frappe (faute de frappe probable), de même
    qu'une colonne qualifiée absente de sa table (`o.totl` pour `orders o`) ; le
    survol dit pourquoi, et rien n'empêche d'exécuter. **Survoler le nom d'une

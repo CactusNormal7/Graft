@@ -23,11 +23,12 @@ import {
 } from "@codemirror/language";
 import type { DbEngine } from "../domain/connections";
 import type { SqlErrorRange } from "../domain/sqlErrorLocation";
-import type { TableInfo, TextRange } from "../types";
+import type { EnumInfo, TableInfo, TextRange } from "../types";
 import { registerEditor, unregisterEditor } from "./editorRegistry";
 import { showSqlError, sqlErrorHighlight } from "./sqlErrorHighlight";
 import { knownTablesFacet, unknownNameHighlight } from "./unknownNameHighlight";
 import { schemaTablesFacet, tableHoverTooltip } from "./tableHoverTooltip";
+import { enumLabelCompletionSource, enumTypesFacet } from "./enumLabelCompletion";
 import { wordAt } from "../domain/tableHover";
 
 const CODEMIRROR_DIALECT = { sqlite: SQLite, postgres: PostgreSQL, mysql: MySQL } as const;
@@ -41,6 +42,8 @@ interface SqlEditorProps {
   engine: DbEngine;
   /** The database's tables, shown when hovering their name. */
   schemaTables: TableInfo[];
+  /** PostgreSQL enum types: their labels complete `column = '…`. */
+  enumTypes: EnumInfo[];
   /** Table names the page knows; others are underlined as unknown. */
   knownTables: ReadonlySet<string>;
   /** Where the last run failed, underlined until the next edit. */
@@ -72,6 +75,7 @@ export function SqlEditor({
   schema,
   engine,
   schemaTables,
+  enumTypes,
   knownTables,
   errorRange = null,
   onChange,
@@ -135,12 +139,14 @@ export function SqlEditor({
             upperCaseKeywords: true,
           }),
           keywordCompletionSource(dialect, true),
+          enumLabelCompletionSource,
         ],
       }),
       sqlErrorHighlight,
       knownTablesFacet.of(knownTables),
       unknownNameHighlight,
       schemaTablesFacet.of(schemaTables),
+      enumTypesFacet.of(enumTypes),
       tableHoverTooltip,
       // Blocks clip their content: tooltips and completions live in <body>.
       tooltips({ parent: document.body }),
@@ -274,7 +280,7 @@ export function SqlEditor({
         { dark: true },
       ),
     ];
-  }, [schema, engine, knownTables, schemaTables]);
+  }, [schema, engine, knownTables, schemaTables, enumTypes]);
 
   // Keep the module-level registry (used by the sidebar and the command
   // palette to insert into the focused block) free of destroyed views.

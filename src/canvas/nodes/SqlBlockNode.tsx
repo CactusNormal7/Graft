@@ -78,6 +78,7 @@ function anchorBelow(event: React.MouseEvent): { x: number; y: number } {
 export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const schema = useGraftStore((s) => s.schema);
   const schemaTables = useGraftStore((s) => s.dbSchema);
+  const enumTypes = useGraftStore((s) => s.dbEnums);
   const knownTablesText = useGraftStore(knownTablesKey);
   const knownTables = useMemo(
     () => new Set(knownTablesText === "" ? [] : knownTablesText.split("\n")),
@@ -397,6 +398,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
             schema={schema}
             engine={engine}
             schemaTables={schemaTables}
+            enumTypes={enumTypes}
             knownTables={knownTables}
             errorRange={data.errorRange}
             onChange={(sql) => actions().updateSql(id, sql)}

@@ -282,6 +282,7 @@ Graft/
 │   │   ├── formatSql.ts      # mise en forme du SQL d'un bloc (sql-formatter, références {{favori}} préservées)
 │   │   ├── schemaDiagram.ts  # diagramme du schéma : liens de clés étrangères et placement en colonnes
 │   │   ├── schemaDump.ts     # tout le schéma en un script SQL, tables triées par clés étrangères
+│   │   ├── enumCompletion.ts # valeurs d'enum proposées dans `colonne = '…` (PostgreSQL)
 │   │   ├── schemaCompare.ts  # écarts entre le schéma du projet et celui d'une autre base (rapport texte)
 │   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
 │   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
@@ -567,7 +568,10 @@ la base.
   syntaxique, **numéros de ligne**, **active line**, **bracket matching** +
   auto-close, indentation à la volée, **autocomplétion** ouverte à la frappe
   (`activateOnTyping: true`, sources combinées `schemaCompletionSource` +
-  `keywordCompletionSource`), **Échap** qui rend la main au canvas en
+  `keywordCompletionSource` + `enumLabelCompletionSource` : dans une chaîne
+  comparée à une colonne de type énuméré — `=`, `<>`, `!=`, `IN (…` — les
+  valeurs du type, via `domain/enumCompletion.ts` et la facette
+  `enumTypesFacet` alimentée par `dbEnums`), **Échap** qui rend la main au canvas en
   sélectionnant le bloc (la liste de complétion garde Échap pour se fermer ;
   `useBlockKeyboardNavigation` écoute ensuite, en phase de capture pour passer
   avant React Flow qui décalerait le nœud, ⌥↑/↓ — `adjacentSqlBlock`, ordre de
