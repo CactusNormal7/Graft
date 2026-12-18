@@ -905,7 +905,9 @@ dans l'ordre de *Run all* (`orderForExecution` sur l'ordre de lecture), avec les
 forme : script `.sql` (notes en commentaires `--`, jamais `/* */` qu'une note
 pourrait fermer ; un titre par bloc avec type et tags) ou document `.md` (une
 section par bloc, clôture de code plus longue que toute suite de backticks du
-SQL). L'écriture passe par `pick_export_file` puis `write_text_file`.
+SQL, puis le résultat affiché du bloc, `displayedResult`, en tableau Markdown
+limité à `MAX_EXPORTED_RESULT_ROWS` lignes, ou ses lignes affectées). L'écriture
+passe par `pick_export_file` puis `write_text_file`.
 
 **Export des migrations en fichiers** — `exportMigrationFiles()` prend les blocs
 `migration` de la page dans le même ordre (`pageBlocksInExecutionOrder`, partagé

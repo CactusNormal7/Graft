@@ -53,7 +53,8 @@ const RESULT_FILE: Record<ResultFormat, ExportFileKind> = {
 const RESULT_FORMAT_LABEL: Record<ResultFormat, string> = { csv: "CSV", json: "JSON", markdown: "a Markdown table" };
 const CHARACTERS_NOT_IN_FILE_NAMES = /[\\/:*?"<>|]/g;
 
-/** The SQL blocks of the active page in execution order, favorites expanded. */
+/** The SQL blocks of the active page in execution order, favorites expanded,
+ *  each with the result it shows. */
 function pageBlocksInExecutionOrder(state: GraftState) {
   const blocksById = new Map(state.nodes.filter(isSqlNode).map((block) => [block.id, block]));
   const readingOrder = sqlBlocksInReadingOrder(state.nodes).map((block) => block.id);
@@ -64,7 +65,8 @@ function pageBlocksInExecutionOrder(state: GraftState) {
   }));
   return orderForExecution(readingOrder, flowLinks).map((id) => {
     const { title, blockType, sql, tags } = blocksById.get(id)!.data;
-    return { title, blockType, tags, sql: expandSnippets(sql, state.snippets) };
+    const result = displayedResult(state.nodes, id)?.result ?? null;
+    return { title, blockType, tags, sql: expandSnippets(sql, state.snippets), result };
   });
 }
 

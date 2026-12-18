@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { exportPage, type ExportedPage } from "./pageExport";
+import { MAX_EXPORTED_RESULT_ROWS, exportPage, type ExportedPage } from "./pageExport";
+import type { QueryResult } from "../types";
 
 const page: ExportedPage = {
   projectName: "billing",
@@ -36,5 +37,27 @@ describe("page export", () => {
     expect(
       exportPage({ ...page, blocks: [{ title: "x", blockType: "query", sql: "SELECT '```'" }] }, "markdown"),
     ).toContain("````sql\nSELECT '```'\n````");
+  });
+
+  it("shows each block's last result under its SQL in Markdown, not in the SQL script", () => {
+    const result: QueryResult = { columns: ["c"], rows: [[1], [null]], rows_affected: 0, elapsed_ms: 1 };
+    const withResult = { ...page, blocks: [{ ...page.blocks[1], result }] };
+    expect(exportPage(withResult, "markdown")).toContain("```\n\n| c |\n| --- |\n| 1 |\n| NULL |");
+    expect(exportPage(withResult, "sql")).not.toContain("| c |");
+  });
+
+  it("caps a long result and says how many rows were left out", () => {
+    const rows = Array.from({ length: MAX_EXPORTED_RESULT_ROWS + 5 }, (_, index) => [index]);
+    const result: QueryResult = { columns: ["n"], rows, rows_affected: 0, elapsed_ms: 1, total_rows: 900 };
+    const markdown = exportPage({ ...page, blocks: [{ ...page.blocks[1], result }] }, "markdown");
+    expect(markdown).toContain(`_${900 - MAX_EXPORTED_RESULT_ROWS} more row(s) not shown._`);
+    expect(markdown).not.toContain(`| ${MAX_EXPORTED_RESULT_ROWS} |`);
+  });
+
+  it("writes the affected rows of a statement without columns", () => {
+    const result: QueryResult = { columns: [], rows: [], rows_affected: 3, elapsed_ms: 1 };
+    expect(exportPage({ ...page, blocks: [{ ...page.blocks[0], result }] }, "markdown")).toContain(
+      "_3 row(s) affected._",
+    );
   });
 });

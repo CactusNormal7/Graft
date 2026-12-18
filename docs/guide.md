@@ -581,7 +581,9 @@ commentaires en tête, puis chaque bloc sous un titre (nom, type, tags), **dans
 l'ordre d'exécution** (les liens d'abord, puis de haut en bas). Les références
 `{{favori}}` sont remplacées par leur SQL. **Export Page as Markdown…** produit
 le même contenu en document (`.md`) avec un bloc de code SQL par bloc, pratique
-pour une revue de code ou un wiki.
+pour une revue de code ou un wiki. Le document reprend aussi le **dernier
+résultat** de chaque bloc exécuté, en tableau (50 lignes au plus, puis le
+nombre de lignes omises) : une page d'audit devient un rapport à partager.
 
 **File → Export Migrations as Files…** (ou la palette) écrit les blocs
 **migration** de la page, dans l'ordre d'exécution, en fichiers numérotés dans

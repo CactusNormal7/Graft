@@ -217,7 +217,7 @@ function usePaletteEntries(): PaletteEntry[] {
         id: "export-page-markdown",
         section: "Commands",
         label: "Export page as Markdown…",
-        detail: "for a review or a wiki",
+        detail: "with the last results, for a review or a wiki",
         icon: <FileText size={ICON_SIZE} />,
         run: () => void actions().exportActivePage("markdown"),
       },
