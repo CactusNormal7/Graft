@@ -98,6 +98,9 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            db::close_ssh_tunnels();
+        }
         // App-level quit (e.g. Cmd+Q on macOS) bypasses the window close event.
         // `code: None` means a user/OS-initiated exit, not `app.exit(code)`.
         if let RunEvent::ExitRequested { api, code: None, .. } = event {

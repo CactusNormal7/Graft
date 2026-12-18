@@ -237,12 +237,17 @@ impl SessionStore {
     }
 }
 
-/// Identifies the database a session is connected to. The password is not
-/// part of it: changing it does not invalidate an authenticated connection.
+/// Identifies the database a session is connected to, and the bastion it is
+/// reached through. The password is not part of it: changing it does not
+/// invalidate an authenticated connection.
 fn session_key(config: &ConnectionConfig) -> String {
     let server_key = |engine: &str, server: &ServerConnection| {
+        let route = match &server.ssh {
+            Some(ssh) => format!("&ssh={}@{}:{}", ssh.user, ssh.host, ssh.port),
+            None => String::new(),
+        };
         format!(
-            "{engine}://{}@{}:{}/{}?ssl={:?}",
+            "{engine}://{}@{}:{}/{}?ssl={:?}{route}",
             server.user, server.host, server.port, server.database, server.ssl_mode
         )
     };
@@ -587,6 +592,7 @@ mod tests {
             user: "me".into(),
             ssl_mode: super::super::SslMode::Prefer,
             credential_id: Some(credential_id.into()),
+            ssh: None,
         };
         assert_eq!(
             session_key(&ConnectionConfig::Postgres(server("a"))),

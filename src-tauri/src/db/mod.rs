@@ -15,6 +15,7 @@ mod postgres;
 mod results;
 mod session;
 mod sqlite;
+mod ssh_tunnel;
 #[cfg(test)]
 mod test_support;
 
@@ -27,6 +28,8 @@ use tauri::State;
 use crate::credentials;
 
 pub use session::SessionStore;
+pub use ssh_tunnel::close_all as close_ssh_tunnels;
+use ssh_tunnel::SshTunnelConfig;
 
 /// Default cap on how many rows are converted to JSON and shipped to the
 /// frontend. The UI paginates anyway, and serializing a very large result over
@@ -71,9 +74,21 @@ pub struct ServerConnection {
     /// Keychain entry holding the password, if one was saved.
     #[serde(default)]
     pub credential_id: Option<String>,
+    /// The bastion to tunnel through when the server is not directly reachable.
+    #[serde(default)]
+    pub ssh: Option<SshTunnelConfig>,
 }
 
 impl ServerConnection {
+    /// Where to open the database connection: the server itself, or the local
+    /// end of its SSH tunnel.
+    async fn endpoint(&self) -> Result<(String, u16), String> {
+        match &self.ssh {
+            Some(ssh) => ssh_tunnel::local_endpoint(ssh, &self.host, self.port).await,
+            None => Ok((self.host.clone(), self.port)),
+        }
+    }
+
     /// The password to connect with: the one typed in a form that is not
     /// saved yet, otherwise the one stored in the keychain.
     fn resolve_password(&self, typed_password: Option<String>) -> Result<Option<String>, String> {
@@ -471,6 +486,7 @@ mod tests {
             user: "me".into(),
             ssl_mode: SslMode::Prefer,
             credential_id: None,
+            ssh: None,
         };
         assert_eq!(
             server

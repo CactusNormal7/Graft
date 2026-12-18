@@ -47,11 +47,31 @@ Windows, Secret Service sous Linux), sous un `credentialId` propre au projet. Le
 webview peut enregistrer ou effacer un mot de passe, mais ne le relit jamais :
 c'est le backend qui le récupère au moment de se connecter.
 
+**Tunnel SSH** (`src-tauri/src/db/ssh_tunnel.rs`) : `ServerConnection.ssh`
+(`{ host, port, user }`, côté TS et Rust, enregistré dans le `.graft` car sans
+secret) fait passer la connexion par un bastion. Plutôt qu'une bibliothèque SSH
+embarquée, le backend lance le **client OpenSSH du système** :
+`ssh -N -L 127.0.0.1:<port libre>:<hôte>:<port> -o BatchMode=yes -o
+ExitOnForwardFailure=yes -o StrictHostKeyChecking=accept-new -o
+ServerAliveInterval=30 user@bastion` (fenêtre console masquée sous Windows par
+`CREATE_NO_WINDOW`). Avantages : clés, agent, `~/.ssh/config` et `known_hosts`
+de l'utilisateur, aucune dépendance ajoutée ; limite : pas de mot de passe SSH
+(mode batch). `ServerConnection::endpoint()` renvoie l'hôte et le port à donner
+à sqlx : le serveur, ou l'extrémité locale du tunnel. Un tunnel par (bastion,
+hôte, port), gardé dans un registre global (`OPEN_TUNNELS`) et réutilisé par la
+session, l'introspection, les tests et l'annulation ; s'il est mort (`try_wait`),
+il est rouvert à la connexion suivante. `RunEvent::Exit` appelle
+`close_ssh_tunnels()`. La clé de session (`session_key`) inclut le bastion, et
+`isSameServerTarget` aussi : une même adresse privée derrière deux bastions,
+ce sont deux serveurs. Tests : `GRAFT_TEST_SSH=user@hôte[:port]` (accès par clé)
+active l'ouverture / réutilisation d'un tunnel et, avec `GRAFT_TEST_POSTGRES`,
+une connexion PostgreSQL à travers lui.
+
 **Connexions enregistrées** (`src/store/savedConnections.ts`) : toute connexion
 serveur qui a fonctionné (introspection réussie, à la création, à l'ouverture
 ou après un changement de connexion) est mémorisée dans `localStorage`
 (`graft.savedConnections`, max 20, la plus récente en tête). Une entrée par
-cible (moteur, hôte sans casse, port, base, utilisateur : `isSameServerTarget`) ;
+cible (moteur, bastion SSH, hôte sans casse, port, base, utilisateur : `isSameServerTarget`) ;
 elle ne porte que le `credentialId`, jamais le mot de passe, et un `name`
 facultatif (`withSavedConnectionName`, conservé quand la connexion resert ; la
 barre d'état le retrouve avec `findSavedConnection`) ainsi qu'un drapeau
@@ -350,6 +370,7 @@ Graft/
         ├── db/
         │   ├── mod.rs        # ConnectionConfig, commandes execute_sql / introspect_schema / test_connection
         │   ├── session.rs    # session partagée par les blocs (SET, transactions, tables temporaires) + tests
+        │   ├── ssh_tunnel.rs # tunnels SSH par le client OpenSSH du système (ssh -N -L), un par bastion et serveur
         │   ├── test_support.rs # lecture des serveurs de test (GRAFT_TEST_POSTGRES / GRAFT_TEST_MYSQL)
         │   ├── results.rs    # agrégation des résultats d'un script, conversion texte → JSON + tests
         │   ├── sqlite.rs     # moteur SQLite (fichier) + tests

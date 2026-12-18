@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { detachCredentialIfRetargeted, isSameServerTarget, type ServerConnection } from "./connections";
+import {
+  describeConnection,
+  detachCredentialIfRetargeted,
+  findMissingServerField,
+  isSameServerTarget,
+  type ServerConnection,
+} from "./connections";
 
 const picked: ServerConnection = {
   engine: "mysql",
@@ -29,5 +35,22 @@ describe("server targets", () => {
 
   it("leaves a connection that was not picked from the list alone", () => {
     expect(detachCredentialIfRetargeted({ ...picked, user: "admin" }, null).credentialId).toBe("graft-shared");
+  });
+});
+
+describe("SSH tunnels", () => {
+  const bastion = { host: "bastion.example", port: 22, user: "deploy" };
+
+  it("treats the same private host behind two bastions as two servers", () => {
+    const tunnelled = { ...picked, ssh: bastion };
+    expect(isSameServerTarget(tunnelled, { ...tunnelled, ssh: { ...bastion, host: "BASTION.example" } })).toBe(true);
+    expect(isSameServerTarget(tunnelled, { ...tunnelled, ssh: { ...bastion, host: "other-vpc" } })).toBe(false);
+    expect(isSameServerTarget(tunnelled, picked)).toBe(false);
+  });
+
+  it("names the bastion and checks its fields", () => {
+    expect(describeConnection({ ...picked, ssh: bastion })).toBe("app@db.internal:3306/shop via bastion.example");
+    expect(findMissingServerField({ ...picked, ssh: { ...bastion, user: " " } })).toBe("Enter the SSH user.");
+    expect(findMissingServerField({ ...picked, ssh: bastion })).toBeNull();
   });
 });

@@ -1,7 +1,14 @@
 import { useState } from "react";
 import { CircleCheck, CircleX, Loader2, PlugZap } from "lucide-react";
 import { testConnection } from "../database";
-import { SSL_MODE_LABEL, findMissingServerField, type ServerConnection, type SslMode } from "../domain/connections";
+import {
+  DEFAULT_SSH_PORT,
+  SSL_MODE_LABEL,
+  findMissingServerField,
+  type ServerConnection,
+  type SshTunnel,
+  type SslMode,
+} from "../domain/connections";
 
 const SSL_MODES = Object.keys(SSL_MODE_LABEL) as SslMode[];
 
@@ -20,8 +27,8 @@ interface ServerConnectionFormProps {
   hasSavedPassword?: boolean;
 }
 
-/** Host, port, database, user, password and TLS of a PostgreSQL / MySQL
- *  server, with a "Test connection" button. */
+/** Host, port, database, user, password, TLS and optional SSH tunnel of a
+ *  PostgreSQL / MySQL server, with a "Test connection" button. */
 export function ServerConnectionForm({
   connection,
   onChange,
@@ -129,6 +136,8 @@ export function ServerConnectionForm({
         <span className="field__hint">The password is stored in your system keychain, never in the project file.</span>
       </div>
 
+      <SshTunnelFields ssh={connection.ssh} onChange={(ssh) => update({ ssh })} />
+
       <div className="server-form__test">
         <button type="button" className="button" disabled={outcome.state === "testing"} onClick={() => void runTest()}>
           {outcome.state === "testing" ? <Loader2 size={14} className="spin" /> : <PlugZap size={14} />}
@@ -145,6 +154,63 @@ export function ServerConnectionForm({
           </span>
         )}
       </div>
+    </div>
+  );
+}
+
+interface SshTunnelFieldsProps {
+  ssh: SshTunnel | undefined;
+  onChange: (ssh: SshTunnel | undefined) => void;
+}
+
+/** "Connect through an SSH bastion": host, port and user of the bastion. */
+function SshTunnelFields({ ssh, onChange }: SshTunnelFieldsProps) {
+  const toggle = (isOn: boolean) => onChange(isOn ? { host: "", port: DEFAULT_SSH_PORT, user: "" } : undefined);
+
+  return (
+    <div className="field">
+      <label className="checkbox">
+        <input type="checkbox" checked={ssh !== undefined} onChange={(event) => toggle(event.target.checked)} />
+        <span>Connect through an SSH bastion</span>
+      </label>
+      {ssh && (
+        <>
+          <div className="server-form__row">
+            <label className="field server-form__host">
+              <span className="field__label">SSH host</span>
+              <input
+                className="input"
+                value={ssh.host}
+                placeholder="bastion.example.com"
+                onChange={(event) => onChange({ ...ssh, host: event.target.value })}
+              />
+            </label>
+            <label className="field server-form__port">
+              <span className="field__label">SSH port</span>
+              <input
+                className="input"
+                inputMode="numeric"
+                value={Number.isNaN(ssh.port) ? "" : String(ssh.port)}
+                onChange={(event) => onChange({ ...ssh, port: Number.parseInt(event.target.value, 10) })}
+              />
+            </label>
+          </div>
+          <label className="field">
+            <span className="field__label">SSH user</span>
+            <input
+              className="input"
+              value={ssh.user}
+              placeholder="deploy"
+              autoComplete="off"
+              onChange={(event) => onChange({ ...ssh, user: event.target.value })}
+            />
+          </label>
+          <span className="field__hint">
+            Uses your system&apos;s ssh with your keys, agent and ~/.ssh/config: no password is asked. Host and port
+            above are then seen from the bastion.
+          </span>
+        </>
+      )}
     </div>
   );
 }

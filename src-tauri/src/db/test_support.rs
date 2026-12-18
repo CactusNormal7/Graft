@@ -17,6 +17,7 @@ pub fn server_from_env(variable: &str) -> Option<(ServerConnection, String)> {
         user: user.into(),
         ssl_mode: SslMode::Prefer,
         credential_id: None,
+        ssh: None,
     };
     Some((server, password.into()))
 }

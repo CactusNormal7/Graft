@@ -20,6 +20,16 @@ export interface SqliteConnection {
   path: string;
 }
 
+/** A bastion host the server is reached through, with the system `ssh`
+ *  client: the user's keys and agent authenticate, never a password. */
+export interface SshTunnel {
+  host: string;
+  port: number;
+  user: string;
+}
+
+export const DEFAULT_SSH_PORT = 22;
+
 export interface ServerConnection {
   engine: ServerEngine;
   host: string;
@@ -29,6 +39,8 @@ export interface ServerConnection {
   sslMode: SslMode;
   /** Keychain entry holding the password, when one was saved. */
   credentialId?: string;
+  /** Set when the server is only reachable through an SSH bastion. */
+  ssh?: SshTunnel;
 }
 
 export type DbConnection = SqliteConnection | ServerConnection;
@@ -66,11 +78,13 @@ export function blankServerConnection(engine: ServerEngine): ServerConnection {
   };
 }
 
-/** Short human label: the file name, or `user@host:port/database`. */
+/** Short human label: the file name, or `user@host:port/database`, with
+ *  ` via bastion` when tunnelled. */
 export function describeConnection(connection: DbConnection | null): string {
   if (!connection) return "No database";
   if (connection.engine === "sqlite") return basename(connection.path);
-  return `${connection.user}@${connection.host}:${connection.port}/${connection.database}`;
+  const target = `${connection.user}@${connection.host}:${connection.port}/${connection.database}`;
+  return connection.ssh ? `${target} via ${connection.ssh.host}` : target;
 }
 
 /** What is missing before a server connection can be tried, or null. */
@@ -81,6 +95,14 @@ export function findMissingServerField(connection: ServerConnection): string | n
   }
   if (!connection.database.trim()) return "Enter the database name.";
   if (!connection.user.trim()) return "Enter the user name.";
+  if (connection.ssh) return findMissingSshField(connection.ssh);
+  return null;
+}
+
+function findMissingSshField(ssh: SshTunnel): string | null {
+  if (!ssh.host.trim()) return "Enter the SSH host.";
+  if (!Number.isInteger(ssh.port) || ssh.port <= 0 || ssh.port > 65535) return "Enter a valid SSH port (1–65535).";
+  if (!ssh.user.trim()) return "Enter the SSH user.";
   return null;
 }
 
@@ -90,10 +112,18 @@ export function connectionFromLegacyFields(dbPath: string | null | undefined): D
   return dbPath ? { engine: "sqlite", path: dbPath } : null;
 }
 
-/** Same server, database and user: the password and TLS setting may differ. */
+/** The bastion's host, compared case-insensitively; "" without a tunnel. */
+function bastionHost(connection: ServerConnection): string {
+  return connection.ssh?.host.trim().toLowerCase() ?? "";
+}
+
+/** Same server, database and user, reached through the same bastion (a
+ *  private address behind two bastions is two servers): the password and TLS
+ *  setting may differ. */
 export function isSameServerTarget(first: ServerConnection, second: ServerConnection): boolean {
   return (
     first.engine === second.engine &&
+    bastionHost(first) === bastionHost(second) &&
     first.host.trim().toLowerCase() === second.host.trim().toLowerCase() &&
     first.port === second.port &&
     first.database.trim() === second.database.trim() &&

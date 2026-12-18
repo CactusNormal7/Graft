@@ -55,6 +55,15 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
     dans le **trousseau du système** (Trousseau macOS, Gestionnaire
     d'identification Windows), jamais dans le fichier `.graft` : tu peux donc
     committer et partager le projet sans risque ;
+  - **Tunnel SSH** : coche *Connect through an SSH bastion* quand le serveur
+    n'est joignable que par un bastion, puis indique l'hôte, le port (22) et
+    l'utilisateur SSH. Graft lance le client `ssh` du système (fourni avec macOS
+    et Windows 10+) avec **tes clés, ton agent et ton `~/.ssh/config`** : aucun
+    mot de passe SSH n'est demandé, il faut donc une clé autorisée sur le
+    bastion. L'hôte et le port du formulaire sont alors vus depuis le bastion
+    (souvent une adresse privée). À la première connexion, la clé du bastion est
+    acceptée et ajoutée à `known_hosts` ; une clé qui change ensuite est
+    refusée. Le tunnel reste ouvert tant que Graft tourne ;
   - **Connexions enregistrées** : chaque connexion serveur qui a fonctionné est
     retenue et proposée en haut du formulaire. Un clic remplit tout, mot de
     passe compris (il reste dans le trousseau, partagé entre les projets) ; la

@@ -26,9 +26,10 @@ pub(super) async fn connect(
     server: &ServerConnection,
     password: Option<&str>,
 ) -> Result<PgConnection, String> {
+    let (host, port) = server.endpoint().await?;
     let mut options = PgConnectOptions::new()
-        .host(&server.host)
-        .port(server.port)
+        .host(&host)
+        .port(port)
         .database(&server.database)
         .username(&server.user)
         .ssl_mode(match server.ssl_mode {
@@ -483,6 +484,7 @@ async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
 /// `GRAFT_TEST_POSTGRES` to `host:port:database:user:password`.
 #[cfg(test)]
 mod tests {
+    use super::super::ssh_tunnel::SshTunnelConfig;
     use super::super::test_support::server_from_env;
     use super::*;
 
@@ -711,5 +713,28 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    /// Runs only with both `GRAFT_TEST_POSTGRES` and `GRAFT_TEST_SSH`
+    /// (`user@host[:port]`, key access): reaches the server through a tunnel.
+    #[tokio::test]
+    async fn connects_through_an_ssh_tunnel() {
+        let Some((mut server, password)) = server_from_env("GRAFT_TEST_POSTGRES") else {
+            return;
+        };
+        let Ok(ssh_target) = std::env::var("GRAFT_TEST_SSH") else {
+            return;
+        };
+        let (user, address) = ssh_target.split_once('@').unwrap();
+        let (host, port) = address.split_once(':').unwrap_or((address, "22"));
+        server.ssh = Some(SshTunnelConfig {
+            host: host.into(),
+            port: port.parse().unwrap(),
+            user: user.into(),
+        });
+        let version = server_version(&server, Some(password.as_str()))
+            .await
+            .unwrap();
+        assert!(version.starts_with("PostgreSQL"), "{version}");
     }
 }

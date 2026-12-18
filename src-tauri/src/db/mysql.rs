@@ -26,9 +26,10 @@ pub(super) async fn connect(
     server: &ServerConnection,
     password: Option<&str>,
 ) -> Result<MySqlConnection, String> {
+    let (host, port) = server.endpoint().await?;
     let mut options = MySqlConnectOptions::new()
-        .host(&server.host)
-        .port(server.port)
+        .host(&host)
+        .port(port)
         .database(&server.database)
         .username(&server.user)
         .ssl_mode(match server.ssl_mode {
