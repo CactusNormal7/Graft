@@ -1,0 +1,63 @@
+/**
+ * Calls to the database backend (`src-tauri/src/db` and
+ * `src-tauri/src/credentials.rs`). Passwords go to the OS keychain and are
+ * never read back by the webview: the backend looks them up when it connects.
+ */
+import { invoke } from "@tauri-apps/api/core";
+import type { DbConnection } from "./domain/connections";
+import type { DatabaseIntrospection, QueryResult } from "./types";
+import { withStatementResults, type BackendQueryResult } from "./domain/resultSets";
+
+/** Rejects with a `SqlError` (see `readSqlError`). */
+export const executeSql = async (connection: DbConnection, sql: string, maxRows: number): Promise<QueryResult> =>
+  withStatementResults(await invoke<BackendQueryResult>("execute_sql", { connection, sql, maxRows }));
+
+/** A failed run: the engine's message and, on PostgreSQL, the 0-based
+ *  character position of the problem in the submitted SQL. */
+export interface SqlError {
+  message: string;
+  position: number | null;
+}
+
+/** Normalize what `executeSql` rejected with. */
+export function readSqlError(error: unknown): SqlError {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const { message, position } = error as { message: unknown; position?: unknown };
+    return { message: String(message), position: typeof position === "number" ? position : null };
+  }
+  return { message: String(error), position: null };
+}
+
+/** Interrupt the statement running on the session. Resolves to false when
+ *  the engine cannot (SQLite) or nothing runs. */
+export const cancelQuery = () => invoke<boolean>("cancel_query");
+
+/** Close the session shared by the blocks: temporary tables, settings and
+ *  an open transaction (rolled back) are discarded. */
+export const resetSession = () => invoke<void>("reset_session");
+
+/** Whether the session is inside a transaction; null when the engine cannot
+ *  tell (MySQL, unlike MariaDB). */
+export const transactionState = () => invoke<boolean | null>("transaction_state");
+
+export const introspectSchema = (connection: DbConnection) =>
+  invoke<DatabaseIntrospection>("introspect_schema", { connection });
+
+/** Resolves to the server version (e.g. "PostgreSQL 16.4"); rejects with the
+ *  connection error. `password` is the one typed in a form, if any. */
+export const testConnection = (connection: DbConnection, password: string | null) =>
+  invoke<string>("test_connection", { connection, password });
+
+export const savePassword = (credentialId: string, password: string) =>
+  invoke<void>("save_password", { credentialId, password });
+
+export const deletePassword = (credentialId: string) =>
+  invoke<void>("delete_password", { credentialId });
+
+export const hasPassword = (credentialId: string) =>
+  invoke<boolean>("has_password", { credentialId });
+
+/** A keychain entry name that no other project will reuse. */
+export function newCredentialId(): string {
+  return `graft-${crypto.randomUUID()}`;
+}

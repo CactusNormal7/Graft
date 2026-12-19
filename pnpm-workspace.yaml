@@ -1,2 +1,5 @@
 allowBuilds:
   esbuild: true
+# Never loaded: Graft runs sql-language-server in a Web Worker with the schema as JSON.
+ignoredBuiltDependencies:
+  - sqlite3

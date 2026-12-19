@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useGraftStore } from "../store/useGraftStore";
-import { BlockContextMenu, type MenuAction } from "../canvas/BlockContextMenu";
+import { Plus } from "lucide-react";
+import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 
 /**
  * Excel-like sheet tabs at the bottom of the canvas. Each tab is a page with
  * its own nodes/edges. Click to switch, double-click to rename, right-click for
- * a menu (rename / delete), and "+" adds a page.
+ * a menu (rename / duplicate / delete), and "+" adds a page.
  */
 export function PageTabs() {
   const pages = useGraftStore((s) => s.pages);
@@ -14,6 +15,7 @@ export function PageTabs() {
   const addPage = useGraftStore((s) => s.addPage);
   const renamePage = useGraftStore((s) => s.renamePage);
   const deletePage = useGraftStore((s) => s.deletePage);
+  const duplicatePage = useGraftStore((s) => s.duplicatePage);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -37,6 +39,7 @@ export function PageTabs() {
       y: e.clientY,
       actions: [
         { label: "Rename", onClick: () => startRename(id, name) },
+        { label: "Duplicate", onClick: () => duplicatePage(id) },
         {
           label: "Delete page",
           onClick: () => deletePage(id),
@@ -78,11 +81,11 @@ export function PageTabs() {
         );
       })}
       <button className="page-tabs__add" onClick={addPage} title="Add page">
-        +
+        <Plus size={14} />
       </button>
 
       {menu && (
-        <BlockContextMenu
+        <ContextMenu
           x={menu.x}
           y={menu.y}
           actions={menu.actions}

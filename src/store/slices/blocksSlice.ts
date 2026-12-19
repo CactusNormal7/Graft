@@ -1,0 +1,739 @@
+/**
+ * Canvas nodes: SQL blocks, their companion result blocks, and group
+ * containers. Everything that adds, edits, moves or removes a node.
+ */
+import { applyNodeChanges, type NodeChange } from "@xyflow/react";
+import { quoteTableName } from "../../domain/sqlFormat";
+import { canDrawPlan, explainAnalyzeRefusal, explainStatement } from "../../domain/explainPlan";
+import { formatSqlText } from "../../domain/formatSql";
+import { TABLE_STATEMENT_LABEL, tableStatementSql, type TableStatement } from "../../domain/tableSql";
+import { schemaDumpSql } from "../../domain/schemaDump";
+import { replaceInEditor } from "../../components/editorRegistry";
+import { TABLE_NODE_WIDTH, estimatedTableHeight } from "../../domain/schemaDiagram";
+import { diagnosticQueries } from "../../domain/diagnostics";
+import { arrangeBoxes, type Arrangement } from "../../domain/nodeArrangement";
+import { splitScript } from "../../domain/scriptSplit";
+import { orderForExecution, rewireFlowLinksForMerge } from "../../domain/links";
+import { copyNodes, pasteNodes, type CanvasClipboard } from "../canvasClipboard";
+import { recordApplication } from "../../domain/migrationStatus";
+import type { MigrationSource } from "../../domain/migrationFiles";
+import { migrationRollback } from "../../domain/migrationRollback";
+import { showStatementResult } from "../../domain/resultSets";
+import { migrationTarget } from "../pendingMigrations";
+import { ENGINE_LABEL } from "../../domain/connections";
+import { sqlDialectOf } from "../projectSnapshot";
+import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
+import type { SliceCreator } from "../graftState";
+import {
+  BLOCK_SIZE,
+  DEFAULT_SQL,
+  absolutePosition,
+  nodeSize,
+  type Size,
+  GROUP_COLORS,
+  GROUP_SIZE,
+  NOTE_SIZE,
+  noteSizeForText,
+  createId,
+  createLink,
+  createSqlNode,
+  displayedResult,
+  findClearSpot,
+  gridPosition,
+  isGroupNode,
+  isResultNode,
+  isSqlNode,
+  isTableNode,
+  patchNodeData,
+  sortGroupsFirst,
+  sqlBlocksInReadingOrder,
+  type AnyNode,
+  type GroupNode,
+  type NoteNode,
+  type TableNode,
+  type SqlNode,
+} from "../canvasModel";
+
+type Position = { x: number; y: number };
+
+export interface BlocksSlice {
+  /** Nodes of the active page (see `pagesSlice`). */
+  nodes: AnyNode[];
+  /** Block whose editor last had focus: where sidebar clicks insert text. */
+  focusedBlockId: string | null;
+
+  onNodesChange: (changes: NodeChange<AnyNode>[]) => void;
+  /** Add a SQL block at `position` (or the next free grid spot); returns its id. */
+  addBlock: (blockType: BlockType, position?: Position) => string;
+  /** Add a block with prepared SQL (generated scripts, snippets…); returns its id. */
+  openSqlBlock: (fields: Pick<SqlBlockData, "title" | "blockType" | "sql">, position?: Position) => string;
+  /** `SELECT * FROM table LIMIT 100`, run immediately. */
+  addSelectBlock: (table: string) => void;
+  /** A SELECT, INSERT, UPDATE, DELETE or CREATE TABLE template for a schema
+   *  table, opened in a new block (not run); returns its id. */
+  addTableStatementBlock: (table: string, statement: TableStatement) => string | null;
+  /** The whole schema rebuilt as SQL, opened in a script block (not run);
+   *  returns its id, or null without a schema. */
+  addSchemaDumpBlock: () => string | null;
+  updateSql: (id: string, sql: string) => void;
+  renameBlock: (id: string, title: string) => void;
+  setBlockType: (id: string, blockType: BlockType) => void;
+  setBlockTags: (id: string, tags: string[]) => void;
+  /** Pretty-print the block's SQL in its database's dialect (undoable in the editor). */
+  formatBlockSql: (id: string) => void;
+  setResultView: (id: string, view: ResultView) => void;
+  /** Show another statement's result set, in the block or result block holding the result. */
+  showStatementResult: (id: string, index: number) => void;
+  /** Keep the block's displayed result to compare the next runs with
+   *  (true), or forget it (false); kept for the session only. */
+  setResultBaseline: (id: string, isKept: boolean) => void;
+  /** Mark a migration applied to the project's database as it is now (run
+   *  by another tool), or forget that it was. */
+  setMigrationApplied: (id: string, isApplied: boolean) => void;
+  setChartConfig: (id: string, config: ChartConfig) => void;
+  /** Route the block's result to a separate, linked result block. */
+  setResultInSeparateBlock: (id: string, isSeparate: boolean) => void;
+  resizeNode: (id: string, width: number, height: number) => void;
+  toggleCollapse: (id: string) => void;
+  duplicateBlock: (id: string) => void;
+  /** One block per statement, chained by execution links: the block keeps
+   *  the first statement and its incoming links, the last new block takes
+   *  over its outgoing ones. */
+  splitBlockIntoStatements: (id: string) => void;
+  /** A draft rollback of the block's SQL in a new script block beside it,
+   *  not linked and not run; returns its id, or null when nothing could be
+   *  undone from the text. */
+  addRollbackBlock: (id: string) => string | null;
+  /** Migration blocks in a new zone, one under the other, chained by
+   *  execution links in the given order (not run); returns the zone's id. */
+  openMigrationZone: (title: string, migrations: MigrationSource[]) => string;
+  /** The selected SQL blocks become one script, in run order, in the first
+   *  of them; links to the outside follow it. */
+  mergeSelectedBlocks: () => void;
+  /** Open the block's query plan in a new block beside it and run it.
+   *  EXPLAIN only plans: the block's statement is not executed, unless
+   *  `isAnalyzed` asks to measure it (PostgreSQL, reads only). */
+  explainBlock: (id: string, isAnalyzed?: boolean) => string | null;
+  /** Remove nodes with their cascades: a SQL block takes its result block
+   *  along, a group releases its children, links to removed nodes vanish. */
+  deleteNodes: (ids: string[]) => void;
+  setFocusedBlock: (id: string | null) => void;
+  /** Nodes copied for pasting on any page or project of the session. */
+  canvasClipboard: CanvasClipboard | null;
+  /** Copy the selection (its SQL also goes to the system clipboard). */
+  copySelection: () => void;
+  cutSelection: () => void;
+  /** Paste the copied nodes on the active page, selected: with their top-left
+   *  corner at `position`, or shifted a bit from where they were copied. */
+  pasteClipboard: (position?: Position) => void;
+  /** Line up or spread the selected nodes (two or more). */
+  arrangeSelectedNodes: (arrangement: Arrangement) => void;
+  /** Select this node alone, as a click on it would, and make it the focused block. */
+  selectOnlyBlock: (id: string) => void;
+
+  addGroup: (position?: Position) => void;
+  /** A zone of ready-made health checks for the project's engine (running
+   *  queries, locks, sizes, unused indexes…), not run; returns its id. */
+  addDiagnosticsZone: (position?: Position) => string | null;
+  /** Draw a table of the database on the page (once: an existing one is returned). */
+  addTableNode: (table: string, position?: Position) => string;
+  /** A free-text note on the canvas, to explain the blocks around it. */
+  /** A note at `position`; with `text`, sized to show it. Returns its id. */
+  addNote: (position?: Position, text?: string) => string;
+  updateNoteText: (id: string, text: string) => void;
+  renameGroup: (id: string, title: string) => void;
+  setGroupColor: (id: string, color: string) => void;
+  /** Attach a block to a group (or detach it with `parentId` null). */
+  reparentNode: (id: string, parentId: string | null, position: Position) => void;
+}
+
+const SELECT_PREVIEW_LIMIT = 100;
+const SCHEMA_DUMP_TITLE = "Schema as SQL";
+
+const TABLE_STATEMENT_BLOCK_TYPE: Record<TableStatement, BlockType> = {
+  select: "query",
+  insert: "script",
+  update: "script",
+  delete: "script",
+  create: "migration",
+};
+const DUPLICATE_OFFSET = 40;
+/** Shift of each successive paste, so copies never hide one another. */
+const PASTE_OFFSET = 40;
+/** Vertical space between the blocks a split stacks under the original. */
+const SPLIT_BLOCK_GAP = 60;
+/** Space between a block and one opened beside it (a plan, a rollback). */
+const SIDE_BLOCK_GAP = 60;
+/** Taller than a default block: the plan tree needs room under the EXPLAIN text. */
+const PLAN_BLOCK_SIZE = { width: BLOCK_SIZE.width, height: 560 };
+
+/** Zones filled at once (diagnostics, imported migrations): blocks in a grid
+ *  under the zone header. */
+const DIAGNOSTICS_COLUMNS = 2;
+/** One column: a migration chain reads top to bottom. */
+const MIGRATION_COLUMNS = 1;
+const ZONE_GRID_GAP = 40;
+const ZONE_HEADER_HEIGHT = 36;
+
+/** Position of the `index`-th block inside a zone grid of `columns` columns. */
+function zoneGridOffset(index: number, columns: number): Position {
+  const column = index % columns;
+  const row = Math.floor(index / columns);
+  return {
+    x: ZONE_GRID_GAP + column * (BLOCK_SIZE.width + ZONE_GRID_GAP),
+    y: ZONE_HEADER_HEIGHT + ZONE_GRID_GAP + row * (BLOCK_SIZE.height + ZONE_GRID_GAP),
+  };
+}
+
+function zoneGridSize(blockCount: number, columns: number): Size {
+  const usedColumns = Math.min(blockCount, columns);
+  const rows = Math.ceil(blockCount / columns);
+  return {
+    width: ZONE_GRID_GAP + usedColumns * (BLOCK_SIZE.width + ZONE_GRID_GAP),
+    height: ZONE_HEADER_HEIGHT + ZONE_GRID_GAP + rows * (BLOCK_SIZE.height + ZONE_GRID_GAP),
+  };
+}
+
+/** Scripts joined into one block must not run into each other. A `;` after
+ *  a trailing line comment would be commented out: it goes on its own line. */
+function withFinalSemicolon(sql: string): string {
+  const trimmed = sql.trimEnd();
+  const code = trimmed.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\n]*/g, "").trimEnd();
+  if (code === "" || code.endsWith(";")) return trimmed;
+  const lastLine = trimmed.slice(trimmed.lastIndexOf("\n") + 1);
+  return lastLine.includes("--") ? `${trimmed}\n;` : `${trimmed};`;
+}
+
+/** How far pasted nodes move from where they were copied. */
+function pasteOffset(clipboard: CanvasClipboard, position: Position | undefined, pasteCount: number): Position {
+  if (!position) return { x: PASTE_OFFSET * pasteCount, y: PASTE_OFFSET * pasteCount };
+  const topLevel = clipboard.nodes.filter((node) => !node.parentId);
+  const left = Math.min(...topLevel.map((node) => node.position.x));
+  const top = Math.min(...topLevel.map((node) => node.position.y));
+  return { x: position.x - left, y: position.y - top };
+}
+
+function capitalize(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+/** Children of a removed group keep their place on the canvas. */
+function releaseChildren(nodes: AnyNode[], group: AnyNode): AnyNode[] {
+  return nodes.map((node) =>
+    node.parentId === group.id
+      ? ({
+          ...node,
+          parentId: undefined,
+          position: { x: node.position.x + group.position.x, y: node.position.y + group.position.y },
+        } as AnyNode)
+      : node,
+  );
+}
+
+export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
+  /** Where a new node of `size` goes: `position`, or the next grid spot,
+   *  moved down past any node it would cover. */
+  const placeNewNode = (position: Position | undefined, size: Size) => {
+    const nodes = get().nodes;
+    return findClearSpot(position ?? gridPosition(nodes.length), size, nodes);
+  };
+
+  /** A new zone sized to hold `blockFields` as blocks in a grid, and those blocks. */
+  const createZoneOfBlocks = (
+    title: string,
+    blockFields: Pick<SqlBlockData, "title" | "blockType" | "sql">[],
+    columns: number,
+    position?: Position,
+  ) => {
+    const size = zoneGridSize(blockFields.length, columns);
+    const groupCount = get().nodes.filter(isGroupNode).length;
+    const zone: GroupNode = {
+      id: createId("group"),
+      type: "group",
+      position: placeNewNode(position, size),
+      width: size.width,
+      height: size.height,
+      data: {
+        title,
+        color: GROUP_COLORS[groupCount % GROUP_COLORS.length],
+        width: size.width,
+        height: size.height,
+      },
+    };
+    const blocks: SqlNode[] = blockFields.map((fields, index) => ({
+      ...createSqlNode(zoneGridOffset(index, columns), fields),
+      parentId: zone.id,
+    }));
+    return { zone, blocks };
+  };
+
+  const addSqlNode = (node: SqlNode) => {
+    set({ nodes: [...get().nodes, node], focusedBlockId: node.id });
+    return node.id;
+  };
+
+  /** Pastes of the current clipboard, each one shifted a bit further. */
+  let pasteCount = 0;
+
+  return {
+    nodes: [],
+    focusedBlockId: null,
+    canvasClipboard: null,
+
+    onNodesChange: (changes) => set({ nodes: applyNodeChanges(changes, get().nodes) }),
+
+    addBlock: (blockType, position) => {
+      const blockCount = get().nodes.filter(isSqlNode).length;
+      return addSqlNode(
+        createSqlNode(placeNewNode(position, BLOCK_SIZE), {
+          title: `${capitalize(blockType)} ${blockCount + 1}`,
+          blockType,
+          sql: DEFAULT_SQL[blockType],
+        }),
+      );
+    },
+
+    openSqlBlock: (fields, position) => addSqlNode(createSqlNode(placeNewNode(position, BLOCK_SIZE), fields)),
+
+    addSelectBlock: (table) => {
+      const id = get().openSqlBlock({
+        title: table,
+        blockType: "query",
+        sql: `SELECT * FROM ${quoteTableName(table, sqlDialectOf(get()))} LIMIT ${SELECT_PREVIEW_LIMIT};`,
+      });
+      void get().runBlock(id);
+    },
+
+    addTableStatementBlock: (tableName, statement) => {
+      const table = get().dbSchema.find((candidate) => candidate.name === tableName);
+      if (!table) return null;
+      return get().openSqlBlock({
+        title: `${TABLE_STATEMENT_LABEL[statement]} ${tableName}`,
+        blockType: TABLE_STATEMENT_BLOCK_TYPE[statement],
+        sql: tableStatementSql(table, statement, sqlDialectOf(get())),
+      });
+    },
+
+    addSchemaDumpBlock: () => {
+      const { dbSchema } = get();
+      if (dbSchema.length === 0) return null;
+      return get().openSqlBlock({
+        title: SCHEMA_DUMP_TITLE,
+        blockType: "script",
+        sql: schemaDumpSql(dbSchema, sqlDialectOf(get()), get().dbEnums),
+      });
+    },
+
+    updateSql: (id, sql) => set({ nodes: patchNodeData(get().nodes, id, { sql }) }),
+
+    formatBlockSql: (id) => {
+      const block = get().nodes.find((node) => node.id === id);
+      if (!block || !isSqlNode(block)) return;
+      try {
+        const formatted = formatSqlText(block.data.sql, sqlDialectOf(get()));
+        if (formatted === block.data.sql) return;
+        // Through the editor, so Undo brings the original back; the editor reports the change.
+        const isInEditor = replaceInEditor(id, formatted);
+        if (!isInEditor) get().updateSql(id, formatted);
+      } catch (error) {
+        get().notify("error", "Could not format this SQL.", error instanceof Error ? error.message : String(error));
+      }
+    },
+
+    setResultBaseline: (id, isKept) => {
+      const block = get().nodes.find((node) => node.id === id);
+      if (!block || !isSqlNode(block)) return;
+      const baseline = isKept ? (displayedResult(get().nodes, id)?.result ?? undefined) : undefined;
+      set({ nodes: patchNodeData(get().nodes, id, { baseline }) });
+    },
+
+    setMigrationApplied: (id, isApplied) => {
+      const block = get().nodes.find((node) => node.id === id);
+      if (!block || !isSqlNode(block)) return;
+      const appliedMigration = isApplied
+        ? recordApplication(block.data.sql, migrationTarget(get().connection), new Date())
+        : undefined;
+      set({ nodes: patchNodeData(get().nodes, id, { appliedMigration }) });
+    },
+
+    setBlockTags: (id, tags) =>
+      // An untagged block keeps no empty list in the project file.
+      set({ nodes: patchNodeData(get().nodes, id, { tags: tags.length > 0 ? tags : undefined }) }),
+
+    renameBlock: (id, title) => {
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      let nodes = patchNodeData(get().nodes, id, { title: trimmed });
+      const block = nodes.find((node) => node.id === id);
+      if (block && isSqlNode(block) && block.data.linkedResultId) {
+        nodes = patchNodeData(nodes, block.data.linkedResultId, { sourceTitle: trimmed });
+      }
+      set({ nodes });
+    },
+
+    setBlockType: (id, blockType) => set({ nodes: patchNodeData(get().nodes, id, { blockType }) }),
+
+    setResultView: (id, view) => set({ nodes: patchNodeData(get().nodes, id, { resultView: view }) }),
+
+    showStatementResult: (id, index) => {
+      const holder = get().nodes.find((node) => node.id === id);
+      const result = holder && (isSqlNode(holder) || isResultNode(holder)) ? holder.data.result : null;
+      if (!result) return;
+      set({ nodes: patchNodeData(get().nodes, id, { result: showStatementResult(result, index) }) });
+    },
+
+    setChartConfig: (id, config) => set({ nodes: patchNodeData(get().nodes, id, { chartConfig: config }) }),
+
+    setResultInSeparateBlock: (id, isSeparate) =>
+      set({ nodes: patchNodeData(get().nodes, id, { emitToBlock: isSeparate }) }),
+
+    resizeNode: (id, width, height) =>
+      set({
+        // Stored on the node for React Flow and in data for the project file.
+        nodes: get().nodes.map((node) =>
+          node.id === id
+            ? ({ ...node, width, height, data: { ...node.data, width, height } } as AnyNode)
+            : node,
+        ),
+      }),
+
+    toggleCollapse: (id) =>
+      set({
+        nodes: get().nodes.map((node) => {
+          if (node.id !== id || !isSqlNode(node)) return node;
+          if (node.data.collapsed) {
+            const restoredHeight = node.data.prevHeight;
+            return {
+              ...node,
+              ...(restoredHeight ? { height: restoredHeight } : {}),
+              data: { ...node.data, collapsed: false, height: restoredHeight, prevHeight: undefined },
+            };
+          }
+          // Without a height the node shrinks to its header.
+          return {
+            ...node,
+            height: undefined,
+            data: { ...node.data, collapsed: true, prevHeight: node.data.height, height: undefined },
+          };
+        }),
+      }),
+
+    addRollbackBlock: (id) => {
+      const nodes = get().nodes;
+      const source = nodes.find((node) => node.id === id);
+      if (!source || !isSqlNode(source)) return null;
+      const rollback = migrationRollback(source.data.title, source.data.sql, sqlDialectOf(get()));
+      if (rollback.reversedCount === 0) {
+        get().notify(
+          "info",
+          "Nothing to roll back automatically.",
+          "Only created or added objects and renames can be undone from the SQL alone.",
+        );
+        return null;
+      }
+      const sourcePosition = absolutePosition(source, nodes);
+      const besideSource = { x: sourcePosition.x + nodeSize(source).width + SIDE_BLOCK_GAP, y: sourcePosition.y };
+      return get().openSqlBlock(
+        { title: `Rollback · ${source.data.title}`, blockType: "script", sql: rollback.sql },
+        findClearSpot(besideSource, BLOCK_SIZE, nodes),
+      );
+    },
+
+    explainBlock: (id, isAnalyzed = false) => {
+      const nodes = get().nodes;
+      const source = nodes.find((node) => node.id === id);
+      if (!source || !isSqlNode(source)) return null;
+      const dialect = sqlDialectOf(get());
+      const refusal = isAnalyzed ? explainAnalyzeRefusal(source.data.sql, dialect) : null;
+      if (refusal) {
+        get().notify("info", "Can't measure this plan.", refusal);
+        return null;
+      }
+      const sourcePosition = absolutePosition(source, nodes);
+      const besideSource = { x: sourcePosition.x + nodeSize(source).width + SIDE_BLOCK_GAP, y: sourcePosition.y };
+      const planId = get().openSqlBlock(
+        {
+          title: `${isAnalyzed ? "Measured plan" : "Plan"} · ${source.data.title}`,
+          blockType: "query",
+          sql: explainStatement(source.data.sql, dialect, isAnalyzed),
+        },
+        findClearSpot(besideSource, PLAN_BLOCK_SIZE, nodes),
+      );
+      get().resizeNode(planId, PLAN_BLOCK_SIZE.width, PLAN_BLOCK_SIZE.height);
+      if (canDrawPlan(dialect)) get().setResultView(planId, "plan");
+      void get().runBlock(planId);
+      return planId;
+    },
+
+    splitBlockIntoStatements: (id) => {
+      const block = get().nodes.find((node) => node.id === id);
+      if (!block || !isSqlNode(block)) return;
+      const split = splitScript(block.data.sql);
+      if (!split.isSplittable) {
+        get().notify("info", "This block can't be split.", split.reason);
+        return;
+      }
+      const [firstStatement, ...otherStatements] = split.statements;
+      const { height } = nodeSize(block);
+      const newBlocks: SqlNode[] = [];
+      for (const [index, sql] of otherStatements.entries()) {
+        const below = { x: block.position.x, y: block.position.y + (index + 1) * (height + SPLIT_BLOCK_GAP) };
+        // Inside a zone, positions are relative to it: stacking is all that fits.
+        const position = block.parentId ? below : findClearSpot(below, BLOCK_SIZE, [...get().nodes, ...newBlocks]);
+        const fields = { title: `${block.data.title} (${index + 2})`, blockType: block.data.blockType, sql };
+        newBlocks.push({ ...createSqlNode(position, fields), parentId: block.parentId });
+      }
+      const chain = [block.id, ...newBlocks.map((newBlock) => newBlock.id)];
+      const lastBlockId = chain[chain.length - 1];
+      // The statements after the first now run last: what ran after the block follows them.
+      const edges = get().edges.map((edge) =>
+        edge.source === id && edge.data?.kind === "flow"
+          ? createLink("flow", lastBlockId, edge.target, edge.data.label, edge.data.condition)
+          : edge,
+      );
+      const chainLinks = chain.slice(1).map((blockId, index) => createLink("flow", chain[index], blockId));
+      set({
+        nodes: [...patchNodeData(get().nodes, id, { sql: firstStatement }), ...newBlocks],
+        edges: [...edges, ...chainLinks],
+      });
+    },
+
+    openMigrationZone: (title, migrations) => {
+      const blockFields = migrations.map((migration) => ({ ...migration, blockType: "migration" as const }));
+      const { zone, blocks } = createZoneOfBlocks(title, blockFields, MIGRATION_COLUMNS);
+      const chainLinks = blocks.slice(1).map((block, index) => createLink("flow", blocks[index].id, block.id));
+      set({ nodes: sortGroupsFirst([...get().nodes, zone, ...blocks]), edges: [...get().edges, ...chainLinks] });
+      return zone.id;
+    },
+
+    mergeSelectedBlocks: () => {
+      const { nodes, edges } = get();
+      const selectedIds = new Set(nodes.filter((node) => node.selected && isSqlNode(node)).map((node) => node.id));
+      if (selectedIds.size < 2) return;
+      const readingOrder = sqlBlocksInReadingOrder(nodes)
+        .map((block) => block.id)
+        .filter((blockId) => selectedIds.has(blockId));
+      const flowLinks = edges.flatMap((edge) =>
+        edge.data?.kind === "flow"
+          ? [{ source: edge.source, target: edge.target, label: edge.data.label, condition: edge.data.condition }]
+          : [],
+      );
+      const [keptId, ...absorbed] = orderForExecution(
+        readingOrder,
+        flowLinks.map((link) => ({ ...link, kind: "flow" as const })),
+      );
+      const sqlById = new Map(nodes.filter(isSqlNode).map((block) => [block.id, block.data.sql]));
+      const script = [keptId, ...absorbed].map((blockId) => withFinalSemicolon(sqlById.get(blockId)!)).join("\n\n");
+      const absorbedIds = new Set(absorbed);
+      const rewiredFlowLinks = rewireFlowLinksForMerge(flowLinks, keptId, absorbedIds).map((link) =>
+        createLink("flow", link.source, link.target, link.label, link.condition),
+      );
+
+      get().deleteNodes(absorbed);
+      const otherLinks = get().edges.filter((edge) => edge.data?.kind !== "flow");
+      set({
+        nodes: patchNodeData(get().nodes, keptId, { sql: script }),
+        edges: [...otherLinks, ...rewiredFlowLinks],
+      });
+      get().selectOnlyBlock(keptId);
+    },
+
+    duplicateBlock: (id) => {
+      const source = get().nodes.find((node) => node.id === id);
+      if (!source || !isSqlNode(source)) return;
+      const copy: SqlNode = {
+        ...source,
+        id: createId("block"),
+        selected: false,
+        position: { x: source.position.x + DUPLICATE_OFFSET, y: source.position.y + DUPLICATE_OFFSET },
+        // Explicit sizes, or React Flow would re-measure the copy against its content.
+        width: source.width ?? source.data.width ?? BLOCK_SIZE.width,
+        ...(source.data.collapsed ? {} : { height: source.height ?? source.data.height ?? BLOCK_SIZE.height }),
+        data: {
+          ...source.data,
+          title: `${source.data.title} (copy)`,
+          status: "idle",
+          result: null,
+          error: null,
+          errorRange: null,
+          history: [],
+          linkedResultId: null,
+          appliedMigration: undefined,
+        },
+      };
+      set({ nodes: [...get().nodes, copy] });
+    },
+
+    deleteNodes: (ids) => {
+      const allNodes = get().nodes;
+      const removedIds = new Set(ids);
+      for (const node of allNodes) {
+        if (removedIds.has(node.id) && isSqlNode(node) && node.data.linkedResultId) {
+          removedIds.add(node.data.linkedResultId);
+        }
+      }
+
+      let nodes = allNodes;
+      for (const node of allNodes) {
+        if (!removedIds.has(node.id)) continue;
+        if (isGroupNode(node)) nodes = releaseChildren(nodes, node);
+        if (isResultNode(node) && !removedIds.has(node.data.sourceId)) {
+          nodes = patchNodeData(nodes, node.data.sourceId, { linkedResultId: null, emitToBlock: false });
+        }
+      }
+
+      const focusedBlockId = get().focusedBlockId;
+      set({
+        nodes: nodes.filter((node) => !removedIds.has(node.id)),
+        edges: get().edges.filter((edge) => !removedIds.has(edge.source) && !removedIds.has(edge.target)),
+        focusedBlockId: focusedBlockId && removedIds.has(focusedBlockId) ? null : focusedBlockId,
+      });
+    },
+
+    setFocusedBlock: (id) => set({ focusedBlockId: id }),
+
+    arrangeSelectedNodes: (arrangement) => {
+      const nodes = get().nodes;
+      const selectedIds = new Set(nodes.filter((node) => node.selected).map((node) => node.id));
+      // A node whose zone is selected too already moves with the zone.
+      const movable = nodes.filter((node) => selectedIds.has(node.id) && !selectedIds.has(node.parentId ?? ""));
+      if (movable.length < 2) return;
+      const boxes = movable.map((node) => ({ id: node.id, ...absolutePosition(node, nodes), ...nodeSize(node) }));
+      const arranged = arrangeBoxes(boxes, arrangement);
+      set({
+        nodes: nodes.map((node) => {
+          const target = arranged.get(node.id);
+          if (!target) return node;
+          const parent = nodes.find((candidate) => candidate.id === node.parentId);
+          const parentOrigin = parent ? absolutePosition(parent, nodes) : { x: 0, y: 0 };
+          return { ...node, position: { x: target.x - parentOrigin.x, y: target.y - parentOrigin.y } };
+        }),
+      });
+    },
+
+    copySelection: () => {
+      const { nodes, edges } = get();
+      const selectedIds = new Set(nodes.filter((node) => node.selected).map((node) => node.id));
+      const clipboard = copyNodes(nodes, edges, selectedIds);
+      if (!clipboard) return;
+      pasteCount = 0;
+      set({ canvasClipboard: clipboard });
+      const sqlText = clipboard.nodes
+        .filter(isSqlNode)
+        .map((block) => block.data.sql)
+        .join("\n\n");
+      if (sqlText !== "" && navigator.clipboard) {
+        navigator.clipboard
+          .writeText(sqlText)
+          .catch((error) =>
+            get().notify("info", "Blocks copied; their SQL could not go to the system clipboard.", String(error)),
+          );
+      }
+    },
+
+    cutSelection: () => {
+      get().copySelection();
+      const clipboard = get().canvasClipboard;
+      if (clipboard) get().deleteNodes(clipboard.nodes.map((node) => node.id));
+    },
+
+    pasteClipboard: (position) => {
+      const clipboard = get().canvasClipboard;
+      if (!clipboard) return;
+      pasteCount += 1;
+      const pasted = pasteNodes(clipboard, pasteOffset(clipboard, position, pasteCount));
+      const deselected = get().nodes.map((node) => (node.selected ? { ...node, selected: false } : node));
+      set({
+        nodes: sortGroupsFirst([...deselected, ...pasted.nodes]),
+        edges: [...get().edges, ...pasted.edges],
+      });
+    },
+
+    selectOnlyBlock: (id) =>
+      set({
+        nodes: get().nodes.map((node) =>
+          node.selected === (node.id === id) ? node : { ...node, selected: node.id === id },
+        ),
+        focusedBlockId: id,
+      }),
+
+    addGroup: (position) => {
+      const groupCount = get().nodes.filter(isGroupNode).length;
+      const group: GroupNode = {
+        id: createId("group"),
+        type: "group",
+        position: position ?? { x: 60 + groupCount * 40, y: 60 + groupCount * 40 },
+        width: GROUP_SIZE.width,
+        height: GROUP_SIZE.height,
+        data: {
+          title: `Group ${groupCount + 1}`,
+          color: GROUP_COLORS[groupCount % GROUP_COLORS.length],
+          width: GROUP_SIZE.width,
+          height: GROUP_SIZE.height,
+        },
+      };
+      set({ nodes: sortGroupsFirst([...get().nodes, group]) });
+    },
+
+    addDiagnosticsZone: (position) => {
+      const engine = get().connection?.engine;
+      if (!engine) {
+        get().notify("info", "Connect the project to a database first.");
+        return null;
+      }
+      const queries = diagnosticQueries(engine).map((query) => ({ ...query, blockType: "query" as const }));
+      const title = `Diagnostics · ${ENGINE_LABEL[engine]}`;
+      const { zone, blocks } = createZoneOfBlocks(title, queries, DIAGNOSTICS_COLUMNS, position);
+      set({ nodes: sortGroupsFirst([...get().nodes, zone, ...blocks]) });
+      return zone.id;
+    },
+
+    addTableNode: (table, position) => {
+      const existing = get().nodes.find((node) => isTableNode(node) && node.data.table === table);
+      if (existing) return existing.id;
+      const tableInfo = get().dbSchema.find((candidate) => candidate.name === table);
+      const tableHeight = tableInfo ? estimatedTableHeight(tableInfo) : BLOCK_SIZE.height;
+      const tableNode: TableNode = {
+        id: createId("table"),
+        type: "table",
+        position: placeNewNode(position, { width: TABLE_NODE_WIDTH, height: tableHeight }),
+        width: TABLE_NODE_WIDTH,
+        data: { table, width: TABLE_NODE_WIDTH },
+      };
+      set({ nodes: [...get().nodes, tableNode] });
+      return tableNode.id;
+    },
+
+    addNote: (position, text = "") => {
+      const size = text ? noteSizeForText(text) : NOTE_SIZE;
+      const note: NoteNode = {
+        id: createId("note"),
+        type: "note",
+        position: placeNewNode(position, size),
+        width: size.width,
+        height: size.height,
+        data: { text, width: size.width, height: size.height },
+      };
+      set({ nodes: [...get().nodes, note] });
+      return note.id;
+    },
+
+    updateNoteText: (id, text) => set({ nodes: patchNodeData(get().nodes, id, { text }) }),
+
+    renameGroup: (id, title) => {
+      const trimmed = title.trim();
+      if (trimmed) set({ nodes: patchNodeData(get().nodes, id, { title: trimmed }) });
+    },
+
+    setGroupColor: (id, color) => set({ nodes: patchNodeData(get().nodes, id, { color }) }),
+
+    reparentNode: (id, parentId, position) =>
+      set({
+        nodes: sortGroupsFirst(
+          get().nodes.map((node) =>
+            node.id === id ? ({ ...node, parentId: parentId ?? undefined, position } as AnyNode) : node,
+          ),
+        ),
+      }),
+  };
+};

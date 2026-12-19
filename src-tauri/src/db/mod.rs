@@ -1,0 +1,500 @@
+//! Database engines behind Graft's blocks: SQLite, PostgreSQL and MySQL.
+//!
+//! The frontend describes the project's database with a [`ConnectionConfig`]
+//! and calls three commands: [`execute_sql`], [`introspect_schema`] and
+//! [`test_connection`]. Each engine module turns that into a connection, runs
+//! the work, and answers with the same [`QueryResult`] / [`TableInfo`] shapes,
+//! so the canvas never has to know which engine it talks to.
+//!
+//! Block runs share one session per project (see `session.rs`), so settings,
+//! temporary tables and transactions carry over from one block to the next.
+//! Introspection and connection tests use short-lived connections of their own.
+
+mod mysql;
+mod postgres;
+mod results;
+mod session;
+mod sqlite;
+mod ssh_tunnel;
+#[cfg(test)]
+mod test_support;
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+use crate::credentials;
+
+pub use session::SessionStore;
+pub use ssh_tunnel::close_all as close_ssh_tunnels;
+use ssh_tunnel::SshTunnelConfig;
+
+/// Default cap on how many rows are converted to JSON and shipped to the
+/// frontend. The UI paginates anyway, and serializing a very large result over
+/// the Tauri IPC bridge is what makes a big query feel slow.
+const DEFAULT_MAX_ROWS: usize = 5_000;
+
+/// A server that does not answer within this delay is reported as unreachable
+/// instead of leaving the block spinning.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The database a project works on, as described by the frontend.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(tag = "engine", rename_all = "lowercase")]
+pub enum ConnectionConfig {
+    Sqlite { path: String },
+    Postgres(ServerConnection),
+    Mysql(ServerConnection),
+}
+
+/// How a network connection negotiates TLS.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SslMode {
+    Disable,
+    /// Use TLS when the server offers it, plain text otherwise.
+    #[default]
+    Prefer,
+    Require,
+}
+
+/// Settings shared by the PostgreSQL and MySQL engines. The password is never
+/// part of it: it lives in the OS keychain under `credential_id`.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerConnection {
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    #[serde(default)]
+    pub ssl_mode: SslMode,
+    /// Keychain entry holding the password, if one was saved.
+    #[serde(default)]
+    pub credential_id: Option<String>,
+    /// The bastion to tunnel through when the server is not directly reachable.
+    #[serde(default)]
+    pub ssh: Option<SshTunnelConfig>,
+}
+
+impl ServerConnection {
+    /// Where to open the database connection: the server itself, or the local
+    /// end of its SSH tunnel.
+    async fn endpoint(&self) -> Result<(String, u16), String> {
+        match &self.ssh {
+            Some(ssh) => ssh_tunnel::local_endpoint(ssh, &self.host, self.port).await,
+            None => Ok((self.host.clone(), self.port)),
+        }
+    }
+
+    /// The password to connect with: the one typed in a form that is not
+    /// saved yet, otherwise the one stored in the keychain.
+    fn resolve_password(&self, typed_password: Option<String>) -> Result<Option<String>, String> {
+        if typed_password.is_some() {
+            return Ok(typed_password);
+        }
+        match &self.credential_id {
+            Some(credential_id) => credentials::read_password(credential_id),
+            None => Ok(None),
+        }
+    }
+}
+
+/// Result of running a block's SQL.
+#[derive(Serialize, Debug, Default)]
+pub struct QueryResult {
+    /// Column names (empty for statements that return no rows).
+    pub columns: Vec<String>,
+    /// Row values, each cell serialized to a JSON value. Capped at `max_rows`.
+    pub rows: Vec<Vec<serde_json::Value>>,
+    /// Rows affected, for INSERT/UPDATE/DELETE/DDL statements.
+    pub rows_affected: u64,
+    /// Wall-clock execution time in milliseconds.
+    pub elapsed_ms: u64,
+    /// Total rows the query produced — may exceed `rows.len()`.
+    pub total_rows: usize,
+    /// True when `rows` was capped and isn't the whole result set.
+    pub truncated: bool,
+    /// The rows of the script's earlier statements that returned rows, in
+    /// order; the fields above hold the last one. Absent for a single result.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub earlier_result_sets: Vec<ResultSet>,
+}
+
+/// The rows one statement of a script returned.
+#[derive(Serialize, Debug, Default, PartialEq)]
+pub struct ResultSet {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<serde_json::Value>>,
+    pub total_rows: usize,
+    pub truncated: bool,
+}
+
+/// A failed run, as the block shows it: the message, and where the engine
+/// located the problem in the submitted SQL when it says so.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct SqlError {
+    pub message: String,
+    /// 0-based character offset in the submitted SQL. Only PostgreSQL reports
+    /// one; the frontend reads the location out of other engines' messages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<usize>,
+}
+
+impl From<String> for SqlError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            position: None,
+        }
+    }
+}
+
+/// One column of a table/view.
+#[derive(Serialize, Debug)]
+pub struct ColumnInfo {
+    pub name: String,
+    /// Declared type, as the engine spells it (may be empty for SQLite views).
+    pub data_type: String,
+    pub notnull: bool,
+    /// True when the column is part of the primary key.
+    pub pk: bool,
+    /// True when the database fills the value itself (SQLite rowid alias,
+    /// PostgreSQL serial/identity, MySQL AUTO_INCREMENT).
+    pub generated: bool,
+    /// The default value as SQL (`'eu'`, `0`, `now()`); absent without one,
+    /// and for generated columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+}
+
+/// A foreign key: `column` in this table references `to_table(to_column)`.
+#[derive(Serialize, Debug)]
+pub struct ForeignKey {
+    pub column: String,
+    pub to_table: String,
+    /// Empty when the FK implicitly targets the parent's primary key.
+    pub to_column: String,
+}
+
+/// An index of a table. `columns` holds column names, or the expression of
+/// an expression index as the engine prints it.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct IndexInfo {
+    pub name: String,
+    pub columns: Vec<String>,
+    pub unique: bool,
+    /// True for the index backing the primary key.
+    pub primary: bool,
+}
+
+/// A table or view, with everything the relation-aware features need.
+#[derive(Serialize, Debug)]
+pub struct TableInfo {
+    /// The name to write in SQL: bare, or `schema.table` for a PostgreSQL
+    /// relation outside the `search_path`.
+    pub name: String,
+    /// PostgreSQL schema (namespace) holding it; absent for SQLite and MySQL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    /// "table" or "view".
+    pub kind: String,
+    pub columns: Vec<ColumnInfo>,
+    pub foreign_keys: Vec<ForeignKey>,
+    pub indexes: Vec<IndexInfo>,
+    pub triggers: Vec<TriggerInfo>,
+    /// The server's row-count estimate from its statistics (PostgreSQL,
+    /// MySQL); absent for views, never-analyzed tables and SQLite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimated_rows: Option<i64>,
+    /// CHECK constraints, each as `CHECK (…)` (PostgreSQL, MySQL 8.0.16+,
+    /// MariaDB); empty for SQLite and for servers that do not list them.
+    pub checks: Vec<String>,
+    /// A view's `CREATE` statement; absent for tables, and when the user may
+    /// not read it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub definition: Option<String>,
+}
+
+/// A trigger on a table or view.
+#[derive(Serialize, Debug)]
+pub struct TriggerInfo {
+    pub name: String,
+    /// "BEFORE", "AFTER" or "INSTEAD OF".
+    pub timing: String,
+    /// "INSERT", "UPDATE", "DELETE" and/or "TRUNCATE".
+    pub events: Vec<String>,
+    /// The `CREATE TRIGGER` statement.
+    pub definition: String,
+}
+
+/// A stored function or procedure (PostgreSQL, MySQL; SQLite has none).
+#[derive(Serialize, Debug)]
+pub struct RoutineInfo {
+    /// The name to write in SQL: bare, or `schema.name` for a PostgreSQL
+    /// routine outside the `search_path`.
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    /// "function" or "procedure".
+    pub kind: String,
+    /// Parameter list as the engine prints it, e.g. `customer_id integer`.
+    pub arguments: String,
+    /// The `CREATE` statement, empty when the user may not read it.
+    pub definition: String,
+}
+
+/// A PostgreSQL enum type. MySQL writes its enums in the column type, and
+/// SQLite has none.
+#[derive(Serialize, Debug)]
+pub struct EnumInfo {
+    /// The name to write in SQL: bare, or `schema.name` for a type outside
+    /// the `search_path`.
+    pub name: String,
+    pub schema: String,
+    /// Labels in their declared order.
+    pub values: Vec<String>,
+}
+
+/// Everything the explorer shows about a database.
+#[derive(Serialize, Debug)]
+pub struct DatabaseSchema {
+    pub tables: Vec<TableInfo>,
+    pub routines: Vec<RoutineInfo>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub enums: Vec<EnumInfo>,
+}
+
+/// Stands for an index part that is an expression when the engine does not
+/// print it (SQLite, MariaDB).
+const EXPRESSION_PLACEHOLDER: &str = "(expression)";
+
+/// One column of one index, as SQLite and MySQL list them: one row per column.
+struct IndexColumnRow {
+    table: String,
+    index: String,
+    unique: bool,
+    primary: bool,
+    column: String,
+}
+
+/// Fold index-column rows (ordered by table, index, then column position)
+/// into one `IndexInfo` per index, grouped by table name.
+fn group_index_columns(rows: Vec<IndexColumnRow>) -> HashMap<String, Vec<IndexInfo>> {
+    let mut indexes_by_table: HashMap<String, Vec<IndexInfo>> = HashMap::new();
+    for row in rows {
+        let indexes = indexes_by_table.entry(row.table).or_default();
+        match indexes.last_mut() {
+            Some(index) if index.name == row.index => index.columns.push(row.column),
+            _ => indexes.push(IndexInfo {
+                name: row.index,
+                columns: vec![row.column],
+                unique: row.unique,
+                primary: row.primary,
+            }),
+        }
+    }
+    indexes_by_table
+}
+
+/// Execute a block's SQL on the project's session. `max_rows` caps how many
+/// rows are returned (defaults to `DEFAULT_MAX_ROWS`). Errors come back as
+/// display strings.
+#[tauri::command]
+pub async fn execute_sql(
+    sessions: State<'_, SessionStore>,
+    connection: ConnectionConfig,
+    sql: String,
+    max_rows: Option<usize>,
+) -> Result<QueryResult, SqlError> {
+    let max_rows = max_rows.unwrap_or(DEFAULT_MAX_ROWS).max(1);
+    let resolve_password = || match &connection {
+        ConnectionConfig::Sqlite { .. } => Ok(None),
+        ConnectionConfig::Postgres(server) | ConnectionConfig::Mysql(server) => {
+            server.resolve_password(None)
+        }
+    };
+    sessions
+        .run(&connection, resolve_password, &sql, max_rows)
+        .await
+}
+
+/// Interrupt the statement running on the project's session. Answers false
+/// when the engine offers no way to (SQLite) or nothing is running.
+#[tauri::command]
+pub async fn cancel_query(sessions: State<'_, SessionStore>) -> Result<bool, String> {
+    sessions
+        .cancel(|server| server.resolve_password(None))
+        .await
+}
+
+/// Close the session: discards temporary tables and settings, and rolls back
+/// a transaction left open. The next run starts a fresh session.
+/// Whether the project's session is inside a transaction (None: the engine
+/// cannot tell).
+#[tauri::command]
+pub async fn transaction_state(sessions: State<'_, SessionStore>) -> Result<Option<bool>, String> {
+    Ok(sessions.is_in_transaction().await)
+}
+
+#[tauri::command]
+pub async fn reset_session(sessions: State<'_, SessionStore>) -> Result<(), String> {
+    sessions.reset().await;
+    Ok(())
+}
+
+/// Read the database structure: tables/views (columns, foreign keys, indexes,
+/// triggers) and routines. Powers autocompletion, the schema explorer and the
+/// ORM features.
+#[tauri::command]
+pub async fn introspect_schema(connection: ConnectionConfig) -> Result<DatabaseSchema, String> {
+    match connection {
+        ConnectionConfig::Sqlite { path } => sqlite::introspect(&path).await,
+        ConnectionConfig::Postgres(server) => {
+            let password = server.resolve_password(None)?;
+            postgres::introspect(&server, password.as_deref()).await
+        }
+        ConnectionConfig::Mysql(server) => {
+            let password = server.resolve_password(None)?;
+            mysql::introspect(&server, password.as_deref()).await
+        }
+    }
+}
+
+/// Check that a connection works, before it is saved. `password` is the one
+/// typed in the form; when absent, the keychain entry is used.
+/// Answers with the server version on success.
+#[tauri::command]
+pub async fn test_connection(
+    connection: ConnectionConfig,
+    password: Option<String>,
+) -> Result<String, String> {
+    match connection {
+        ConnectionConfig::Sqlite { path } => sqlite::server_version(&path).await,
+        ConnectionConfig::Postgres(server) => {
+            let password = server.resolve_password(password)?;
+            postgres::server_version(&server, password.as_deref()).await
+        }
+        ConnectionConfig::Mysql(server) => {
+            let password = server.resolve_password(password)?;
+            mysql::server_version(&server, password.as_deref()).await
+        }
+    }
+}
+
+/// Bound a connection attempt by [`CONNECT_TIMEOUT`], with a readable error.
+async fn connect_with_timeout<C, F>(server: &ServerConnection, connect: F) -> Result<C, String>
+where
+    F: std::future::Future<Output = Result<C, sqlx::Error>>,
+{
+    match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
+        Ok(connection) => connection.map_err(|error| error.to_string()),
+        Err(_) => Err(format!(
+            "{}:{} did not answer within {} seconds",
+            server.host,
+            server.port,
+            CONNECT_TIMEOUT.as_secs()
+        )),
+    }
+}
+
+/// Skip leading whitespace and SQL comments (`-- …` and `/* … */`) so the
+/// statement keyword can be inspected.
+fn strip_leading_comments(sql: &str) -> &str {
+    let mut rest = sql.trim_start();
+    loop {
+        if let Some(after) = rest.strip_prefix("--") {
+            rest = after
+                .find('\n')
+                .map_or("", |i| &after[i + 1..])
+                .trim_start();
+        } else if let Some(after) = rest.strip_prefix("/*") {
+            rest = after
+                .find("*/")
+                .map_or("", |i| &after[i + 2..])
+                .trim_start();
+        } else {
+            return rest;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn index_column(table: &str, index: &str, column: &str) -> IndexColumnRow {
+        IndexColumnRow {
+            table: table.into(),
+            index: index.into(),
+            unique: index.starts_with("uq"),
+            primary: false,
+            column: column.into(),
+        }
+    }
+
+    #[test]
+    fn groups_index_columns_per_table_and_index() {
+        let grouped = group_index_columns(vec![
+            index_column("orders", "idx_orders_customer", "customer_id"),
+            index_column("orders", "uq_orders_number", "year"),
+            index_column("orders", "uq_orders_number", "number"),
+            index_column("users", "uq_users_email", "email"),
+        ]);
+        let orders = &grouped["orders"];
+        assert_eq!(orders.len(), 2);
+        assert_eq!(orders[1].columns, vec!["year", "number"]);
+        assert!(orders[1].unique);
+        assert_eq!(grouped["users"][0].name, "uq_users_email");
+    }
+
+    #[test]
+    fn parses_connection_configs_from_the_frontend() {
+        let sqlite: ConnectionConfig =
+            serde_json::from_str(r#"{"engine":"sqlite","path":"/tmp/a.db"}"#).unwrap();
+        assert!(matches!(sqlite, ConnectionConfig::Sqlite { path } if path == "/tmp/a.db"));
+
+        let postgres: ConnectionConfig = serde_json::from_str(
+            r#"{"engine":"postgres","host":"db","port":5432,"database":"app","user":"me",
+                "sslMode":"require","credentialId":"graft-1"}"#,
+        )
+        .unwrap();
+        let ConnectionConfig::Postgres(server) = postgres else {
+            panic!("expected a postgres connection");
+        };
+        assert_eq!(server.ssl_mode, SslMode::Require);
+        assert_eq!(server.credential_id.as_deref(), Some("graft-1"));
+
+        let mysql: ConnectionConfig = serde_json::from_str(
+            r#"{"engine":"mysql","host":"db","port":3306,"database":"app","user":"me"}"#,
+        )
+        .unwrap();
+        let ConnectionConfig::Mysql(server) = mysql else {
+            panic!("expected a mysql connection");
+        };
+        assert_eq!(server.ssl_mode, SslMode::Prefer);
+    }
+
+    #[test]
+    fn a_typed_password_wins_over_the_keychain() {
+        let server = ServerConnection {
+            host: "db".into(),
+            port: 5432,
+            database: "app".into(),
+            user: "me".into(),
+            ssl_mode: SslMode::Prefer,
+            credential_id: None,
+            ssh: None,
+        };
+        assert_eq!(
+            server
+                .resolve_password(Some("typed".into()))
+                .unwrap()
+                .as_deref(),
+            Some("typed")
+        );
+        assert_eq!(server.resolve_password(None).unwrap(), None);
+    }
+}

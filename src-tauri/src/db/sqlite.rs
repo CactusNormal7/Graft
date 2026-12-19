@@ -1,0 +1,491 @@
+//! SQLite engine: the project's database is a local file.
+//!
+//! The frontend checks that the file exists before running anything (see the
+//! `path_exists` command), so opening with `create_if_missing` only creates a
+//! database when a new project asks for one.
+
+use std::collections::HashMap;
+use std::ptr::NonNull;
+
+use futures_util::TryStreamExt;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow};
+use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, Statement};
+
+use super::results::ResultCollector;
+use super::{
+    group_index_columns, strip_leading_comments, ColumnInfo, DatabaseSchema, ForeignKey,
+    IndexColumnRow, IndexInfo, QueryResult, TableInfo, TriggerInfo, EXPRESSION_PLACEHOLDER,
+};
+
+/// Open a single connection to the database file. A pool would be overkill:
+/// each command runs one unit of work and closes the connection afterwards.
+/// `filename()` (rather than URL parsing) keeps Windows paths and paths
+/// containing `?` or `#` intact.
+pub(super) async fn connect(db_path: &str) -> Result<SqliteConnection, sqlx::Error> {
+    SqliteConnectOptions::new()
+        .filename(db_path)
+        .create_if_missing(true)
+        .connect()
+        .await
+}
+
+/// Interrupts the statement running on one SQLite connection. SQLite has no
+/// server to ask, but `sqlite3_interrupt` may be called from another thread.
+#[derive(Clone, Copy)]
+pub(super) struct InterruptHandle(NonNull<libsqlite3_sys::sqlite3>);
+
+// SAFETY: `sqlite3_interrupt` is documented as safe to call from a thread
+// other than the one running the statement; the handle is used for nothing else.
+unsafe impl Send for InterruptHandle {}
+unsafe impl Sync for InterruptHandle {}
+
+impl InterruptHandle {
+    pub(super) async fn of(connection: &mut SqliteConnection) -> Result<Self, String> {
+        let mut handle = connection
+            .lock_handle()
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(Self(handle.as_raw_handle()))
+    }
+
+    /// Make the running statement fail with "interrupted"; does nothing when
+    /// no statement runs.
+    ///
+    /// # Safety
+    /// The connection must still be open, and stay open until this returns.
+    pub(super) unsafe fn interrupt(&self) {
+        libsqlite3_sys::sqlite3_interrupt(self.0.as_ptr());
+    }
+}
+
+/// SQLite is loosely typed, so we probe a handful of concrete Rust types in
+/// turn and return the first that decodes. Good enough for v0.1; richer type
+/// mapping can come with the schema explorer in v0.3.
+fn cell_to_json(row: &SqliteRow, idx: usize) -> serde_json::Value {
+    use serde_json::Value;
+
+    if let Ok(v) = row.try_get::<Option<i64>, _>(idx) {
+        return v.map_or(Value::Null, Value::from);
+    }
+    if let Ok(v) = row.try_get::<Option<f64>, _>(idx) {
+        return v.map_or(Value::Null, Value::from);
+    }
+    if let Ok(v) = row.try_get::<Option<bool>, _>(idx) {
+        return v.map_or(Value::Null, Value::from);
+    }
+    if let Ok(v) = row.try_get::<Option<String>, _>(idx) {
+        return v.map_or(Value::Null, Value::from);
+    }
+    if let Ok(v) = row.try_get::<Option<Vec<u8>>, _>(idx) {
+        return v.map_or(Value::Null, |b| Value::from(format!("<{} bytes>", b.len())));
+    }
+    Value::Null
+}
+
+/// True when `word` appears in `haystack` as a standalone keyword (not as part
+/// of a longer identifier). `haystack` must already be lowercase.
+fn contains_keyword(haystack: &str, word: &str) -> bool {
+    let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    haystack.match_indices(word).any(|(i, _)| {
+        let before = haystack[..i].chars().next_back();
+        let after = haystack[i + word.len()..].chars().next();
+        !before.is_some_and(is_ident) && !after.is_some_and(is_ident)
+    })
+}
+
+/// True for statements that yield a result set: an empty one still shows its
+/// column headers.
+fn returns_rows(sql: &str) -> bool {
+    const ROW_KEYWORDS: [&str; 5] = ["select", "with", "pragma", "explain", "values"];
+    let head = strip_leading_comments(sql).to_ascii_lowercase();
+    ROW_KEYWORDS.iter().any(|k| head.starts_with(k)) || contains_keyword(&head, "returning")
+}
+
+/// Run a block's SQL on an open connection (a session kept between blocks).
+/// At most `max_rows` rows per statement are converted to JSON; the rest are
+/// only counted, never materialized.
+pub(super) async fn run_on(
+    conn: &mut SqliteConnection,
+    sql: &str,
+    max_rows: usize,
+) -> Result<QueryResult, sqlx::Error> {
+    let mut collector = ResultCollector::new(max_rows);
+    {
+        let mut outcomes = conn.fetch_many(sql);
+        while let Some(outcome) = outcomes.try_next().await? {
+            match outcome {
+                Either::Left(statement) => collector.end_statement(statement.rows_affected()),
+                Either::Right(row) => collector.add_row(
+                    || column_names(&row),
+                    || (0..row.len()).map(|i| cell_to_json(&row, i)).collect(),
+                ),
+            }
+        }
+    }
+
+    // An empty result still has columns: ask SQLite for the statement's shape
+    // so the UI can show headers. Best effort — some scripts can't be prepared.
+    if !collector.has_rows() && returns_rows(sql) {
+        if let Ok(statement) = conn.prepare(sql).await {
+            let columns = statement
+                .columns()
+                .iter()
+                .map(|column| column.name().to_string())
+                .collect();
+            collector.set_empty_result_columns(columns);
+        }
+    }
+    Ok(collector.finish())
+}
+
+fn column_names(row: &SqliteRow) -> Vec<String> {
+    row.columns()
+        .iter()
+        .map(|column| column.name().to_string())
+        .collect()
+}
+
+#[cfg(test)]
+async fn run(db_path: &str, sql: &str, max_rows: usize) -> Result<QueryResult, String> {
+    let mut conn = connect(db_path).await.map_err(|error| error.to_string())?;
+    let result = run_on(&mut conn, sql, max_rows)
+        .await
+        .map_err(|error| error.to_string())?;
+    conn.close().await.map_err(|error| error.to_string())?;
+    Ok(result)
+}
+
+/// What SQLite says when `BEGIN` comes inside a transaction.
+const NESTED_BEGIN_ERROR: &str = "within a transaction";
+
+/// Whether `connection` is inside a transaction. SQLite exposes no flag through
+/// sqlx, so ask it to begin one: it refuses inside a transaction, and an empty
+/// transaction it accepts is rolled back at once without touching any data.
+pub(super) async fn is_in_transaction(connection: &mut SqliteConnection) -> Option<bool> {
+    match connection.execute("BEGIN").await {
+        Ok(_) => connection.execute("ROLLBACK").await.ok().map(|_| false),
+        Err(error) => error
+            .to_string()
+            .contains(NESTED_BEGIN_ERROR)
+            .then_some(true),
+    }
+}
+
+pub async fn server_version(db_path: &str) -> Result<String, String> {
+    let read_version = async {
+        let mut conn = connect(db_path).await?;
+        let version: String = sqlx::query_scalar("SELECT sqlite_version()")
+            .fetch_one(&mut conn)
+            .await?;
+        conn.close().await?;
+        Ok::<_, sqlx::Error>(version)
+    };
+    let version = read_version.await.map_err(|error| error.to_string())?;
+    Ok(format!("SQLite {version}"))
+}
+
+/// Name, declared type, NOT NULL, position in the primary key, default.
+type PragmaColumnRow = (String, Option<String>, i64, i64, Option<String>);
+
+async fn table_columns(
+    conn: &mut SqliteConnection,
+    table: &str,
+) -> Result<Vec<ColumnInfo>, sqlx::Error> {
+    // Table-valued pragma functions take the name as a bound parameter, so no
+    // identifier escaping is needed.
+    let rows: Vec<PragmaColumnRow> = sqlx::query_as(
+        "SELECT name, type, \"notnull\", pk, dflt_value FROM pragma_table_info(?) ORDER BY cid",
+    )
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(name, data_type, notnull, pk, default)| {
+            let data_type = data_type.unwrap_or_default();
+            ColumnInfo {
+                // A lone INTEGER PRIMARY KEY aliases the rowid, which SQLite
+                // assigns itself.
+                generated: pk == 1 && data_type.eq_ignore_ascii_case("integer"),
+                name,
+                data_type,
+                notnull: notnull != 0,
+                pk: pk != 0,
+                default,
+            }
+        })
+        .collect())
+}
+
+async fn table_foreign_keys(
+    conn: &mut SqliteConnection,
+    table: &str,
+) -> Result<Vec<ForeignKey>, sqlx::Error> {
+    // Views have no foreign keys; the pragma simply returns an empty set.
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT \"from\", \"table\", \"to\" FROM pragma_foreign_key_list(?) ORDER BY id, seq",
+    )
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(column, to_table, to_column)| ForeignKey {
+            column,
+            to_table,
+            to_column: to_column.unwrap_or_default(),
+        })
+        .collect())
+}
+
+async fn table_indexes(
+    conn: &mut SqliteConnection,
+    table: &str,
+) -> Result<Vec<IndexInfo>, sqlx::Error> {
+    // An expression index has no column name: show a placeholder instead.
+    let rows: Vec<(String, bool, bool, Option<String>)> = sqlx::query_as(
+        "SELECT list.name, list.\"unique\", list.origin = 'pk', info.name \
+         FROM pragma_index_list(?) AS list JOIN pragma_index_info(list.name) AS info \
+         ORDER BY list.name, info.seqno",
+    )
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let index_columns = rows
+        .into_iter()
+        .map(|(index, unique, primary, column)| IndexColumnRow {
+            table: table.to_owned(),
+            index,
+            unique,
+            primary,
+            column: column.unwrap_or_else(|| EXPRESSION_PLACEHOLDER.to_owned()),
+        })
+        .collect();
+    Ok(group_index_columns(index_columns)
+        .remove(table)
+        .unwrap_or_default())
+}
+
+/// Timing and event of a trigger, read from its `CREATE TRIGGER` statement:
+/// SQLite stores nothing else. Without a timing keyword, SQLite means BEFORE.
+fn trigger_timing_and_event(definition: &str) -> (String, String) {
+    // Only the header counts: the body may hold any keyword.
+    let words: Vec<String> = definition
+        .split_whitespace()
+        .map(|word| word.to_uppercase())
+        .take_while(|word| word != "BEGIN")
+        .collect();
+    let timing = words
+        .iter()
+        .find_map(|word| match word.as_str() {
+            "BEFORE" | "AFTER" => Some(word.clone()),
+            "INSTEAD" => Some("INSTEAD OF".to_owned()),
+            _ => None,
+        })
+        .unwrap_or_else(|| "BEFORE".to_owned());
+    let event = words
+        .iter()
+        .find(|word| matches!(word.as_str(), "INSERT" | "UPDATE" | "DELETE"))
+        .cloned()
+        .unwrap_or_default();
+    (timing, event)
+}
+
+async fn read_triggers(
+    conn: &mut SqliteConnection,
+) -> Result<HashMap<String, Vec<TriggerInfo>>, sqlx::Error> {
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut triggers_by_table: HashMap<String, Vec<TriggerInfo>> = HashMap::new();
+    for (name, table, definition) in rows {
+        let (timing, event) = trigger_timing_and_event(&definition);
+        triggers_by_table
+            .entry(table)
+            .or_default()
+            .push(TriggerInfo {
+                name,
+                timing,
+                events: vec![event],
+                definition,
+            });
+    }
+    Ok(triggers_by_table)
+}
+
+async fn read_schema(db_path: &str) -> Result<DatabaseSchema, sqlx::Error> {
+    let mut conn = connect(db_path).await?;
+    let mut triggers_by_table = read_triggers(&mut conn).await?;
+
+    let entries: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT name, type, CASE type WHEN 'view' THEN sql END FROM sqlite_master \
+         WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
+         ORDER BY name",
+    )
+    .fetch_all(&mut conn)
+    .await?;
+
+    let mut schema = Vec::with_capacity(entries.len());
+    for (name, kind, definition) in entries {
+        let columns = table_columns(&mut conn, &name).await?;
+        let foreign_keys = table_foreign_keys(&mut conn, &name).await?;
+        let indexes = table_indexes(&mut conn, &name).await?;
+        schema.push(TableInfo {
+            estimated_rows: None,
+            definition,
+            // SQLite keeps CHECK constraints only inside the CREATE TABLE text.
+            checks: Vec::new(),
+            triggers: triggers_by_table.remove(&name).unwrap_or_default(),
+            name,
+            schema: None,
+            kind,
+            columns,
+            foreign_keys,
+            indexes,
+        });
+    }
+
+    conn.close().await?;
+    Ok(DatabaseSchema {
+        tables: schema,
+        routines: Vec::new(),
+        enums: Vec::new(),
+    })
+}
+
+pub async fn introspect(db_path: &str) -> Result<DatabaseSchema, String> {
+    read_schema(db_path)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::ResultSet;
+
+    #[test]
+    fn reads_trigger_timing_and_event_from_the_header_only() {
+        let definition = "create trigger audit insert on t begin delete from log; end";
+        assert_eq!(
+            trigger_timing_and_event(definition),
+            ("BEFORE".to_owned(), "INSERT".to_owned())
+        );
+        assert_eq!(
+            trigger_timing_and_event(
+                "CREATE TRIGGER v_write INSTEAD OF DELETE ON v BEGIN SELECT 1; END"
+            )
+            .0,
+            "INSTEAD OF"
+        );
+    }
+
+    #[test]
+    fn detects_row_returning_statements() {
+        assert!(returns_rows("SELECT 1"));
+        assert!(returns_rows("  with x as (select 1) select * from x"));
+        assert!(returns_rows("-- comment\nSELECT 1"));
+        assert!(returns_rows("/* block */ -- line\n  select 1"));
+        assert!(returns_rows("VALUES (1), (2)"));
+        assert!(returns_rows("INSERT INTO t (a) VALUES (1) RETURNING id"));
+        assert!(!returns_rows("INSERT INTO returning_log (a) VALUES (1)"));
+        assert!(!returns_rows("-- migration\nCREATE TABLE t (id INTEGER)"));
+        assert!(!returns_rows("UPDATE t SET a = 1"));
+    }
+
+    #[tokio::test]
+    async fn executes_and_caps_rows() {
+        let dir = std::env::temp_dir().join(format!("graft-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        let db = db.to_string_lossy();
+
+        run(
+            &db,
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT DEFAULT 'none'); \
+             CREATE UNIQUE INDEX uq_t_name ON t (name); \
+             CREATE INDEX idx_t_lower_name ON t (lower(name)); \
+             CREATE TRIGGER t_no_blank_name AFTER UPDATE OF name ON t \
+               BEGIN UPDATE t SET name = 'unnamed' WHERE id = new.id AND new.name = ''; END",
+            10,
+        )
+        .await
+        .unwrap();
+        let inserted = run(&db, "INSERT INTO t (name) VALUES ('a'), ('b'), ('c')", 10)
+            .await
+            .unwrap();
+        assert_eq!(inserted.rows_affected, 3);
+
+        let capped = run(&db, "-- all rows\nSELECT * FROM t", 2).await.unwrap();
+        assert_eq!(capped.columns, vec!["id", "name"]);
+        assert_eq!(capped.rows.len(), 2);
+        assert_eq!(capped.total_rows, 3);
+        assert!(capped.truncated);
+
+        let script = run(
+            &db,
+            "SELECT count(*) AS total FROM t; UPDATE t SET name = name; SELECT id FROM t",
+            2,
+        )
+        .await
+        .unwrap();
+        assert_eq!(script.columns, vec!["id"]);
+        assert_eq!(script.total_rows, 3);
+        assert_eq!(
+            script.earlier_result_sets,
+            vec![ResultSet {
+                columns: vec!["total".into()],
+                rows: vec![vec![3.into()]],
+                total_rows: 1,
+                truncated: false,
+            }]
+        );
+
+        let empty = run(&db, "SELECT id, name FROM t WHERE 0", 10)
+            .await
+            .unwrap();
+        assert_eq!(empty.columns, vec!["id", "name"]);
+        assert!(empty.rows.is_empty());
+
+        run(&db, "CREATE VIEW named AS SELECT name FROM t", 1)
+            .await
+            .unwrap();
+        let mut schema = introspect(&db).await.unwrap().tables;
+        let view = schema.remove(0);
+        assert_eq!(view.kind, "view");
+        assert_eq!(
+            view.definition.as_deref(),
+            Some("CREATE VIEW named AS SELECT name FROM t")
+        );
+        assert_eq!(schema.len(), 1);
+        assert!(schema[0].definition.is_none());
+        assert_eq!(schema[0].columns[1].default.as_deref(), Some("'none'"));
+        assert_eq!(schema[0].columns.len(), 2);
+        assert!(schema[0].columns[0].pk);
+        assert!(
+            schema[0].columns[0].generated,
+            "INTEGER PRIMARY KEY aliases the rowid"
+        );
+        let indexes = &schema[0].indexes;
+        assert_eq!(indexes.len(), 2);
+        assert_eq!(indexes[0].name, "idx_t_lower_name");
+        assert_eq!(indexes[0].columns, vec![EXPRESSION_PLACEHOLDER]);
+        assert!(indexes[1].unique && !indexes[1].primary);
+        assert_eq!(indexes[1].columns, vec!["name"]);
+        let trigger = &schema[0].triggers[0];
+        assert_eq!(trigger.name, "t_no_blank_name");
+        assert_eq!(
+            (trigger.timing.as_str(), trigger.events[0].as_str()),
+            ("AFTER", "UPDATE")
+        );
+        assert!(trigger.definition.starts_with("CREATE TRIGGER"));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

@@ -1,4 +1,9 @@
 // Core domain types for Graft.
+import type { DbConnection, DbEngine } from "./domain/connections";
+import type { SqlErrorRange } from "./domain/sqlErrorLocation";
+import type { RunRecord } from "./domain/runHistory";
+import type { MigrationApplication } from "./domain/migrationStatus";
+import type { RunCondition } from "./domain/runConditions";
 
 /** The differentiated SQL block kinds Graft targets (see roadmap v1.0). */
 export type BlockType =
@@ -21,9 +26,29 @@ export interface QueryResult {
   total_rows?: number;
   /** True when the backend capped the returned rows. */
   truncated?: boolean;
+  /** Every statement of the script that returned rows, in order, when there
+   *  are several (see domain/resultSets); the fields above show one of them. */
+  statement_results?: ResultSet[];
+  /** Index in `statement_results` of the result set shown above. */
+  shown_statement_result?: number;
 }
 
-export type ExecStatus = "idle" | "running" | "success" | "error";
+/** The rows one statement of a script returned. */
+export interface ResultSet {
+  columns: string[];
+  rows: QueryResult["rows"];
+  total_rows: number;
+  truncated: boolean;
+}
+
+/** Character offsets in a block's SQL, `from` included, `to` excluded. */
+export interface TextRange {
+  from: number;
+  to: number;
+}
+
+/** `queued`: waiting its turn in a chain run (Run chain / Run all). */
+export type ExecStatus = "idle" | "queued" | "running" | "success" | "error";
 
 /**
  * How the query result is rendered:
@@ -33,14 +58,15 @@ export type ExecStatus = "idle" | "running" | "success" | "error";
  *              relational document (parent object + child array); otherwise it's
  *              the flat array of `{ column: value }` row objects.
  *  - "chart" : plot the result — one X column, one or more Y series
+ *  - "plan"  : a query plan (EXPLAIN) drawn as a tree
  *
  * (Legacy "records"/"nested" values in old files are normalized to "json".)
  */
-export type ResultView = "table" | "json" | "chart";
+export type ResultView = "table" | "json" | "chart" | "plan";
 
 /** Map any stored value (incl. legacy "records"/"nested") to a valid view. */
 export function normalizeResultView(v: unknown): ResultView {
-  if (v === "table" || v === "chart") return v;
+  if (v === "table" || v === "chart" || v === "plan") return v;
   if (v == null) return "table";
   return "json";
 }
@@ -68,6 +94,16 @@ export interface SqlBlockData {
   status: ExecStatus;
   result: QueryResult | null;
   error: string | null;
+  /** Where in `sql` the last error is, when the engine says so. */
+  errorRange?: SqlErrorRange | null;
+  /** Runs of this session, newest first (not saved in the file). */
+  history?: RunRecord[];
+  /** A result kept to compare the next runs with (not saved in the file). */
+  baseline?: QueryResult;
+  /** Migration blocks: when and where it last ran in full without error. */
+  appliedMigration?: MigrationApplication;
+  /** Normalized labels (see domain/blockTags) for the sidebar filter and the palette. */
+  tags?: string[];
   resultView?: ResultView;
   /** Plot configuration for the "chart" result view. */
   chartConfig?: ChartConfig;
@@ -120,12 +156,37 @@ export interface GroupBlockData {
   [key: string]: unknown;
 }
 
+/** Data carried by a "note" node: free text written beside the blocks
+ *  (context, a checklist, why a migration exists). Never executed. */
+export interface NoteBlockData {
+  text: string;
+  /** Persisted dimensions (set by NodeResizer). */
+  width?: number;
+  height?: number;
+  [key: string]: unknown;
+}
+
+/** Data carried by a "table" node (schema diagram). Only the name is stored:
+ *  columns and keys are read from the introspected schema. */
+export interface TableNodeData {
+  /** `TableInfo.name` of the table shown. */
+  table: string;
+  width?: number;
+  [key: string]: unknown;
+}
+
 /** One column of a table/view, as introspected from the database. */
 export interface ColumnInfo {
   name: string;
   data_type: string;
   notnull: boolean;
   pk: boolean;
+  /** The database fills it itself (rowid alias, serial, AUTO_INCREMENT).
+   *  Absent from schemas cached before v7. */
+  generated?: boolean;
+  /** Default value as SQL (`'eu'`, `0`, `now()`); absent without one, for
+   *  generated columns, and in schemas cached before defaults were read. */
+  default?: string;
 }
 
 /** `column` in this table references `to_table(to_column)`. */
@@ -135,12 +196,78 @@ export interface ForeignKey {
   to_column: string;
 }
 
+/** An index; `columns` holds column names, or an expression as the engine
+ *  prints it ("(expression)" when it does not). */
+export interface IndexInfo {
+  name: string;
+  columns: string[];
+  unique: boolean;
+  /** Backs the primary key. */
+  primary: boolean;
+}
+
 /** A table or view with the metadata the relation-aware features need. */
 export interface TableInfo {
+  /** The name to write in SQL: bare, or `schema.table` for a PostgreSQL
+   *  relation outside the search_path. */
   name: string;
+  /** PostgreSQL schema holding it; absent for SQLite and MySQL. */
+  schema?: string;
   kind: string;
   columns: ColumnInfo[];
   foreign_keys: ForeignKey[];
+  /** Absent from schemas cached before indexes were introspected. */
+  indexes?: IndexInfo[];
+  /** Absent from schemas cached before triggers were introspected. */
+  triggers?: TriggerInfo[];
+  /** The server's row-count estimate (PostgreSQL, MySQL); absent for views,
+   *  never-analyzed tables and SQLite. */
+  estimated_rows?: number;
+  /** CHECK constraints as `CHECK (…)`; absent from older cached schemas,
+   *  empty for SQLite. */
+  checks?: string[];
+  /** A view's `CREATE` statement; absent for tables, older cached schemas,
+   *  and when the user may not read it. */
+  definition?: string;
+}
+
+export interface TriggerInfo {
+  name: string;
+  /** "BEFORE", "AFTER" or "INSTEAD OF". */
+  timing: string;
+  /** "INSERT", "UPDATE", "DELETE" and/or "TRUNCATE". */
+  events: string[];
+  /** The `CREATE TRIGGER` statement. */
+  definition: string;
+}
+
+/** A stored function or procedure (PostgreSQL, MySQL). */
+export interface RoutineInfo {
+  /** The name to write in SQL; `schema.name` outside the search_path. */
+  name: string;
+  schema?: string;
+  kind: "function" | "procedure";
+  /** Parameter list as the engine prints it. */
+  arguments: string;
+  /** The `CREATE` statement; empty when the user may not read it. */
+  definition: string;
+}
+
+/** A PostgreSQL enum type (MySQL writes its enums in the column type). */
+export interface EnumInfo {
+  /** The name to write in SQL; `schema.name` outside the search_path. */
+  name: string;
+  schema: string;
+  /** Labels in their declared order. */
+  values: string[];
+}
+
+/** What `introspect_schema` answers. */
+export interface DatabaseIntrospection {
+  tables: TableInfo[];
+  routines: RoutineInfo[];
+  /** Absent when the database has none. */
+  enums?: EnumInfo[];
 }
 
 /**
@@ -159,25 +286,30 @@ export interface Snippet {
   blockType: BlockType;
 }
 
-/** Database engine for a connection. Only SQLite is functional in v0.1. */
-export type DbType = "sqlite" | "postgres" | "mysql";
-
 /** A serialized canvas node (any kind). */
 export interface NotebookNode {
   id: string;
   /** Absent in v1 files (all nodes were sqlBlock). */
-  type?: "sqlBlock" | "resultBlock" | "group";
+  type?: "sqlBlock" | "resultBlock" | "group" | "note" | "table";
   position: { x: number; y: number };
   /** Set on a block that lives inside a group container (v3+). */
   parentId?: string;
-  data: SqlBlockData | ResultBlockData | GroupBlockData;
+  data: SqlBlockData | ResultBlockData | GroupBlockData | NoteBlockData | TableNodeData;
 }
 
-/** A serialized edge. */
+/** A serialized link between two blocks. Dependency links are derived from
+ *  the SQL and never saved, so only `flow` and `result` appear on disk. */
 export interface NotebookEdge {
   id: string;
   source: string;
   target: string;
+  /** v6+. Older files are migrated: an edge into a result block is a
+   *  `result` link, any other edge becomes a `flow` link. */
+  kind?: "flow" | "result";
+  /** v6+: optional caption drawn on a flow link. */
+  label?: string;
+  /** Flow links: run the target only "ifRows" / "ifNoRows"; absent: always. */
+  condition?: RunCondition;
 }
 
 /** A serialized page (v4+). */
@@ -192,12 +324,18 @@ export interface NotebookPage {
 export interface NotebookFile {
   /** 1 → original. 2 → linked result blocks + `type` field.
    *  3 → group (container) nodes + `parentId`. 4 → multiple pages.
-   *  5 → cached db schema + snippets.
-   *  Loader tolerates all versions (v1–v3 = a single implicit page). */
-  version: 1 | 2 | 3 | 4 | 5;
+   *  5 → cached db schema + snippets. 6 → typed links (`kind`, `label`).
+   *  7 → `connection` (SQLite file or PostgreSQL/MySQL server) replaces
+   *  `dbType` + `dbPath`. Loader tolerates all versions (v1–v3 = a single
+   *  implicit page). */
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7;
   name: string;
-  dbType: DbType;
-  dbPath: string | null;
+  /** v7+: the project's database, without its password. */
+  connection?: DbConnection | null;
+  /** v1–v6: always "sqlite" in practice. */
+  dbType?: DbEngine;
+  /** v1–v6: SQLite file of the project. */
+  dbPath?: string | null;
   /** v5+: cached database structure, refreshed on DDL. */
   dbSchema?: DbSchema;
   /** v5+: saved favorite blocks, referenced as `{{name}}`. */
@@ -214,8 +352,12 @@ export interface RecentProject {
   name: string;
   /** Absolute path to the `.graft` file. */
   projectPath: string;
-  dbType: DbType;
-  dbPath: string | null;
+  /** Engine and short label of the database (e.g. `app.db`,
+   *  `me@db:5432/app`). Optional: entries saved before v7 have `dbPath`. */
+  engine?: DbEngine;
+  connectionLabel?: string;
+  /** Pre-v7 entries only. */
+  dbPath?: string | null;
   /** ISO timestamp of last open/save. */
   modifiedAt: string;
 }

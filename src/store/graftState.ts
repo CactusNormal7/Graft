@@ -1,0 +1,28 @@
+/**
+ * The whole application state, assembled from one slice per concern. Each
+ * slice lives in `./slices/` and only reaches into the others through `get()`.
+ */
+import type { StateCreator } from "zustand";
+import type { AutoRefreshSlice } from "./slices/autoRefreshSlice";
+import type { BlocksSlice } from "./slices/blocksSlice";
+import type { DataTransferSlice } from "./slices/dataTransferSlice";
+import type { ExecutionSlice } from "./slices/executionSlice";
+import type { HistorySlice } from "./slices/historySlice";
+import type { LinksSlice } from "./slices/linksSlice";
+import type { PagesSlice } from "./slices/pagesSlice";
+import type { ProjectSlice } from "./slices/projectSlice";
+import type { SnippetsSlice } from "./slices/snippetsSlice";
+import type { UiSlice } from "./slices/uiSlice";
+
+export type GraftState = ProjectSlice &
+  PagesSlice &
+  BlocksSlice &
+  LinksSlice &
+  ExecutionSlice &
+  SnippetsSlice &
+  DataTransferSlice &
+  UiSlice &
+  HistorySlice &
+  AutoRefreshSlice;
+
+export type SliceCreator<Slice> = StateCreator<GraftState, [], [], Slice>;

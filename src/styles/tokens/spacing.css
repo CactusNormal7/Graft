@@ -40,10 +40,10 @@
   --w-command-palette: 560px;
 
   /* --- Border radii --- */
-  --radius-sm:   4px;   /* tight: badges, chips */
-  --radius-md:   6px;   /* buttons, inputs, cells */
-  --radius-lg:   8px;   /* cards, dropdowns */
-  --radius-xl:   10px;  /* panels, modals, blocks */
+  --radius-sm:   6px;   /* tight: badges, chips */
+  --radius-md:   8px;   /* buttons, inputs, cells */
+  --radius-lg:   12px;  /* cards, dropdowns, blocks */
+  --radius-xl:   16px;  /* panels, modals */
   --radius-full: 9999px; /* pills */
 
   /* --- Density mode: compact (default) --- */

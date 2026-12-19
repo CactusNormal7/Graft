@@ -1,53 +1,128 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SqlBlockData } from "../types";
 
 // The store talks to the backend through Tauri IPC and native dialogs: replace
 // both with in-memory fakes.
 const files = new Map<string, string>();
-const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
-  switch (cmd) {
+const existingDatabases = new Set<string>(["/tmp/x.db"]);
+const executedSql: string[] = [];
+const executedOn: unknown[] = [];
+const keychain = new Map<string, string>();
+let failingSql: string | null = null;
+/** What the backend rejects `failingSql` with. */
+let failure: unknown = new Error("boom");
+let sessionResets = 0;
+let isInTransaction: boolean | null = false;
+let introspectedTables: unknown[] = [];
+/** What `/tmp/other.db` answers, for schema comparisons. */
+const OTHER_DATABASE = "/tmp/other.db";
+let otherIntrospectedTables: unknown[] = [];
+const TWO_RESULTS_SCRIPT = "SELECT count(*) AS total FROM t; SELECT 1 AS x";
+
+const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+  switch (command) {
     case "load_notebook":
       return files.get(args!.path as string);
     case "save_notebook":
+    case "write_text_file":
       files.set(args!.path as string, args!.contents as string);
       return null;
+    case "write_sql_files": {
+      const written = args!.files as { name: string; contents: string }[];
+      for (const file of written) files.set(`${args!.directory}/${file.name}`, file.contents);
+      return written.length;
+    }
+    case "read_sql_files":
+      return [
+        { name: "002_add_orders.sql", contents: "CREATE TABLE orders (id int);" },
+        { name: "001_create_users.sql", contents: "-- Create users\nCREATE TABLE users (id int);\n" },
+        { name: "001_create_users.down.sql", contents: "DROP TABLE users;" },
+      ];
+    case "path_exists":
+      return existingDatabases.has(args!.path as string);
     case "introspect_schema":
-      return [];
-    case "execute_sql":
+      return {
+        tables: (args!.connection as { path?: string }).path === OTHER_DATABASE ? otherIntrospectedTables : introspectedTables,
+        routines: [],
+      };
+    case "create_project_paths":
+      return { projectPath: `${args!.dir}/${args!.name}.graft`, dbPath: `${args!.dir}/${args!.name}.db` };
+    case "cancel_query":
+      return false;
+    case "transaction_state":
+      return isInTransaction;
+    case "reset_session":
+      sessionResets += 1;
+      return null;
+    case "save_password":
+      keychain.set(args!.credentialId as string, args!.password as string);
+      return null;
+    case "delete_password":
+      keychain.delete(args!.credentialId as string);
+      return null;
+    case "execute_sql": {
+      const sql = args!.sql as string;
+      executedSql.push(sql);
+      executedOn.push(args!.connection);
+      if (sql === failingSql) throw failure;
+      if (sql.startsWith(TWO_RESULTS_SCRIPT)) {
+        const earlier_result_sets = [{ columns: ["total"], rows: [[3]], total_rows: 1, truncated: false }];
+        return { columns: ["x"], rows: [[1]], rows_affected: 0, elapsed_ms: 1, earlier_result_sets };
+      }
       return { columns: ["x"], rows: [[1]], rows_affected: 0, elapsed_ms: 1 };
+    }
   }
-  throw new Error(`unexpected command ${cmd}`);
+  throw new Error(`unexpected command ${command}`);
 });
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 const confirmDialog = vi.fn(async () => false);
+const pickExportFile = vi.fn(async (): Promise<string | null> => "/out/export.sql");
 vi.mock("../native", () => ({
   confirmDialog,
-  pickExportFile: vi.fn(),
+  pickExportFile,
+  pickExportDirectory: vi.fn(async () => "/out/migrations"),
+  pickImportDirectory: vi.fn(async () => "/repo/migrations"),
   pickImportFile: vi.fn(),
   pickProjectFile: vi.fn(),
+  pickSqliteFile: vi.fn(),
   setUnsavedChanges: vi.fn(async () => undefined),
 }));
 
 const { useGraftStore, hasUnsavedChanges } = await import("./useGraftStore");
 const store = useGraftStore;
+const { CANVAS_STEP_DELAY_MS } = await import("./slices/historySlice");
+const { isSqlNode } = await import("./canvasModel");
 const unsaved = () => hasUnsavedChanges(store.getState());
 
-function writeProject(path: string, name: string) {
+function writeProject(path: string, name: string, extra: Record<string, unknown> = {}) {
   files.set(
     path,
-    JSON.stringify({ version: 5, name, dbType: "sqlite", dbPath: "/tmp/x.db", pages: [] }),
+    JSON.stringify({ version: 5, name, dbType: "sqlite", dbPath: "/tmp/x.db", pages: [], ...extra }),
   );
 }
 
-describe("unsaved changes", () => {
-  beforeEach(async () => {
-    files.clear();
-    confirmDialog.mockClear();
-    writeProject("/p/a.graft", "a");
-    writeProject("/p/b.graft", "b");
-    await store.getState().openProjectByPath("/p/a.graft");
-  });
+beforeEach(async () => {
+  // Auto-save timers would outlive a test and write into the next one.
+  store.setState({ isAutoSaveEnabled: false });
+  files.clear();
+  executedSql.length = 0;
+  executedOn.length = 0;
+  keychain.clear();
+  failingSql = null;
+  failure = new Error("boom");
+  introspectedTables = [];
+  writeProject("/p/a.graft", "a");
+  writeProject("/p/b.graft", "b");
+  // Leave whatever the previous test did without being asked to confirm.
+  confirmDialog.mockReset();
+  confirmDialog.mockResolvedValue(true);
+  await store.getState().openProjectByPath("/p/a.graft");
+  confirmDialog.mockReset();
+  confirmDialog.mockResolvedValue(false);
+});
 
+describe("unsaved changes", () => {
   it("starts clean after opening a project", () => {
     expect(store.getState().projectName).toBe("a");
     expect(unsaved()).toBe(false);
@@ -56,13 +131,18 @@ describe("unsaved changes", () => {
   it("counts edits but not run results", async () => {
     store.getState().addBlock("query");
     expect(unsaved()).toBe(true);
-    await store.getState().saveNotebook();
+    await store.getState().saveProject();
     expect(unsaved()).toBe(false);
 
     const id = store.getState().nodes[0].id;
     await store.getState().runBlock(id);
     expect(store.getState().nodes[0].data.status).toBe("success");
     expect(unsaved()).toBe(false);
+  });
+
+  it("counts a project rename", () => {
+    store.getState().renameProject("renamed");
+    expect(unsaved()).toBe(true);
   });
 
   it("asks before discarding, and keeps the project when refused", async () => {
@@ -88,13 +168,1030 @@ describe("unsaved changes", () => {
     vi.useFakeTimers();
     try {
       store.getState().addBlock("query");
-      expect(store.getState().dirty).toBe(false);
+      expect(store.getState().isDirty).toBe(false);
       await vi.runAllTimersAsync();
-      expect(store.getState().dirty).toBe(true);
-      await store.getState().saveNotebook();
-      expect(store.getState().dirty).toBe(false);
+      expect(store.getState().isDirty).toBe(true);
+      await store.getState().saveProject();
+      expect(store.getState().isDirty).toBe(false);
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("auto-save", () => {
+  it("saves the project once changes have settled", async () => {
+    vi.useFakeTimers();
+    try {
+      store.setState({ isAutoSaveEnabled: true });
+      store.getState().addBlock("query");
+      await vi.advanceTimersByTimeAsync(5000);
+
+      expect(unsaved()).toBe(false);
+      expect(files.get("/p/a.graft")).toContain('"blockType": "query"');
+    } finally {
+      store.setState({ isAutoSaveEnabled: false });
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves changes unsaved when turned off", async () => {
+    vi.useFakeTimers();
+    try {
+      store.getState().addBlock("query");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(unsaved()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("replace in all blocks", () => {
+  it("replaces in every page and reports what changed", () => {
+    const first = store.getState().addBlock("query");
+    store.getState().updateSql(first, "SELECT * FROM users JOIN users_archive USING (id)");
+    store.getState().addPage();
+    const second = store.getState().addBlock("query");
+    store.getState().updateSql(second, "DELETE FROM Users");
+
+    const query = { text: "users", isCaseSensitive: false, isWholeWord: true };
+    expect(store.getState().replaceInAllBlocks(query, "accounts")).toEqual({ matchCount: 2, blockCount: 2 });
+
+    const allSql = store
+      .getState()
+      .pages.flatMap((page) => (page.id === store.getState().activePageId ? store.getState().nodes : page.nodes))
+      .map((node) => (node.data as { sql?: string }).sql)
+      .filter(Boolean);
+    expect(allSql).toEqual(["SELECT * FROM accounts JOIN users_archive USING (id)", "DELETE FROM accounts"]);
+  });
+});
+
+describe("running a zone", () => {
+  it("runs only the blocks inside the zone", async () => {
+    store.getState().addGroup({ x: 0, y: 0 });
+    const zoneId = store.getState().nodes.find((node) => node.type === "group")!.id;
+    const inside = store.getState().addBlock("query", { x: 2000, y: 0 });
+    const outside = store.getState().addBlock("query", { x: 4000, y: 0 });
+    store.getState().updateSql(inside, "SELECT 'inside'");
+    store.getState().updateSql(outside, "SELECT 'outside'");
+    store.getState().reparentNode(inside, zoneId, { x: 20, y: 40 });
+
+    await store.getState().runZone(zoneId);
+    expect(executedSql).toContain("SELECT 'inside'");
+    expect(executedSql).not.toContain("SELECT 'outside'");
+  });
+});
+
+describe("moving a block to another page", () => {
+  it("takes the block and its result block, and drops links to blocks left behind", async () => {
+    const firstPageId = store.getState().activePageId;
+    store.getState().addPage();
+    const secondPageId = store.getState().activePageId;
+    store.getState().switchPage(firstPageId);
+    const staying = store.getState().addBlock("query");
+    const moving = store.getState().addBlock("query");
+    store.getState().connectBlocks({ source: staying, target: moving, sourceHandle: null, targetHandle: null });
+    store.getState().setResultInSeparateBlock(moving, true);
+    await store.getState().runBlock(moving);
+
+    store.getState().moveBlockToPage(moving, secondPageId);
+
+    const state = store.getState();
+    expect(state.nodes.map((node) => node.id)).toEqual([staying]);
+    expect(state.edges).toEqual([]);
+    const secondPage = state.pages.find((page) => page.id === secondPageId)!;
+    expect(secondPage.nodes.map((node) => node.type).sort()).toEqual(["resultBlock", "sqlBlock"]);
+    expect(secondPage.edges.map((edge) => edge.data?.kind)).toEqual(["result"]);
+  });
+});
+
+describe("selecting a block", () => {
+  it("selects that block alone and makes it the focused one", () => {
+    const first = store.getState().addBlock("query");
+    const second = store.getState().addBlock("query");
+    store.getState().selectOnlyBlock(first);
+
+    store.getState().selectOnlyBlock(second);
+
+    const selected = store.getState().nodes.filter((node) => node.selected).map((node) => node.id);
+    expect(selected).toEqual([second]);
+    expect(store.getState().focusedBlockId).toBe(second);
+  });
+});
+
+describe("splitting a block", () => {
+  it("chains one block per statement and hands the outgoing links to the last one", () => {
+    const script = store.getState().addBlock("migration");
+    const next = store.getState().addBlock("query");
+    store.getState().updateSql(script, "CREATE TABLE t (a INT);\n-- seed\nINSERT INTO t VALUES (1);");
+    store.getState().connectBlocks({ source: script, target: next, sourceHandle: null, targetHandle: null });
+
+    store.getState().splitBlockIntoStatements(script);
+
+    const state = store.getState();
+    const seed = state.nodes.find((node) => node.type === "sqlBlock" && node.data.sql.startsWith("-- seed"))!;
+    const sqlOf = (id: string) => state.nodes.find((node) => node.id === id)!.data.sql;
+    expect(sqlOf(script)).toBe("CREATE TABLE t (a INT);");
+    expect(seed.data).toMatchObject({ blockType: "migration" });
+    const flowLinks = state.edges.map((edge) => [edge.source, edge.target]);
+    expect(flowLinks).toEqual(expect.arrayContaining([[script, seed.id], [seed.id, next]]));
+    expect(flowLinks).not.toContainEqual([script, next]);
+  });
+});
+
+describe("canvas undo", () => {
+  // A step closes once the canvas has been still for a moment.
+  const pauseEditing = () => vi.advanceTimersByTime(CANVAS_STEP_DELAY_MS);
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("takes back a removal and a move, but never what was typed since", () => {
+    const id = store.getState().addBlock("query", { x: 0, y: 0 });
+    store.getState().updateSql(id, "SELECT 1");
+    pauseEditing();
+    store.getState().deleteNodes([id]);
+    pauseEditing();
+
+    store.getState().undoCanvasChange();
+    const blockOf = () => store.getState().nodes.find((node) => node.id === id);
+    expect(blockOf()?.data.sql).toBe("SELECT 1");
+
+    store.getState().onNodesChange([{ id, type: "position", position: { x: 500, y: 0 } }]);
+    pauseEditing();
+    store.getState().updateSql(id, "SELECT 2");
+    store.getState().undoCanvasChange();
+    expect(blockOf()?.position).toEqual({ x: 0, y: 0 });
+    expect(blockOf()?.data.sql).toBe("SELECT 2");
+
+    store.getState().redoCanvasChange();
+    expect(blockOf()?.position).toEqual({ x: 500, y: 0 });
+    expect(store.getState().canRedoCanvas).toBe(false);
+  });
+});
+
+describe("copy and paste", () => {
+  it("pastes copies of the selected blocks, at the pointer, on another page", () => {
+    const first = store.getState().addBlock("query", { x: 100, y: 100 });
+    const second = store.getState().addBlock("query", { x: 700, y: 100 });
+    store.getState().updateSql(first, "SELECT 1");
+    store.getState().connectBlocks({ source: first, target: second, sourceHandle: null, targetHandle: null });
+    store.setState({ nodes: store.getState().nodes.map((node) => ({ ...node, selected: true })) });
+    store.getState().copySelection();
+
+    store.getState().addPage();
+    store.getState().pasteClipboard({ x: 0, y: 0 });
+
+    const pasted = store.getState().nodes.filter((node) => node.type === "sqlBlock");
+    expect(pasted.map((node) => node.position)).toEqual(expect.arrayContaining([{ x: 0, y: 0 }, { x: 600, y: 0 }]));
+    expect(pasted.some((node) => node.id === first)).toBe(false);
+    expect(pasted.find((node) => node.position.x === 0)?.data.sql).toBe("SELECT 1");
+    expect(store.getState().edges).toHaveLength(1);
+  });
+});
+
+describe("result baseline", () => {
+  it("keeps the displayed result for the session, never in the file", async () => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "SELECT 1");
+    await store.getState().runBlock(id);
+
+    store.getState().setResultBaseline(id, true);
+    const baselineOf = () => (store.getState().nodes.find((node) => node.id === id)!.data as SqlBlockData).baseline;
+    expect(baselineOf()?.columns.length).toBeGreaterThan(0);
+
+    await store.getState().saveProject();
+    const savedNodes = JSON.parse(files.get("/p/a.graft")!).pages[0].nodes as { data: object }[];
+    expect(savedNodes.some((node) => "baseline" in node.data)).toBe(false);
+
+    store.getState().setResultBaseline(id, false);
+    expect(baselineOf()).toBeUndefined();
+  });
+});
+
+describe("migrations", () => {
+  const appliedOf = (id: string) =>
+    (store.getState().nodes.find((node) => node.id === id)!.data as SqlBlockData).appliedMigration;
+
+  it("marks a migration applied once it ran in full, and saves the mark", async () => {
+    const id = store.getState().addBlock("migration");
+    store.getState().updateSql(id, "CREATE TABLE t (id INTEGER);");
+
+    await store.getState().runBlock(id, { from: 0, to: 6 });
+    expect(appliedOf(id)).toBeUndefined();
+
+    await store.getState().runBlock(id);
+    expect(appliedOf(id)?.target).toBe("x.db");
+
+    await store.getState().saveProject();
+    const savedNodes = JSON.parse(files.get("/p/a.graft")!).pages[0].nodes as { data: SqlBlockData }[];
+    expect(savedNodes.some((node) => node.data.appliedMigration?.target === "x.db")).toBe(true);
+  });
+
+  it("runs only the migrations still to apply, in page order", async () => {
+    const applied = store.getState().addBlock("migration", { x: 0, y: 0 });
+    const edited = store.getState().addBlock("migration", { x: 600, y: 0 });
+    const pending = store.getState().addBlock("migration", { x: 1200, y: 0 });
+    const query = store.getState().addBlock("query", { x: 1800, y: 0 });
+    store.getState().updateSql(applied, "CREATE TABLE a (id INTEGER);");
+    store.getState().updateSql(edited, "CREATE TABLE b (id INTEGER);");
+    store.getState().updateSql(pending, "CREATE TABLE c (id INTEGER);");
+    store.getState().updateSql(query, "SELECT 1");
+    store.getState().setMigrationApplied(applied, true);
+    store.getState().setMigrationApplied(edited, true);
+    store.getState().updateSql(edited, "CREATE TABLE b (id INTEGER, name TEXT);");
+    executedSql.length = 0;
+
+    await store.getState().runPendingMigrations();
+    expect(executedSql).toEqual(["CREATE TABLE b (id INTEGER, name TEXT);", "CREATE TABLE c (id INTEGER);"]);
+  });
+});
+
+describe("scripts returning several results", () => {
+  it("shows the last result first and switches to an earlier one", async () => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, TWO_RESULTS_SCRIPT);
+    await store.getState().runBlock(id);
+    const resultOf = () => (store.getState().nodes.find((node) => node.id === id)!.data as SqlBlockData).result!;
+    expect(resultOf().columns).toEqual(["x"]);
+
+    store.getState().showStatementResult(id, 0);
+    expect(resultOf()).toMatchObject({ columns: ["total"], rows: [[3]], shown_statement_result: 0 });
+  });
+});
+
+describe("conditional links", () => {
+  it("skips what follows an unmet condition, runs the rest, and saves the condition", async () => {
+    const check = store.getState().addBlock("query", { x: 0, y: 0 });
+    const fix = store.getState().addBlock("script", { x: 600, y: 0 });
+    const after = store.getState().addBlock("query", { x: 1200, y: 0 });
+    const independent = store.getState().addBlock("query", { x: 0, y: 600 });
+    store.getState().updateSql(check, "SELECT 'problem'");
+    store.getState().updateSql(fix, "UPDATE t SET fixed = 1");
+    store.getState().updateSql(after, "SELECT 'after'");
+    store.getState().updateSql(independent, "SELECT 'independent'");
+    store.getState().renameBlock(fix, "Fix");
+    store.getState().renameBlock(after, "After the fix");
+    store.getState().connectBlocks({ source: check, target: fix, sourceHandle: null, targetHandle: null });
+    store.getState().connectBlocks({ source: fix, target: after, sourceHandle: null, targetHandle: null });
+    const checkLink = store.getState().edges.find((edge) => edge.source === check)!;
+    store.getState().setLinkCondition(checkLink.id, "ifNoRows");
+    executedSql.length = 0;
+
+    await store.getState().runAll();
+    expect(executedSql).toEqual(["SELECT 'problem'", "SELECT 'independent'"]);
+    const toasts = store.getState().toasts;
+    expect(toasts[toasts.length - 1]?.message).toMatch(/Skipped "Fix", "After the fix": a link condition/);
+
+    await store.getState().saveProject();
+    const savedEdges = JSON.parse(files.get("/p/a.graft")!).pages[0].edges as { condition?: string }[];
+    expect(savedEdges.filter((edge) => edge.condition === "ifNoRows")).toHaveLength(1);
+  });
+});
+
+describe("schema changes", () => {
+  it("tells once, at the end of a chain, what it changed in the schema", async () => {
+    const first = store.getState().addBlock("migration", { x: 0, y: 0 });
+    const second = store.getState().addBlock("migration", { x: 600, y: 0 });
+    store.getState().updateSql(first, "CREATE TABLE a (id INTEGER);");
+    store.getState().updateSql(second, "CREATE TABLE b (id INTEGER);");
+    introspectedTables = ["a", "b"].map((name) => ({ name, kind: "table", columns: [], foreign_keys: [] }));
+    const toastCountBefore = store.getState().toasts.length;
+
+    await store.getState().runPendingMigrations();
+    await vi.waitFor(() => expect(store.getState().dbSchema).toHaveLength(2));
+
+    const newToasts = store.getState().toasts.slice(toastCountBefore);
+    expect(newToasts.map((toast) => toast.message)).toEqual(["Schema changed: +2 tables"]);
+  });
+});
+
+describe("merging blocks", () => {
+  it("joins the selected blocks in run order into the first one, keeping outside links", () => {
+    const later = store.getState().addBlock("query", { x: 0, y: 0 });
+    const first = store.getState().addBlock("migration", { x: 0, y: 900 });
+    const outside = store.getState().addBlock("query", { x: 900, y: 900 });
+    store.getState().updateSql(later, "INSERT INTO t VALUES (1)");
+    store.getState().updateSql(first, "CREATE TABLE t (a INT)\n-- table");
+    const link = (source: string, target: string) =>
+      store.getState().connectBlocks({ source, target, sourceHandle: null, targetHandle: null });
+    link(first, later);
+    link(later, outside);
+    store.setState({
+      nodes: store.getState().nodes.map((node) => ({ ...node, selected: node.id === first || node.id === later })),
+    });
+
+    store.getState().mergeSelectedBlocks();
+
+    const state = store.getState();
+    expect(state.nodes.some((node) => node.id === later)).toBe(false);
+    const merged = state.nodes.find((node) => node.id === first)!;
+    expect(merged.data.sql).toBe("CREATE TABLE t (a INT)\n-- table\n;\n\nINSERT INTO t VALUES (1);");
+    expect(state.edges.map((edge) => [edge.source, edge.target])).toEqual([[first, outside]]);
+  });
+});
+
+describe("arranging nodes", () => {
+  it("aligns the selected nodes and leaves the others alone", () => {
+    const first = store.getState().addBlock("query", { x: 100, y: 0 });
+    const second = store.getState().addBlock("query", { x: 300, y: 900 });
+    const untouched = store.getState().addBlock("query", { x: 2000, y: 0 });
+    store.setState({
+      nodes: store.getState().nodes.map((node) => ({ ...node, selected: node.id === first || node.id === second })),
+    });
+
+    store.getState().arrangeSelectedNodes("align-left");
+
+    const positionOf = (id: string) => store.getState().nodes.find((node) => node.id === id)!.position;
+    expect(positionOf(second)).toEqual({ x: 100, y: 900 });
+    expect(positionOf(first)).toEqual({ x: 100, y: 0 });
+    expect(positionOf(untouched)).toEqual({ x: 2000, y: 0 });
+  });
+});
+
+describe("diagnostics zone", () => {
+  it("opens the engine's health checks as blocks inside one zone, without running them", () => {
+    const zoneId = store.getState().addDiagnosticsZone()!;
+
+    const state = store.getState();
+    const zone = state.nodes.find((node) => node.id === zoneId)!;
+    const checks = state.nodes.filter((node) => node.parentId === zoneId);
+    expect(zone.data).toMatchObject({ title: "Diagnostics · SQLite" });
+    expect(checks.map((node) => node.type)).toEqual(Array(5).fill("sqlBlock"));
+    for (const check of checks) {
+      expect(check.position.x + check.width!).toBeLessThanOrEqual(zone.width!);
+      expect(check.position.y + check.height!).toBeLessThanOrEqual(zone.height!);
+    }
+    expect(executedSql).toEqual([]);
+  });
+});
+
+describe("placing new nodes", () => {
+  it("never drops a new block or note on top of another", () => {
+    const spot = { x: 400, y: 300 };
+    const first = store.getState().addBlock("query", spot);
+    const second = store.getState().addBlock("query", spot);
+    const note = store.getState().addNote(spot);
+    const positionOf = (id: string) => store.getState().nodes.find((node) => node.id === id)!.position;
+
+    expect(positionOf(first)).toEqual(spot);
+    expect(positionOf(second).y).toBeGreaterThan(spot.y);
+    expect(positionOf(note).y).toBeGreaterThan(positionOf(second).y);
+  });
+});
+
+describe("links", () => {
+  const addQuery = (sql: string) => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, sql);
+    return id;
+  };
+
+  it("draws flow links and refuses loops", () => {
+    const first = addQuery("SELECT 1");
+    const second = addQuery("SELECT 2");
+    store.getState().connectBlocks({ source: first, target: second, sourceHandle: null, targetHandle: null });
+    expect(store.getState().edges).toHaveLength(1);
+
+    store.getState().connectBlocks({ source: second, target: first, sourceHandle: null, targetHandle: null });
+    expect(store.getState().edges).toHaveLength(1);
+    expect(store.getState().toasts[store.getState().toasts.length - 1]?.message).toMatch(/loop/);
+  });
+
+  it("removes the links of a deleted block", () => {
+    const first = addQuery("SELECT 1");
+    const second = addQuery("SELECT 2");
+    store.getState().connectBlocks({ source: first, target: second, sourceHandle: null, targetHandle: null });
+    store.getState().deleteNodes([first]);
+    expect(store.getState().edges).toEqual([]);
+  });
+
+  it("runs a chain in link order and stops at the first error", async () => {
+    const first = addQuery("SELECT 'first'");
+    const second = addQuery("SELECT 'second'");
+    const third = addQuery("SELECT 'third'");
+    const connect = (source: string, target: string) =>
+      store.getState().connectBlocks({ source, target, sourceHandle: null, targetHandle: null });
+    connect(third, second);
+    connect(second, first);
+
+    await store.getState().runChain(third);
+    expect(executedSql).toEqual(["SELECT 'third'", "SELECT 'second'", "SELECT 'first'"]);
+
+    executedSql.length = 0;
+    failingSql = "SELECT 'second'";
+    await store.getState().runChain(third);
+    expect(executedSql).toEqual(["SELECT 'third'", "SELECT 'second'"]);
+    const statusOf = (id: string) => store.getState().nodes.find((node) => node.id === id)?.data.status;
+    expect(statusOf(second)).toBe("error");
+    expect(statusOf(first)).toBe("idle");
+  });
+
+  it("migrates untyped links from older files", async () => {
+    writeProject("/p/old.graft", "old", {
+      version: 4,
+      pages: [
+        {
+          id: "p1",
+          name: "Page 1",
+          nodes: [
+            { id: "a", type: "sqlBlock", position: { x: 0, y: 0 }, data: { title: "A", blockType: "query", sql: "" } },
+            { id: "b", type: "sqlBlock", position: { x: 0, y: 0 }, data: { title: "B", blockType: "query", sql: "" } },
+            { id: "r", type: "resultBlock", position: { x: 0, y: 0 }, data: { sourceId: "a", sourceTitle: "A" } },
+          ],
+          edges: [
+            { id: "e1", source: "a", target: "b" },
+            { id: "e2", source: "a", target: "r" },
+          ],
+        },
+      ],
+    });
+    await store.getState().openProjectByPath("/p/old.graft");
+    const kinds = store.getState().edges.map((edge) => edge.data?.kind);
+    expect(kinds).toEqual(["flow", "result"]);
+  });
+});
+
+describe("database file", () => {
+  it("refuses to run against a database file that disappeared", async () => {
+    writeProject("/p/lost.graft", "lost", { dbPath: "/tmp/gone.db" });
+    await store.getState().openProjectByPath("/p/lost.graft");
+    await vi.waitFor(() => expect(store.getState().dbStatus).toBe("missing"));
+
+    const id = store.getState().addBlock("query");
+    await store.getState().runBlock(id);
+    expect(executedSql).toEqual([]);
+    expect(store.getState().nodes[0].data.status).toBe("error");
+  });
+});
+
+describe("database connections", () => {
+  const server = {
+    engine: "postgres" as const,
+    host: "db.internal",
+    port: 5432,
+    database: "app",
+    user: "me",
+    sslMode: "require" as const,
+  };
+
+  it("reads the SQLite path of files saved before v7", () => {
+    expect(store.getState().connection).toEqual({ engine: "sqlite", path: "/tmp/x.db" });
+  });
+
+  it("keeps a server password in the keychain, never in the project file", async () => {
+    confirmDialog.mockResolvedValue(true);
+    const isCreated = await store.getState().createProject({
+      name: "prod",
+      directory: "/p",
+      database: { engine: "server", server, password: "s3cret" },
+      withSampleCanvas: true,
+    });
+    expect(isCreated).toBe(true);
+
+    const connection = store.getState().connection;
+    expect(connection).toMatchObject({ engine: "postgres", host: "db.internal" });
+    const credentialId = connection?.engine === "postgres" ? connection.credentialId : undefined;
+    expect(keychain.get(credentialId!)).toBe("s3cret");
+
+    const saved = files.get("/p/prod.graft")!;
+    expect(saved).not.toContain("s3cret");
+    expect(JSON.parse(saved)).toMatchObject({ version: 7, connection: { engine: "postgres", credentialId } });
+
+    // The sample chain is written for the server's dialect.
+    const seed = store.getState().nodes.find((node) => node.data.title === "Seed data");
+    expect(seed?.data.sql).toContain("ON CONFLICT DO NOTHING");
+
+    const report = store.getState().nodes.find((node) => node.data.title === "Revenue by customer")!;
+    await store.getState().runBlock(report.id);
+    expect(executedOn[executedOn.length - 1]).toEqual(connection);
+  });
+
+  it("forgets the saved password when the field is cleared", async () => {
+    keychain.set("graft-old", "x");
+    await store.getState().changeConnection({ ...server, credentialId: "graft-old" }, "");
+    expect(keychain.has("graft-old")).toBe(false);
+    expect(store.getState().connection).not.toHaveProperty("credentialId", "graft-old");
+  });
+
+  it("remembers a server connection once it works, for the next project", async () => {
+    store.setState({ savedConnections: [] });
+    await store.getState().changeConnection(server, null);
+    expect(store.getState().savedConnections.map((saved) => saved.connection)).toEqual([server]);
+  });
+
+  it("reuses the keychain password of a saved connection for a new project", async () => {
+    keychain.set("graft-shared", "s3cret");
+    confirmDialog.mockResolvedValue(true);
+    await store.getState().createProject({
+      name: "second",
+      directory: "/p",
+      database: { engine: "server", server: { ...server, credentialId: "graft-shared" }, password: null },
+      withSampleCanvas: false,
+    });
+    expect(keychain.get("graft-shared")).toBe("s3cret");
+    expect(store.getState().connection).toHaveProperty("credentialId", "graft-shared");
+  });
+
+  it("generates SQL in the project's dialect", () => {
+    store.setState({ connection: { ...server, engine: "mysql", port: 3306 } });
+    store.getState().addSelectBlock("orders");
+    const nodes = store.getState().nodes;
+    expect(nodes[nodes.length - 1].data.sql).toBe("SELECT * FROM `orders` LIMIT 100;");
+  });
+});
+
+describe("run history", () => {
+  it("records each run of a block, newest first, without saving it in the file", async () => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "SELECT 1");
+    await store.getState().runBlock(id);
+    store.getState().updateSql(id, "SELECT 'broken'");
+    failingSql = "SELECT 'broken'";
+    await store.getState().runBlock(id);
+
+    const block = store.getState().nodes.find((node) => node.id === id)!;
+    const history = (block.data as { history: { sql: string; status: string; rowCount: number | null }[] }).history;
+    expect(history.map((run) => [run.sql, run.status])).toEqual([
+      ["SELECT 'broken'", "error"],
+      ["SELECT 1", "success"],
+    ]);
+    expect(history[1].rowCount).toBe(1);
+
+    await store.getState().saveProject();
+    expect(JSON.parse(files.get("/p/a.graft")!).pages[0].nodes.some((node: { data: object }) => "history" in node.data)).toBe(false);
+  });
+});
+
+describe("block tags", () => {
+  it("saves a block's tags in the project file, and no empty list once they are all removed", async () => {
+    const id = store.getState().addBlock("query");
+    store.getState().setBlockTags(id, ["perf", "audit"]);
+    expect(unsaved()).toBe(true);
+    await store.getState().saveProject();
+    const savedBlock = () =>
+      JSON.parse(files.get("/p/a.graft")!).pages[0].nodes.find((node: { id: string }) => node.id === id);
+    expect(savedBlock().data.tags).toEqual(["perf", "audit"]);
+
+    store.getState().setBlockTags(id, []);
+    await store.getState().saveProject();
+    expect("tags" in savedBlock().data).toBe(false);
+  });
+
+  it("filters by a tag only while the page uses it", async () => {
+    const { activeBlockTag } = await import("./activeBlockTag");
+    const id = store.getState().addBlock("query");
+    store.getState().setBlockTags(id, ["perf"]);
+    store.getState().filterBlocksByTag("perf");
+    expect(activeBlockTag(store.getState())).toBe("perf");
+    store.getState().filterBlocksByTag("elsewhere");
+    expect(activeBlockTag(store.getState())).toBeNull();
+  });
+
+  it("shows the sidebar when filtering the block list by a tag", () => {
+    if (store.getState().isSidebarVisible) store.getState().toggleSidebar();
+    store.getState().filterBlocksByTag("perf");
+    expect(store.getState().blockTagFilter).toBe("perf");
+    expect(store.getState().isSidebarVisible).toBe(true);
+  });
+});
+
+describe("notes", () => {
+  it("saves a note's text with the page and opens it again as a note", async () => {
+    const id = store.getState().addNote({ x: 10, y: 20 });
+    store.getState().updateNoteText(id, "Run the backfill before v2.3");
+    await store.getState().saveProject();
+
+    const savedNote = JSON.parse(files.get("/p/a.graft")!).pages[0].nodes.find((node: { id: string }) => node.id === id);
+    expect(savedNote.type).toBe("note");
+    expect(savedNote.data).toEqual({ text: "Run the backfill before v2.3", width: 280, height: 180 });
+
+    await store.getState().openProjectByPath("/p/a.graft");
+    const reopened = store.getState().nodes.find((node) => node.id === id)!;
+    expect(reopened.type).toBe("note");
+    expect(reopened.data.text).toBe("Run the backfill before v2.3");
+  });
+});
+
+describe("page export", () => {
+  it("writes the notes, then the blocks in execution order with favorites expanded", async () => {
+    store.setState({ nodes: [], edges: [] });
+    const second = store.getState().openSqlBlock({ title: "Second", blockType: "query", sql: "SELECT 2;" }, { x: 0, y: 0 });
+    const first = store
+      .getState()
+      .openSqlBlock({ title: "First", blockType: "migration", sql: "SELECT {{one}};" }, { x: 0, y: 500 });
+    store.getState().connectBlocks({ source: first, target: second, sourceHandle: null, targetHandle: null });
+    store.setState({ snippets: [{ id: "s1", name: "one", sql: "SELECT 1", blockType: "query" }] });
+    store.getState().updateNoteText(store.getState().addNote({ x: 900, y: 0 }), "Context first.");
+
+    await store.getState().exportActivePage("sql");
+
+    const script = files.get("/out/export.sql")!;
+    expect(script).toContain("-- Context first.");
+    expect(script.indexOf("-- First  [migration]")).toBeLessThan(script.indexOf("-- Second  [query]"));
+    expect(script).toContain("SELECT (SELECT 1);");
+  });
+
+  it("tells the user when the page is empty instead of writing a file", async () => {
+    store.setState({ nodes: [], edges: [] });
+    pickExportFile.mockClear();
+    await store.getState().exportActivePage("markdown");
+    expect(pickExportFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("migration files", () => {
+  it("writes the page's migrations as numbered files, in execution order", async () => {
+    store.setState({ nodes: [], edges: [] });
+    const second = store.getState().addBlock("migration", { x: 0, y: 600 });
+    const first = store.getState().addBlock("migration", { x: 0, y: 0 });
+    store.getState().addBlock("query", { x: 0, y: 300 });
+    store.getState().renameBlock(first, "Create users");
+    store.getState().renameBlock(second, "Add orders");
+    store.getState().updateSql(first, "CREATE TABLE users (id int);");
+
+    await store.getState().exportMigrationFiles();
+
+    expect(files.get("/out/migrations/001_create_users.sql")).toBe("-- Create users\nCREATE TABLE users (id int);\n");
+    expect(files.has("/out/migrations/002_add_orders.sql")).toBe(true);
+  });
+
+  it("imports a migrations folder as chained migration blocks in a zone, rollbacks left out", async () => {
+    store.setState({ nodes: [], edges: [] });
+    await store.getState().importMigrationFolder();
+
+    const blocks = store.getState().nodes.filter(isSqlNode);
+    expect(blocks.map((block) => [block.data.title, block.data.blockType, block.data.sql])).toEqual([
+      ["Create users", "migration", "CREATE TABLE users (id int);"],
+      ["Add orders", "migration", "CREATE TABLE orders (id int);"],
+    ]);
+    const [link] = store.getState().edges;
+    expect([link.source, link.target, link.data?.kind]).toEqual([blocks[0].id, blocks[1].id, "flow"]);
+    expect(blocks[1].position.y).toBeGreaterThan(blocks[0].position.y);
+    const zone = store.getState().nodes.find((node) => node.id === blocks[0].parentId)!;
+    expect((zone.data as { title: string }).title).toBe("Migrations · migrations");
+  });
+});
+
+describe("auto-refresh", () => {
+  const REFRESH_SECONDS = 5;
+  const refreshCount = (sql: string) => executedSql.filter((executed) => executed === sql).length;
+
+  it("re-runs a read-only block until told to stop", async () => {
+    vi.useFakeTimers();
+    try {
+      const block = store.getState().addBlock("query");
+      store.getState().updateSql(block, "SELECT * FROM pg_stat_activity");
+      store.getState().setAutoRefresh(block, REFRESH_SECONDS);
+      await vi.advanceTimersByTimeAsync(REFRESH_SECONDS * 1000 * 2);
+      expect(refreshCount("SELECT * FROM pg_stat_activity")).toBe(3);
+      expect(store.getState().autoRefreshSeconds[block]).toBe(REFRESH_SECONDS);
+
+      store.getState().setAutoRefresh(block, null);
+      await vi.advanceTimersByTimeAsync(REFRESH_SECONDS * 1000 * 2);
+      expect(refreshCount("SELECT * FROM pg_stat_activity")).toBe(3);
+      expect(store.getState().autoRefreshSeconds).toEqual({});
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses SQL that may write", () => {
+    const block = store.getState().addBlock("query");
+    store.getState().updateSql(block, "DELETE FROM jobs");
+    store.getState().setAutoRefresh(block, REFRESH_SECONDS);
+    expect(store.getState().autoRefreshSeconds).toEqual({});
+    expect(executedSql).not.toContain("DELETE FROM jobs");
+  });
+
+  it("stops after a failed run, and when the block is deleted", async () => {
+    vi.useFakeTimers();
+    try {
+      const failing = store.getState().addBlock("query");
+      store.getState().updateSql(failing, "SELECT broken");
+      failingSql = "SELECT broken";
+      store.getState().setAutoRefresh(failing, REFRESH_SECONDS);
+      await vi.advanceTimersByTimeAsync(REFRESH_SECONDS * 1000 * 2);
+      expect(refreshCount("SELECT broken")).toBe(1);
+
+      const deleted = store.getState().addBlock("query");
+      store.getState().updateSql(deleted, "SELECT 2");
+      store.getState().setAutoRefresh(deleted, REFRESH_SECONDS);
+      await vi.advanceTimersByTimeAsync(0);
+      store.getState().deleteNodes([deleted]);
+      await vi.advanceTimersByTimeAsync(REFRESH_SECONDS * 1000 * 2);
+      expect(refreshCount("SELECT 2")).toBe(1);
+      expect(store.getState().autoRefreshSeconds).toEqual({});
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("migration rollback", () => {
+  it("opens a draft rollback beside the migration, not linked and not run", () => {
+    store.setState({ nodes: [], edges: [] });
+    const migration = store.getState().addBlock("migration", { x: 0, y: 0 });
+    store.getState().renameBlock(migration, "Create users");
+    store.getState().updateSql(migration, "CREATE TABLE users (id int);");
+    const executedBefore = executedSql.length;
+
+    const rollbackId = store.getState().addRollbackBlock(migration)!;
+
+    const rollback = store.getState().nodes.find((node) => node.id === rollbackId)!;
+    expect((rollback.data as { title: string; sql: string }).title).toBe("Rollback · Create users");
+    expect((rollback.data as { sql: string }).sql).toContain("DROP TABLE users;");
+    expect(rollback.position.x).toBeGreaterThan(0);
+    expect(store.getState().edges).toEqual([]);
+    expect(executedSql).toHaveLength(executedBefore);
+  });
+
+  it("opens nothing when no statement can be undone", () => {
+    store.setState({ nodes: [], edges: [] });
+    const migration = store.getState().addBlock("migration", { x: 0, y: 0 });
+    store.getState().updateSql(migration, "UPDATE users SET name = 'x';");
+    expect(store.getState().addRollbackBlock(migration)).toBeNull();
+    expect(store.getState().nodes).toHaveLength(1);
+  });
+});
+
+describe("schema comparison", () => {
+  const table = (name: string) => ({ name, kind: "table", columns: [], foreign_keys: [] });
+
+  it("writes the differences with another database in a note", async () => {
+    introspectedTables = [table("orders"), table("audit")];
+    otherIntrospectedTables = [table("orders")];
+    const noteId = await store.getState().compareSchemaWith({ engine: "sqlite", path: OTHER_DATABASE }, "other.db");
+
+    const note = store.getState().nodes.find((node) => node.id === noteId)!;
+    expect((note.data as { text: string }).text).toContain("Tables only here: audit");
+  });
+
+  it("only tells when both schemas are the same", async () => {
+    introspectedTables = [table("orders")];
+    otherIntrospectedTables = [table("orders")];
+    const nodeCount = store.getState().nodes.length;
+    expect(await store.getState().compareSchemaWith({ engine: "sqlite", path: OTHER_DATABASE }, "other.db")).toBeNull();
+    expect(store.getState().nodes).toHaveLength(nodeCount);
+  });
+});
+
+describe("schema as SQL", () => {
+  it("opens every table in a script block, referenced tables first", () => {
+    store.setState({
+      dbSchema: [
+        {
+          name: "orders",
+          kind: "table",
+          columns: [],
+          foreign_keys: [{ column: "customer_id", to_table: "customers", to_column: "id" }],
+        },
+        { name: "customers", kind: "table", columns: [], foreign_keys: [] },
+      ],
+    });
+    const blockId = store.getState().addSchemaDumpBlock();
+
+    const block = store.getState().nodes.find((node) => node.id === blockId)!.data as SqlBlockData;
+    expect(block.blockType).toBe("script");
+    expect(block.sql.indexOf("customers")).toBeLessThan(block.sql.indexOf("orders"));
+  });
+
+  it("opens nothing without a schema", () => {
+    store.setState({ dbSchema: [] });
+    expect(store.getState().addSchemaDumpBlock()).toBeNull();
+  });
+});
+
+describe("schema diagram", () => {
+  const customers = { name: "customers", kind: "table", columns: [], foreign_keys: [] };
+  const orders = {
+    name: "orders",
+    kind: "table",
+    columns: [],
+    foreign_keys: [{ column: "customer_id", to_table: "customers", to_column: "id" }],
+  };
+
+  it("draws every table on a new page, referenced tables on the left", () => {
+    store.setState({ dbSchema: [orders, customers] });
+    const pageCount = store.getState().pages.length;
+    store.getState().openSchemaDiagram();
+
+    expect(store.getState().pages).toHaveLength(pageCount + 1);
+    const tableNodes = store.getState().nodes.filter((node) => node.type === "table");
+    const xOf = (table: string) => tableNodes.find((node) => node.data.table === table)!.position.x;
+    expect(xOf("customers")).toBeLessThan(xOf("orders"));
+  });
+
+  it("draws a table once per page, and saves it without a fixed height", async () => {
+    store.setState({ dbSchema: [customers] });
+    const id = store.getState().addTableNode("customers");
+    expect(store.getState().addTableNode("customers")).toBe(id);
+
+    await store.getState().saveProject();
+    await store.getState().openProjectByPath("/p/a.graft");
+    const reopened = store.getState().nodes.find((node) => node.id === id)!;
+    expect(reopened.type).toBe("table");
+    expect(reopened.height).toBeUndefined();
+  });
+
+  it("says so instead of opening an empty diagram", () => {
+    store.setState({ dbSchema: [] });
+    const pageCount = store.getState().pages.length;
+    store.getState().openSchemaDiagram();
+    expect(store.getState().pages).toHaveLength(pageCount);
+  });
+});
+
+describe("transactions", () => {
+  it("follows the session's transaction after each run and ends it on request", async () => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "BEGIN");
+    isInTransaction = true;
+    await store.getState().runBlock(id);
+    await vi.waitFor(() => expect(store.getState().isInTransaction).toBe(true));
+
+    isInTransaction = false;
+    await store.getState().endTransaction("rollback");
+    expect(executedSql[executedSql.length - 1]).toBe("ROLLBACK");
+    expect(store.getState().isInTransaction).toBe(false);
+  });
+});
+
+describe("result export", () => {
+  it("writes the displayed result of a block as CSV", async () => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "SELECT 1 AS x");
+    await store.getState().runBlock(id);
+    pickExportFile.mockResolvedValueOnce("/out/result.csv");
+    await store.getState().exportResult(id, "csv");
+    expect(files.get("/out/result.csv")).toBe("x\r\n1\r\n");
+  });
+});
+
+describe("SQL formatting", () => {
+  it("reformats a block's SQL, and leaves it alone when the formatter cannot read it", () => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "select a from t");
+    store.getState().formatBlockSql(id);
+    const sqlOf = () => (store.getState().nodes.find((node) => node.id === id)!.data as { sql: string }).sql;
+    expect(sqlOf()).toBe("SELECT\n  a\nFROM\n  t\n");
+
+    store.getState().updateSql(id, "select 'unterminated");
+    store.getState().formatBlockSql(id);
+    expect(sqlOf()).toBe("select 'unterminated");
+  });
+});
+
+describe("production servers", () => {
+  const production = {
+    engine: "postgres" as const,
+    host: "db.internal",
+    port: 5432,
+    database: "app",
+    user: "me",
+    sslMode: "prefer" as const,
+  };
+
+  function useProductionServer() {
+    store.setState({
+      connection: production,
+      dbStatus: "ok",
+      savedConnections: [{ id: "c1", name: "Prod", isProduction: true, connection: production, lastUsedAt: "" }],
+    });
+  }
+
+  it("asks before running a change, and runs nothing when the user declines", async () => {
+    useProductionServer();
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "DELETE FROM users");
+    confirmDialog.mockResolvedValue(false);
+
+    expect(await store.getState().runBlock(id)).toBe(false);
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(executedSql).not.toContain("DELETE FROM users");
+  });
+
+  it("runs the change once the user confirms", async () => {
+    useProductionServer();
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "DELETE FROM users");
+    confirmDialog.mockResolvedValue(true);
+
+    expect(await store.getState().runBlock(id)).toBe(true);
+    expect(executedSql).toContain("DELETE FROM users");
+  });
+
+  it("runs plain reads without asking", async () => {
+    useProductionServer();
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "SELECT * FROM users");
+
+    await store.getState().runBlock(id);
+    expect(confirmDialog).not.toHaveBeenCalled();
+    expect(executedSql).toContain("SELECT * FROM users");
+  });
+
+  it("asks once for a whole run", async () => {
+    useProductionServer();
+    for (const sql of ["UPDATE a SET x = 1", "UPDATE b SET x = 1"]) {
+      store.getState().updateSql(store.getState().addBlock("query"), sql);
+    }
+    confirmDialog.mockResolvedValue(true);
+
+    await store.getState().runAll();
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(executedSql).toEqual(expect.arrayContaining(["UPDATE a SET x = 1", "UPDATE b SET x = 1"]));
+  });
+});
+
+describe("running a selection", () => {
+  it("runs only the selected text and places its error in the whole block", async () => {
+    const id = store.getState().addBlock("query");
+    const sql = "SELECT 1;\nSELECT broken;";
+    store.getState().updateSql(id, sql);
+    failingSql = "SELECT broken;";
+    failure = { message: "syntax error", position: 7 };
+    const from = sql.indexOf("SELECT broken");
+    await store.getState().runBlock(id, { from, to: sql.length });
+
+    expect(executedSql[executedSql.length - 1]).toBe("SELECT broken;");
+    const data = store.getState().nodes.find((node) => node.id === id)!.data as {
+      errorRange: { from: number } | null;
+      history: { isSelection?: boolean }[];
+    };
+    expect(data.errorRange?.from).toBe(from + "SELECT ".length);
+    expect(data.history[0].isSelection).toBe(true);
+  });
+});
+
+describe("query plan", () => {
+  it("opens an EXPLAIN of the block beside it and runs only the plan", async () => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "SELECT * FROM users;");
+    store.getState().explainBlock(id);
+    await vi.waitFor(() => expect(executedSql).toContain("EXPLAIN QUERY PLAN SELECT * FROM users"));
+
+    const nodes = store.getState().nodes;
+    const source = nodes.find((node) => node.id === id)!;
+    const plan = nodes[nodes.length - 1];
+    expect(plan.data.title).toMatch(/^Plan · /);
+    expect(plan.position.x).toBeGreaterThan(source.position.x);
+    expect(executedSql).not.toContain("SELECT * FROM users;");
+    expect(store.getState().edges.some((edge) => edge.source === id || edge.target === id)).toBe(false);
+  });
+});
+
+describe("SQL errors", () => {
+  const addFailingBlock = (sql: string) => {
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, sql);
+    failingSql = sql;
+    return id;
+  };
+  const blockData = (id: string) => store.getState().nodes.find((node) => node.id === id)!.data;
+
+  it("keeps the engine's message and where it located the problem", async () => {
+    const id = addFailingBlock("SELECT * FORM users");
+    failure = { message: 'syntax error at or near "FORM"', position: 9 };
+    await store.getState().runBlock(id);
+    expect(blockData(id)).toMatchObject({
+      status: "error",
+      error: 'syntax error at or near "FORM"',
+      errorRange: { from: 9, to: 13 },
+    });
+  });
+
+  it("does not locate errors in SQL rewritten by {{snippets}}", async () => {
+    store.setState({ snippets: [{ id: "s1", name: "base", sql: "SELECT 1", blockType: "query" }] });
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, "{{base}} FORM x");
+    failingSql = "(SELECT 1) FORM x";
+    failure = { message: "syntax error", position: 9 };
+    await store.getState().runBlock(id);
+    expect(blockData(id)).toMatchObject({ status: "error", errorRange: null });
+  });
+});
+
+describe("database session", () => {
+  it("says so when there is no query to interrupt", async () => {
+    await store.getState().cancelRunningQuery();
+    const lastToast = store.getState().toasts[store.getState().toasts.length - 1];
+    expect(lastToast).toMatchObject({ tone: "info", message: "No query is running." });
+  });
+
+  it("closes the session when leaving the project, so no transaction stays open", async () => {
+    const before = sessionResets;
+    await store.getState().closeProject();
+    expect(sessionResets).toBe(before + 1);
+  });
+});
+
+describe("interface preferences", () => {
+  it("toggles the sidebar from the View menu", () => {
+    const wasVisible = store.getState().isSidebarVisible;
+    store.getState().toggleSidebar();
+    expect(store.getState().isSidebarVisible).toBe(!wasVisible);
+    store.getState().toggleSidebar();
+    expect(store.getState().isSidebarVisible).toBe(wasVisible);
   });
 });

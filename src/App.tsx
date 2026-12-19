@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useGraftStore } from "./store/useGraftStore";
 import { HomeScreen } from "./screens/HomeScreen";
@@ -7,42 +6,47 @@ import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { PageTabs } from "./components/PageTabs";
 import { CommandPalette } from "./components/CommandPalette";
+import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
+import { ReplaceInBlocksModal } from "./components/ReplaceInBlocksModal";
+import { ShortcutsModal } from "./components/ShortcutsModal";
+import { Toasts } from "./components/Toasts";
+import { MenuCommandBridge } from "./components/MenuCommandBridge";
 import { GraftCanvas } from "./canvas/GraftCanvas";
+import { useSqlLanguageServer } from "./lsp/useSqlLanguageServer";
 
 function App() {
   const view = useGraftStore((s) => s.view);
-  const saveNotebook = useGraftStore((s) => s.saveNotebook);
+  const isSidebarVisible = useGraftStore((s) => s.isSidebarVisible);
 
-  // ⌘S / Ctrl+S saves the open project (also from inside a block editor).
-  useEffect(() => {
-    if (view !== "canvas") return;
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        void saveNotebook();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [view, saveNotebook]);
-
-  if (view === "home") {
-    return <HomeScreen />;
-  }
-
+  // The provider wraps both screens so the menu bar bridge (which zooms and
+  // places blocks) is always mounted, even on the home screen.
   return (
     <ReactFlowProvider>
-      <div className="app-shell">
-        <Toolbar />
-        <div className="app-body">
-          <Sidebar />
-          <GraftCanvas />
-        </div>
-        <PageTabs />
-        <StatusBar />
-        <CommandPalette />
-      </div>
+      <MenuCommandBridge />
+      <ShortcutsModal />
+      {view === "home" ? <HomeScreen /> : <ProjectWorkspace isSidebarVisible={isSidebarVisible} />}
     </ReactFlowProvider>
+  );
+}
+
+function ProjectWorkspace({ isSidebarVisible }: { isSidebarVisible: boolean }) {
+  useSqlLanguageServer();
+  return (
+    <div className="app-shell">
+      <Toolbar />
+      <div className="app-body">
+        {isSidebarVisible && <Sidebar />}
+        <main className="workspace">
+          <GraftCanvas />
+          <PageTabs />
+        </main>
+      </div>
+      <StatusBar />
+      <CommandPalette />
+      <ProjectSettingsModal />
+      <ReplaceInBlocksModal />
+      <Toasts />
+    </div>
   );
 }
 
