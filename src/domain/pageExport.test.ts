@@ -60,4 +60,37 @@ describe("page export", () => {
       "_3 row(s) affected._",
     );
   });
+
+  it("writes a standalone HTML report with every page text escaped", () => {
+    const result: QueryResult = {
+      columns: ["<b>"],
+      rows: [["</td><script>"], [null]],
+      rows_affected: 0,
+      elapsed_ms: 1,
+    };
+    const hostilePage: ExportedPage = {
+      projectName: "billing",
+      pageName: "A & B",
+      notes: ["<img src=x>"],
+      blocks: [{ title: "<i>Check</i>", blockType: "query", sql: "SELECT '<x>' AS \"a\"", result }],
+    };
+    const html = exportPage(hostilePage, "html");
+    expect(html.startsWith("<!DOCTYPE html>")).toBe(true);
+    expect(html).toContain("<h1>A &amp; B</h1>");
+    expect(html).toContain('<aside class="note">&lt;img src=x&gt;</aside>');
+    expect(html).toContain("<h2>&lt;i&gt;Check&lt;/i&gt;</h2>");
+    expect(html).toContain("<code>SELECT &#39;&lt;x&gt;&#39; AS &quot;a&quot;</code>");
+    expect(html).toContain("<th>&lt;b&gt;</th>");
+    expect(html).toContain("<td>&lt;/td&gt;&lt;script&gt;</td>");
+    expect(html).toContain('<td class="null">NULL</td>');
+    expect(html).not.toContain("<script");
+  });
+
+  it("caps a long result in HTML too", () => {
+    const rows = Array.from({ length: MAX_EXPORTED_RESULT_ROWS + 5 }, (_, index) => [index]);
+    const result: QueryResult = { columns: ["n"], rows, rows_affected: 0, elapsed_ms: 1 };
+    const html = exportPage({ ...page, blocks: [{ ...page.blocks[1], result }] }, "html");
+    expect(html).toContain("5 more row(s) not shown.");
+    expect(html).not.toContain(`<td>${MAX_EXPORTED_RESULT_ROWS}</td>`);
+  });
 });

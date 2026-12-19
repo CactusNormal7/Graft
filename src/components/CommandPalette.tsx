@@ -222,6 +222,14 @@ function usePaletteEntries(): PaletteEntry[] {
         run: () => void actions().exportActivePage("markdown"),
       },
       {
+        id: "export-page-html",
+        section: "Commands",
+        label: "Export page as HTML…",
+        detail: "a standalone report to open, print or send",
+        icon: <FileText size={ICON_SIZE} />,
+        run: () => void actions().exportActivePage("html"),
+      },
+      {
         id: "import-migrations",
         section: "Commands",
         label: "Import a migrations folder…",

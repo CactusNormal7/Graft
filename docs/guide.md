@@ -524,7 +524,7 @@ de la fenêtre sur Windows. Sur l'écran d'accueil, seuls *New Project…* et
 *Open…* sont actifs ; le reste est grisé jusqu'à l'ouverture d'un projet.
 
 - **File** : New Project…, Open…, Save, Import .sql, .csv or .json…, Import
-  Migrations Folder…, Export Page as SQL… / as Markdown…, Export Migrations as
+  Migrations Folder…, Export Page as SQL… / as Markdown… / as HTML…, Export Migrations as
   Files…, Project Settings…, Close Project (et Quit sous Windows).
 - **Edit** : Annuler, Couper, Copier, Coller (macOS) la palette de commandes et *Replace in All Blocks…*.
 - **View** : zoom, ajuster à l'écran, afficher / masquer la sidebar et les
@@ -586,6 +586,9 @@ le même contenu en document (`.md`) avec un bloc de code SQL par bloc, pratique
 pour une revue de code ou un wiki. Le document reprend aussi le **dernier
 résultat** de chaque bloc exécuté, en tableau (50 lignes au plus, puis le
 nombre de lignes omises) : une page d'audit devient un rapport à partager.
+**Export Page as HTML…** donne ce même rapport en une page web autonome
+(`.html`, sans script ni ressource externe) : elle s'ouvre dans n'importe quel
+navigateur, s'imprime en PDF ou s'envoie à quelqu'un qui n'a pas Graft.
 
 **File → Export Migrations as Files…** (ou la palette) écrit les blocs
 **migration** de la page, dans l'ordre d'exécution, en fichiers numérotés dans

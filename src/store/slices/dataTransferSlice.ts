@@ -44,6 +44,7 @@ const INSERTS_FILE: ExportFileKind = { title: "Export INSERTs", filterName: "SQL
 const PAGE_FILE: Record<PageExportFormat, ExportFileKind> = {
   sql: { title: "Export page as SQL", filterName: "SQL", extension: PAGE_EXPORT_EXTENSION.sql },
   markdown: { title: "Export page as Markdown", filterName: "Markdown", extension: PAGE_EXPORT_EXTENSION.markdown },
+  html: { title: "Export page as HTML", filterName: "HTML", extension: PAGE_EXPORT_EXTENSION.html },
 };
 const RESULT_FILE: Record<ResultFormat, ExportFileKind> = {
   csv: { title: "Export result as CSV", filterName: "CSV", extension: RESULT_FORMAT_EXTENSION.csv },

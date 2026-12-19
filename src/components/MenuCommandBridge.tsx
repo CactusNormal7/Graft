@@ -51,6 +51,7 @@ export function MenuCommandBridge() {
     "file.import_migrations": () => void store().importMigrationFolder(),
     "file.export_page_sql": () => void store().exportActivePage("sql"),
     "file.export_page_markdown": () => void store().exportActivePage("markdown"),
+    "file.export_page_html": () => void store().exportActivePage("html"),
     "file.project_settings": () => store().setProjectSettingsOpen(true),
     "file.close_project": () => void store().closeProject(),
     "edit.command_palette": () => store().setPaletteOpen(!store().isPaletteOpen),

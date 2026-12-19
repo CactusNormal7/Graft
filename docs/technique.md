@@ -306,7 +306,7 @@ Graft/
 │   │   ├── sqlStatements.ts  # découpage d'un script en instructions, détection des écritures (garde production)
 │   │   ├── explainPlan.ts    # instruction EXPLAIN par moteur et plan d'exécution remis en arbre
 │   │   ├── blockTags.ts      # tags des blocs : normalisation, saisie, liste du projet, texte de recherche
-│   │   ├── pageExport.ts     # export d'une page en script SQL ou en Markdown
+│   │   ├── pageExport.ts     # export d'une page en script SQL, Markdown ou rapport HTML
 │   │   ├── resultExport.ts   # résultat en CSV, en JSON ou en tableau Markdown
 │   │   ├── resultRows.ts     # tri (nextSort / sortRows) et filtre (filterRows) des lignes affichées
 │   │   ├── formatSql.ts      # mise en forme du SQL d'un bloc (sql-formatter, références {{favori}} préservées)
@@ -935,7 +935,10 @@ forme : script `.sql` (notes en commentaires `--`, jamais `/* */` qu'une note
 pourrait fermer ; un titre par bloc avec type et tags) ou document `.md` (une
 section par bloc, clôture de code plus longue que toute suite de backticks du
 SQL, puis le résultat affiché du bloc, `displayedResult`, en tableau Markdown
-limité à `MAX_EXPORTED_RESULT_ROWS` lignes, ou ses lignes affectées). L'écriture
+limité à `MAX_EXPORTED_RESULT_ROWS` lignes, ou ses lignes affectées) ou
+rapport `.html` (même contenu, styles en ligne, ni script ni ressource externe ;
+tout texte de la page, cellules comprises, passe par `escapeHtml`, NULL en
+classe à part pour le distinguer du texte `'NULL'`). L'écriture
 passe par `pick_export_file` puis `write_text_file`.
 
 **Export des migrations en fichiers** — `exportMigrationFiles()` prend les blocs
