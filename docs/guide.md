@@ -132,8 +132,10 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
    sur le fond** du canvas (crée une requête à cet endroit), ou **clic droit sur
    le fond** → *New query / migration / …*.
 2. **Écrire du SQL** dans l'éditeur du bloc (coloration et autocomplétion des
-   tables et colonnes du schéma, alias compris : `o.` propose les colonnes de
-   `orders o` ; sur PostgreSQL, `status = '` ou `status IN ('open', '` propose
+   tables, colonnes, avec leur type, fonctions et mots-clés par le serveur de
+   langage **sql-language-server**, intégré à Graft : rien à installer ; alias
+   compris : `o.` propose les colonnes de `orders o` ; la barre d'état indique
+   *SQL server* quand il répond, sinon Graft complète lui-même ; sur PostgreSQL, `status = '` ou `status IN ('open', '` propose
    les valeurs du type énuméré de la colonne). Une table qui n'existe ni dans la base ni dans un bloc de la page
    est **soulignée en orange** dès la frappe (faute de frappe probable), de même
    qu'une colonne qualifiée absente de sa table (`o.totl` pour `orders o`) ; le
@@ -680,10 +682,11 @@ Génère l'exécutable/installeur dans `src-tauri/target/release/` (et le bundle
 
 ## 6. Limites actuelles (v0.1)
 
-- Pas encore de LSP (`sql-language-server`) : l'autocomplétion vient du schéma
-  en cache ; avant exécution, seules les tables inconnues et les colonnes
-  qualifiées inconnues (`o.totl`) sont signalées, les autres erreurs le sont
-  après.
+- Le serveur de langage sert l'autocomplétion seulement : son analyseur
+  refuse du SQL valide (fonctions de fenêtre, `OFFSET`, `ON CONFLICT`,
+  `EXPLAIN`…), ses erreurs ne sont donc pas affichées. Avant exécution, seules
+  les tables inconnues et les colonnes qualifiées inconnues (`o.totl`) sont
+  signalées ; les autres erreurs le sont après.
 - La détection des dépendances lit le SQL avec des règles simples (pas un vrai
   parseur) : elle peut manquer un cas exotique, d'où la possibilité de dessiner
   les liens d'exécution à la main.

@@ -12,6 +12,7 @@
 | Frontend | **React 19 + TypeScript + Vite** | intégration officielle Tauri, pas de besoins SSR |
 | Canvas | **React Flow** (`@xyflow/react`) | vrai modèle nœuds/arêtes pour les connexions blocs ↔ schéma |
 | Éditeur SQL | **CodeMirror 6** (`@uiw/react-codemirror` + `@codemirror/lang-sql`) | léger pour N éditeurs sur le canvas ; coloration + autocomplétion schéma natives (préféré à Monaco) |
+| Serveur de langage SQL | **sql-language-server** (`sql-language-server`) + **`@codemirror/lsp-client`** | décision de Jules (déc. 2026) : le vrai serveur LSP multi-moteur plutôt que l'analyse maison seule. Il tourne dans un **Web Worker** du webview, Node remplacé par de petites doublures (`src/lsp/workerShims/`) : ni runtime Node à livrer (~80 Mo), ni processus à piloter. Utilisé pour l'**autocomplétion** ; ses diagnostics sont coupés, car son analyseur refuse du SQL PostgreSQL / MySQL valide |
 | État | **Zustand** | évite les re-renders en cascade du Context API |
 | Mise en forme SQL | **sql-formatter** (`sql-formatter`) | *Format SQL* d'un bloc, dialectes PostgreSQL / MySQL / SQLite ; choisi plutôt qu'un formateur maison, qui devrait analyser chaque dialecte (dollar quotes, backticks, procédures) pour ne rien casser |
 | Graphiques | **Recharts** (`recharts`) | vue `chart` des résultats (bar/line/area/pie), déclaratif React ; compromis : plus lourd que uPlot/visx, à réévaluer si perf |
@@ -254,7 +255,8 @@ design », design system `graft-design-system`) et est **miroité** dans le repo
 Graft/
 ├── index.html                # point d'entrée Vite
 ├── package.json              # scripts + deps frontend
-├── vite.config.ts            # config Vite (port fixe 1420 pour Tauri)
+├── vite.config.ts            # config Vite (port fixe 1420 pour Tauri), plugin du worker LSP
+├── vite/sqlLanguageServerWorker.ts # résolution des modules du worker : doublures Node, protocole LSP unique
 ├── tsconfig.json
 ├── docs/                     # documentation vivante (ce dossier)
 ├── src/                      # frontend React
@@ -264,6 +266,12 @@ Graft/
 │   ├── native.ts             # dialogues natifs + confirmation + état « non sauvegardé » (commandes backend)
 │   ├── database.ts           # appels au backend base de données : exécution, introspection, test, trousseau
 │   ├── test/schema.ts        # fixtures de schéma partagées par les tests Vitest
+│   ├── lsp/                  # serveur de langage SQL (sql-language-server dans un Web Worker)
+│   │   ├── sqlLanguageServer.worker.ts # le serveur, connecté au thread principal par messages
+│   │   ├── sqlLanguageClient.ts # client CodeMirror, transport worker, statut, envoi du schéma
+│   │   ├── useSqlLanguageServer.ts # démarrage avec le projet, schéma tenu à jour, statut pour l'UI
+│   │   ├── languageServerProtocol.ts # constantes partagées (notification graft/schema, fichier du schéma)
+│   │   └── workerShims/      # doublures des modules Node (fs en mémoire, log4js muet, pas de client de base…)
 │   ├── domain/               # logique PURE (ni React, ni store, ni Tauri), testée
 │   │   ├── connections.ts    # description d'une connexion (SQLite / PostgreSQL / MySQL), libellés, validation
 │   │   ├── links.ts          # types de liens, validation (boucle, doublon), ordre d'exécution, amont/aval
@@ -619,8 +627,29 @@ la base.
   (`findUnknownColumns`, `src/domain/unknownColumns.ts`) : l'alias est résolu
   via les `FROM` / `JOIN` du bloc, et seules les tables du schéma lu sont
   vérifiées (une table créée par la page, dont on ignore les colonnes, est
-  ignorée). Désactivé tant que le schéma n'est pas lu. Premier
-  pas « LSP » sans serveur ; `sql-language-server` reste prévu.
+  ignorée). Désactivé tant que le schéma n'est pas lu.
+- **Serveur de langage (`src/lsp/`)** : `useSqlLanguageServer` (monté dans
+  l'espace projet) démarre une fois `sql-language-server` dans un Web Worker
+  et lui envoie le schéma à chaque changement de `dbSchema` / `dbRoutines`
+  (`toLanguageServerSchema`, `domain/languageServerSchema.ts` : `schema.table`
+  → `database` + `tableName`, type de colonne en description, routines en
+  fonctions). Le serveur est configuré sur son adaptateur `json` : il lit un
+  fichier du `fs` en mémoire du worker, rempli par la notification
+  `graft/schema` ; il ne se connecte jamais à une base et ne voit aucun mot de
+  passe. Le transport (`workerTransport`) répond lui-même à la requête
+  `workspace/configuration` du serveur, que le client CodeMirror ne gère pas.
+  Chaque éditeur est un document `graft://block/<id>.sql`
+  (`client.plugin`). Quand le serveur est prêt, `serverCompletionSource`
+  remplace `schemaCompletionSource` + `keywordCompletionSource` ; tant qu'il
+  démarre, ou s'il a échoué, ces sources intégrées restent. La barre d'état
+  dit lequel complète. Le bundle du worker (≈ 320 Ko) passe par
+  `vite/sqlLanguageServerWorker.ts`, appliqué aux seuls workers : `fs`,
+  `path`, `process`, `events`, `log4js` vers les doublures ; clients de base
+  (pg, mysql2, sqlite3, BigQuery), journal fichier, connexion stdio, sqlint et
+  diagnostics retirés ; une seule copie de `vscode-languageserver-protocol` /
+  `vscode-jsonrpc` (deux copies cassent les héritages de classes). Le module
+  natif `sqlite3`, dépendance du paquet, n'est jamais compilé
+  (`ignoredBuiltDependencies`).
 - **Survol d'une table** : `tableHoverTooltip` (`hoverTooltip` de
   CodeMirror) affiche les colonnes, types, clé primaire et clés étrangères de
   la table survolée, et l'estimation de son nombre de lignes quand le serveur

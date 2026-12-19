@@ -30,6 +30,9 @@ import { knownTablesFacet, unknownNameHighlight } from "./unknownNameHighlight";
 import { schemaTablesFacet, tableHoverTooltip } from "./tableHoverTooltip";
 import { enumLabelCompletionSource, enumTypesFacet } from "./enumLabelCompletion";
 import { wordAt } from "../domain/tableHover";
+import { serverCompletionSource } from "@codemirror/lsp-client";
+import { blockDocumentUri } from "../lsp/sqlLanguageClient";
+import { useReadyLanguageClient } from "../lsp/useSqlLanguageServer";
 
 const CODEMIRROR_DIALECT = { sqlite: SQLite, postgres: PostgreSQL, mysql: MySQL } as const;
 
@@ -119,9 +122,21 @@ export function SqlEditor({
     if (viewRef.current) showSqlError(viewRef.current, errorRange);
   }, [errorRange]);
 
+  const languageClient = useReadyLanguageClient();
+
   const extensions = useMemo(() => {
     const dialect = CODEMIRROR_DIALECT[engine];
+    // With the language server, it completes tables, columns (by alias too),
+    // functions and keywords; without it (starting, or failed), the built-in
+    // schema and keyword sources do.
+    const sqlCompletionSources = languageClient
+      ? [serverCompletionSource]
+      : [
+          schemaCompletionSource({ dialect, schema: schema as SQLNamespace, upperCaseKeywords: true }),
+          keywordCompletionSource(dialect, true),
+        ];
     return [
+      ...(languageClient ? [languageClient.plugin(blockDocumentUri(blockId), "sql")] : []),
       sql({
         dialect,
         schema: schema as SQLNamespace,
@@ -132,15 +147,7 @@ export function SqlEditor({
       // inside partially-typed identifiers.
       autocompletion({
         activateOnTyping: true,
-        override: [
-          schemaCompletionSource({
-            dialect,
-            schema: schema as SQLNamespace,
-            upperCaseKeywords: true,
-          }),
-          keywordCompletionSource(dialect, true),
-          enumLabelCompletionSource,
-        ],
+        override: [...sqlCompletionSources, enumLabelCompletionSource],
       }),
       sqlErrorHighlight,
       knownTablesFacet.of(knownTables),
@@ -280,7 +287,7 @@ export function SqlEditor({
         { dark: true },
       ),
     ];
-  }, [schema, engine, knownTables, schemaTables, enumTypes]);
+  }, [schema, engine, knownTables, schemaTables, enumTypes, languageClient, blockId]);
 
   // Keep the module-level registry (used by the sidebar and the command
   // palette to insert into the focused block) free of destroyed views.

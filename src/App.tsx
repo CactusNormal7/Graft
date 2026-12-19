@@ -12,6 +12,7 @@ import { ShortcutsModal } from "./components/ShortcutsModal";
 import { Toasts } from "./components/Toasts";
 import { MenuCommandBridge } from "./components/MenuCommandBridge";
 import { GraftCanvas } from "./canvas/GraftCanvas";
+import { useSqlLanguageServer } from "./lsp/useSqlLanguageServer";
 
 function App() {
   const view = useGraftStore((s) => s.view);
@@ -29,6 +30,7 @@ function App() {
 }
 
 function ProjectWorkspace({ isSidebarVisible }: { isSidebarVisible: boolean }) {
+  useSqlLanguageServer();
   return (
     <div className="app-shell">
       <Toolbar />

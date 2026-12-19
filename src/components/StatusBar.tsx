@@ -2,6 +2,8 @@ import { useGraftStore } from "../store/useGraftStore";
 import { ENGINE_LABEL, describeConnection, isServerConnection } from "../domain/connections";
 import { findSavedConnection } from "../store/savedConnections";
 import { outstandingMigrationCount } from "../store/pendingMigrations";
+import { useLanguageServerStatus } from "../lsp/useSqlLanguageServer";
+import type { LanguageServerStatus } from "../lsp/sqlLanguageClient";
 
 const STATUS_TEXT = {
   none: "No database",
@@ -9,6 +11,17 @@ const STATUS_TEXT = {
   missing: "Database file not found",
   error: "Database unreachable",
 } as const;
+
+/** Which completion the editors use, and why. */
+const COMPLETION_STATUS: Record<LanguageServerStatus, { label: string; title: string }> = {
+  stopped: { label: "Built-in completion", title: "The SQL language server has not started" },
+  starting: { label: "SQL server starting…", title: "Built-in completion until the SQL language server answers" },
+  ready: { label: "SQL server", title: "Completion comes from sql-language-server, with the project's schema" },
+  failed: {
+    label: "Built-in completion",
+    title: "The SQL language server could not start: Graft's own completion is used",
+  },
+};
 
 /** Bottom bar: connection state, an open transaction, and page counts. */
 export function StatusBar() {
@@ -26,6 +39,7 @@ export function StatusBar() {
     : undefined;
   const pendingMigrationCount = useGraftStore(outstandingMigrationCount);
   const actions = useGraftStore.getState;
+  const completionStatus = COMPLETION_STATUS[useLanguageServerStatus()];
 
   return (
     <footer className="statusbar">
@@ -78,6 +92,9 @@ export function StatusBar() {
           </button>
         </span>
       )}
+      <span className="text-muted" title={completionStatus.title}>
+        {completionStatus.label}
+      </span>
       <span>
         {blockCount} block{blockCount === 1 ? "" : "s"} · {flowLinkCount} link{flowLinkCount === 1 ? "" : "s"}
       </span>
