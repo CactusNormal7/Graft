@@ -1,10 +1,11 @@
+import type { ParameterValue } from "../../domain/queryParameters";
 import { useGraftStore } from "../../store/useGraftStore";
 
 interface BlockParametersProps {
   blockId: string;
   /** The `:name` parameters of the block's SQL, each once. */
   names: string[];
-  values: Readonly<Record<string, string>> | undefined;
+  values: Readonly<Record<string, ParameterValue>> | undefined;
   onRun: () => void;
 }
 
@@ -18,20 +19,35 @@ export function BlockParameters({ blockId, names, values, onRun }: BlockParamete
   };
   return (
     <div className="block-parameters nodrag" title="Bound as query parameters when the block runs">
-      {names.map((name) => (
-        <label key={name} className="block-parameter">
-          <span className="block-parameter__name">:{name}</span>
-          <input
-            className="block-parameter__input"
-            value={values?.[name] ?? ""}
-            placeholder="value"
-            spellCheck={false}
-            aria-label={`Value of the :${name} parameter`}
-            onChange={(event) => actions().setParameterValue(blockId, name, event.target.value)}
-            onKeyDown={runOnEnter}
-          />
-        </label>
-      ))}
+      {names.map((name) => {
+        const value = values?.[name];
+        const isNull = value === null;
+        return (
+          <div key={name} className={`block-parameter${isNull ? " is-null" : ""}`}>
+            <label className="block-parameter__name" htmlFor={`${blockId}-parameter-${name}`}>
+              :{name}
+            </label>
+            <input
+              id={`${blockId}-parameter-${name}`}
+              className="block-parameter__input"
+              value={value ?? ""}
+              placeholder={isNull ? "NULL" : "value"}
+              disabled={isNull}
+              spellCheck={false}
+              onChange={(event) => actions().setParameterValue(blockId, name, event.target.value)}
+              onKeyDown={runOnEnter}
+            />
+            <button
+              className="block-parameter__null"
+              title={isNull ? "Type a value instead of NULL" : "Use NULL"}
+              aria-pressed={isNull}
+              onClick={() => actions().setParameterValue(blockId, name, isNull ? "" : null)}
+            >
+              NULL
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }

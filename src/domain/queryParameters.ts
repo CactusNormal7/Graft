@@ -16,10 +16,13 @@ export interface ParameterizedSql {
   names: string[];
 }
 
+/** A parameter's value; `null` is SQL `NULL`. */
+export type ParameterValue = string | null;
+
 /** What the backend's `execute_parameterized_sql` takes. */
 export interface ParameterizedStatement {
   fragments: string[];
-  values: string[];
+  values: ParameterValue[];
 }
 
 export type ParameterBinding =
@@ -33,7 +36,7 @@ export type BlockRunPlan =
   | { kind: "refused"; reason: string };
 
 /** A script runs as is; SQL with `:name` parameters runs as one bound statement. */
-export function planBlockRun(sql: string, values: Readonly<Record<string, string>> = {}): BlockRunPlan {
+export function planBlockRun(sql: string, values: Readonly<Record<string, ParameterValue>> = {}): BlockRunPlan {
   const parameterized = findQueryParameters(sql);
   if (parameterized.names.length === 0) return { kind: "script" };
   if (splitStatements(sql).length > 1) {
@@ -87,12 +90,14 @@ export function queryParameterNames(sql: string): string[] {
   return [...new Set(findQueryParameters(sql).names)];
 }
 
-/** Pair each occurrence with its value; refuses when a parameter has none. */
+/** Pair each occurrence with its value; refuses when a parameter has none (an empty text counts as none, NULL does not). */
 export function bindQueryParameters(
   parameterized: ParameterizedSql,
-  values: Readonly<Record<string, string>>,
+  values: Readonly<Record<string, ParameterValue>>,
 ): ParameterBinding {
-  const missingNames = [...new Set(parameterized.names)].filter((name) => !values[name]);
+  const missingNames = [...new Set(parameterized.names)].filter(
+    (name) => values[name] === undefined || values[name] === "",
+  );
   if (missingNames.length > 0) return { kind: "missingValues", names: missingNames };
   return {
     kind: "bound",

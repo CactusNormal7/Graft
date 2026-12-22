@@ -110,9 +110,12 @@ pub(super) async fn run_parameterized_on(
     for (index, value) in statement.values.iter().enumerate() {
         let assignment = format!("SET {} = ?", parameter_variable(index + 1));
         let query = sqlx::query(&assignment);
-        let query = match integer_value(value) {
-            Some(number) => query.bind(number),
-            None => query.bind(value.as_str()),
+        let query = match value.as_deref() {
+            None => query.bind(None::<String>),
+            Some(text) => match integer_value(text) {
+                Some(number) => query.bind(number),
+                None => query.bind(text),
+            },
         };
         query.execute(&mut *connection).await?;
     }
@@ -546,7 +549,11 @@ mod tests {
                 " LIMIT ".into(),
                 "".into(),
             ],
-            values: vec!["1".into(), "x' OR '1'='1".into(), "5".into()],
+            values: vec![
+                Some("1".into()),
+                Some("x' OR '1'='1".into()),
+                Some("5".into()),
+            ],
         };
         let result = run_parameterized_on(&mut connection, &statement, 10)
             .await
@@ -555,6 +562,14 @@ mod tests {
             result.rows,
             vec![vec![serde_json::json!(2), serde_json::json!("b")]]
         );
+        let null_value = ParameterizedStatement {
+            fragments: vec!["SELECT ".into(), " IS NULL AS missing".into()],
+            values: vec![None],
+        };
+        let null_result = run_parameterized_on(&mut connection, &null_value, 10)
+            .await
+            .unwrap();
+        assert_eq!(null_result.rows, vec![vec![serde_json::json!(1)]]);
         connection.close().await.unwrap();
     }
 

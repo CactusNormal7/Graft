@@ -102,6 +102,8 @@ pub(super) async fn run_parameterized_on(
 ) -> Result<QueryResult, sqlx::Error> {
     let type_names = inferred_parameter_types(connection, statement).await?;
     for (index, value) in statement.values.iter().enumerate() {
+        // A NULL needs no setting: the statement writes it as a constant below.
+        let Some(value) = value else { continue };
         sqlx::query("SELECT set_config($1, $2, false)")
             .bind(parameter_setting(index + 1))
             .bind(value)
@@ -110,10 +112,13 @@ pub(super) async fn run_parameterized_on(
     }
     let sql = statement.sql_with(|position| {
         let type_name = type_names.get(position - 1).map_or("text", String::as_str);
-        format!(
-            "current_setting('{}')::{type_name}",
-            parameter_setting(position)
-        )
+        match statement.values[position - 1] {
+            None => format!("NULL::{type_name}"),
+            Some(_) => format!(
+                "current_setting('{}')::{type_name}",
+                parameter_setting(position)
+            ),
+        }
     });
     run_on(connection, &sql, max_rows).await
 }
@@ -574,10 +579,10 @@ mod tests {
                 "".into(),
             ],
             values: vec![
-                "1".into(),
-                "2020-06-01".into(),
-                "x' OR '1'='1".into(),
-                "10".into(),
+                Some("1".into()),
+                Some("2020-06-01".into()),
+                Some("x' OR '1'='1".into()),
+                Some("10".into()),
             ],
         };
         let result = run_parameterized_on(&mut connection, &statement, 10)
@@ -585,12 +590,24 @@ mod tests {
             .unwrap();
         assert_eq!(result.rows, vec![vec![serde_json::json!("b")]]);
 
+        let null_date = ParameterizedStatement {
+            fragments: vec![
+                "SELECT count(*) FROM graft_parameters WHERE born IS DISTINCT FROM ".into(),
+                "".into(),
+            ],
+            values: vec![None],
+        };
+        let counted = run_parameterized_on(&mut connection, &null_date, 10)
+            .await
+            .unwrap();
+        assert_eq!(counted.rows, vec![vec![serde_json::json!(2)]]);
+
         let bad_integer = ParameterizedStatement {
             fragments: vec![
                 "SELECT * FROM graft_parameters WHERE id = ".into(),
                 "".into(),
             ],
-            values: vec!["abc".into()],
+            values: vec![Some("abc".into())],
         };
         let error = run_parameterized_on(&mut connection, &bad_integer, 10)
             .await

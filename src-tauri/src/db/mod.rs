@@ -330,11 +330,11 @@ pub async fn execute_sql(
 /// One statement whose `:name` parameters the frontend cut out: the SQL reads
 /// `fragments[0]`, parameter 1, `fragments[1]`, …, `fragments[n]`. The values
 /// never enter the SQL text: each engine binds them on the session first (see
-/// `run_parameterized_on` in each engine module).
+/// `run_parameterized_on` in each engine module). `None` is SQL `NULL`.
 #[derive(Deserialize, Debug)]
 pub struct ParameterizedStatement {
     pub fragments: Vec<String>,
-    pub values: Vec<String>,
+    pub values: Vec<Option<String>>,
 }
 
 impl ParameterizedStatement {
@@ -526,7 +526,7 @@ mod tests {
                 " AND b = ".into(),
                 "".into(),
             ],
-            values: vec!["1".into(), "x".into()],
+            values: vec![Some("1".into()), Some("x".into())],
         };
         assert!(statement.validate().is_ok());
         assert_eq!(
@@ -535,7 +535,7 @@ mod tests {
         );
         let missing_fragment = ParameterizedStatement {
             fragments: vec!["SELECT ".into(), "".into()],
-            values: vec!["1".into(), "2".into()],
+            values: vec![Some("1".into()), Some("2".into())],
         };
         assert!(missing_fragment.validate().is_err());
         let no_parameter = ParameterizedStatement {

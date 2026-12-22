@@ -125,9 +125,12 @@ pub(super) async fn run_parameterized_on(
     let sql = statement.sql_with(|position| format!("?{position}"));
     let mut query = sqlx::query(&sql);
     for value in &statement.values {
-        query = match integer_value(value) {
-            Some(number) => query.bind(number),
-            None => query.bind(value.as_str()),
+        query = match value.as_deref() {
+            None => query.bind(None::<String>),
+            Some(text) => match integer_value(text) {
+                Some(number) => query.bind(number),
+                None => query.bind(text),
+            },
         };
     }
     let collector = collect_outcomes(conn.fetch_many(query), max_rows).await?;
@@ -426,7 +429,11 @@ mod tests {
                 " LIMIT ".into(),
                 "".into(),
             ],
-            values: vec!["x' OR 1=1 --".into(), "1".into(), "5".into()],
+            values: vec![
+                Some("x' OR 1=1 --".into()),
+                Some("1".into()),
+                Some("5".into()),
+            ],
         };
         let result = run_parameterized_on(&mut conn, &hostile, 10).await.unwrap();
         assert_eq!(result.columns, vec!["id", "name"]);
@@ -440,13 +447,21 @@ mod tests {
 
         let none_found = ParameterizedStatement {
             fragments: vec!["SELECT id FROM t WHERE id = ".into(), "".into()],
-            values: vec!["9".into()],
+            values: vec![Some("9".into())],
         };
         let empty = run_parameterized_on(&mut conn, &none_found, 10)
             .await
             .unwrap();
         assert_eq!(empty.columns, vec!["id"]);
         assert!(empty.rows.is_empty());
+        let null_value = ParameterizedStatement {
+            fragments: vec!["SELECT ".into(), " IS NULL AS missing".into()],
+            values: vec![None],
+        };
+        let null_result = run_parameterized_on(&mut conn, &null_value, 10)
+            .await
+            .unwrap();
+        assert_eq!(null_result.rows, vec![vec![serde_json::json!(1)]]);
         conn.close().await.unwrap();
         std::fs::remove_dir_all(&dir).ok();
     }

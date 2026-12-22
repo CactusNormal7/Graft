@@ -36,6 +36,10 @@ describe("query parameters", () => {
       statement: { fragments: ["SELECT ", ", ", ", ", ""], values: ["1", "x", "1"] },
     });
     expect(bindQueryParameters(parameterized, { a: "1", b: "" })).toEqual({ kind: "missingValues", names: ["b"] });
+    expect(bindQueryParameters(parameterized, { a: null, b: "x" })).toMatchObject({
+      kind: "bound",
+      statement: { values: [null, "x", null] },
+    });
   });
 
   it("plans a run: scripts as is, one bound statement, or a refusal that says why", () => {

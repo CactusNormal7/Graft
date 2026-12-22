@@ -421,7 +421,7 @@ Graft/
    paramètres `:nom`, `planBlockRun` (`domain/queryParameters.ts`) le découpe
    autour d'eux et appelle à la place `execute_parameterized_sql` avec
    `{ fragments, values }` (une valeur par occurrence, prise dans
-   `data.parameterValues`, sauvegardé dans le `.graft`) ; il refuse avant tout
+   `data.parameterValues`, sauvegardé dans le `.graft` ; `null` = SQL `NULL`) ; il refuse avant tout
    appel un bloc de plusieurs instructions ou une valeur vide. Le repérage
    ignore texte entre quotes, identifiants quotés, commentaires, corps
    `$tag$…$tag$` et tout `:` précédé d'un caractère d'identifiant ou d'un `:`
@@ -717,7 +717,7 @@ la base.
 | Commande | Signature | Rôle |
 |----------|-----------|------|
 | `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
-| `execute_parameterized_sql` | `(connection: ConnectionConfig, statement: { fragments: Vec<String>, values: Vec<String> }, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute **une** instruction aux paramètres `:nom` découpée par le front (`fragments.len() == values.len() + 1`, au moins une valeur) ; les valeurs sont liées, jamais insérées dans le SQL (voir Sécurité) |
+| `execute_parameterized_sql` | `(connection: ConnectionConfig, statement: { fragments: Vec<String>, values: Vec<Option<String>> }, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute **une** instruction aux paramètres `:nom` découpée par le front (`fragments.len() == values.len() + 1`, au moins une valeur) ; les valeurs sont liées, jamais insérées dans le SQL (voir Sécurité) |
 | `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines, enums }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`) ; **enums** PostgreSQL (`pg_enum`, valeurs dans l'ordre `enumsortorder`, absent si aucun ; ceux d'extensions exclus). PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
 | `reset_session` | `() -> Result<(), String>` | ferme la session partagée par les blocs (transaction en cours annulée) |
 | `transaction_state` | `() -> Result<Option<bool>, String>` | la session est-elle dans une transaction ? (`None` : le moteur ne sait pas le dire, MySQL) |
@@ -785,7 +785,8 @@ lire ou écrire n'importe quel fichier du disque.
   `$n` donne le type inféré de chaque paramètre (`format_type(oid)`), chaque
   valeur est posée par `SELECT set_config('graft.parameter_n', $2, false)`,
   et l'instruction lit `current_setting('graft.parameter_n')::<type>` via le
-  protocole simple. **MySQL** : l'instruction (avec `?`) et les valeurs vont
+  protocole simple (un `NULL` s'écrit `NULL::<type>`, constante sans donnée
+  utilisateur). **MySQL** : l'instruction (avec `?`) et les valeurs vont
   dans des variables `@graft_*` par des `SET … = ?` préparés, puis
   `PREPARE graft_statement FROM @graft_statement` et `EXECUTE … USING` :
   les valeurs se comportent comme des littéraux (pas de conflit de collation

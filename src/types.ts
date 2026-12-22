@@ -4,6 +4,7 @@ import type { SqlErrorRange } from "./domain/sqlErrorLocation";
 import type { RunRecord } from "./domain/runHistory";
 import type { MigrationApplication } from "./domain/migrationStatus";
 import type { RunCondition } from "./domain/runConditions";
+import type { ParameterValue } from "./domain/queryParameters";
 
 /** The differentiated SQL block kinds Graft targets (see roadmap v1.0). */
 export type BlockType =
@@ -103,7 +104,7 @@ export interface SqlBlockData {
   /** Migration blocks: when and where it last ran in full without error. */
   appliedMigration?: MigrationApplication;
   /** Values typed for the SQL's `:name` parameters (see domain/queryParameters), by name. */
-  parameterValues?: Record<string, string>;
+  parameterValues?: Record<string, ParameterValue>;
   /** Normalized labels (see domain/blockTags) for the sidebar filter and the palette. */
   tags?: string[];
   resultView?: ResultView;
