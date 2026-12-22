@@ -1,5 +1,7 @@
+mod credentials;
 mod db;
 mod dialogs;
+mod menu;
 mod notebook;
 mod scope;
 
@@ -50,7 +52,10 @@ fn confirm_discard<R: Runtime>(app: &AppHandle<R>, proceed: impl FnOnce() + Send
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .menu(menu::build)
+        .on_menu_event(|app, event| menu::forward_to_frontend(app, event.id().as_ref()))
         .manage(FileScope::default())
+        .manage(db::SessionStore::default())
         .manage(UnsavedChanges::default())
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -65,25 +70,42 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             db::execute_sql,
+            db::execute_parameterized_sql,
             db::introspect_schema,
+            db::test_connection,
+            db::reset_session,
+            db::transaction_state,
+            db::cancel_query,
+            credentials::save_password,
+            credentials::delete_password,
+            credentials::has_password,
             notebook::save_notebook,
             notebook::load_notebook,
             notebook::write_text_file,
+            notebook::write_sql_files,
+            notebook::read_sql_files,
             notebook::read_text_file,
             notebook::default_project_dir,
             notebook::create_project_paths,
+            notebook::path_exists,
             dialogs::pick_project_file,
             dialogs::pick_sqlite_file,
             dialogs::pick_directory,
             dialogs::pick_import_file,
             dialogs::pick_export_file,
+            dialogs::pick_export_directory,
+            dialogs::pick_import_directory,
             dialogs::confirm_dialog,
             set_unsaved_changes,
+            menu::set_project_commands_enabled,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
     app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            db::close_ssh_tunnels();
+        }
         // App-level quit (e.g. Cmd+Q on macOS) bypasses the window close event.
         // `code: None` means a user/OS-initiated exit, not `app.exit(code)`.
         if let RunEvent::ExitRequested { api, code: None, .. } = event {

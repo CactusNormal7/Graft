@@ -1,0 +1,434 @@
+/**
+ * The open project: its file, its database connection, its cached schema, and
+ * the project lifecycle (create, open, save, rename, relink, close).
+ */
+import { invoke } from "@tauri-apps/api/core";
+import {
+  deletePassword,
+  introspectSchema,
+  newCredentialId,
+  resetSession,
+  savePassword,
+} from "../../database";
+import {
+  describeConnection,
+  isServerConnection,
+  type DbConnection,
+  type ServerConnection,
+} from "../../domain/connections";
+import { pickProjectFile, pickSqliteFile } from "../../native";
+import type { DbSchema, EnumInfo, NotebookFile, RecentProject, RoutineInfo } from "../../types";
+import type { GraftState, SliceCreator } from "../graftState";
+import { createId, type Page } from "../canvasModel";
+import { deserializeProject, serializeProject } from "../notebookFormat";
+import { snapshotProject } from "../projectSnapshot";
+import { loadRecentProjects, withRecentProject, withoutRecentProject } from "../recentProjects";
+import {
+  loadSavedConnections,
+  withSavedConnection,
+  withProductionFlag,
+  withSavedConnectionName,
+  withoutSavedConnection,
+  type SavedConnection,
+} from "../savedConnections";
+import { buildSampleCanvas } from "../sampleCanvas";
+import { describeSchemaChanges, diffSchemas, hasSchemaChanges, summarizeSchemaChanges } from "../../domain/schemaChanges";
+import { compareSchemas } from "../../domain/schemaCompare";
+import {
+  confirmDiscardChanges,
+  markProjectSaved,
+  stopTrackingProject,
+} from "../unsavedChanges";
+
+/** Which top-level screen is shown. */
+export type View = "home" | "canvas";
+
+/**
+ * - `none`    : the project has no database configured
+ * - `ok`      : the database answered the last introspection
+ * - `missing` : the SQLite file no longer exists (moved or deleted). Queries
+ *               are refused rather than silently creating an empty database.
+ * - `error`   : the database could not be read, or the server not reached
+ */
+export type DbStatus = "none" | "ok" | "missing" | "error";
+
+/** The database a new project starts with. */
+export type NewProjectDatabase =
+  /** `existingFile` empty means "create <name>.db next to the project". */
+  | { engine: "sqlite"; existingFile: string | null }
+  /** `password` empty means "no password" (e.g. trust authentication);
+   *  null keeps the one already in the keychain (a saved connection). */
+  | { engine: "server"; server: ServerConnection; password: string | null };
+
+export interface NewProjectOptions {
+  name: string;
+  directory: string;
+  database: NewProjectDatabase;
+  /** Start with the sample migration → seed → report chain. */
+  withSampleCanvas: boolean;
+}
+
+export interface ProjectSlice {
+  view: View;
+  projectName: string | null;
+  /** Absolute path of the `.graft` file; null while no project is open. */
+  projectPath: string | null;
+  /** The project's database (SQLite file or server), or null if none. */
+  connection: DbConnection | null;
+  dbStatus: DbStatus;
+  /** Full database structure (types, PKs, foreign keys), cached in the file. */
+  dbSchema: DbSchema;
+  /** Stored functions and procedures; read live, not cached in the file. */
+  dbRoutines: RoutineInfo[];
+  /** PostgreSQL enum types. */
+  dbEnums: EnumInfo[];
+  /** `table → column names`, the shape CodeMirror and the sidebar consume. */
+  schema: Record<string, string[]>;
+  recentProjects: RecentProject[];
+  /** Server connections that worked, offered again for the next project. */
+  savedConnections: SavedConnection[];
+  /** Debounced "unsaved changes" flag for the UI (see `unsavedChanges.ts`). */
+  isDirty: boolean;
+
+  goHome: () => void;
+  resumeProject: () => void;
+  /** Resolves to false when the user chose to keep their unsaved changes. */
+  createProject: (options: NewProjectOptions) => Promise<boolean>;
+  openProjectByPath: (projectPath: string) => Promise<void>;
+  openProjectFromDialog: () => Promise<void>;
+  closeProject: () => Promise<void>;
+  removeRecentProject: (projectPath: string) => void;
+  forgetSavedConnection: (id: string) => void;
+  renameSavedConnection: (id: string, name: string) => void;
+  setSavedConnectionProduction: (id: string, isProduction: boolean) => void;
+  renameProject: (name: string) => void;
+  /** Point the project at another SQLite file (picked in a native dialog). */
+  relinkDatabaseFromDialog: () => Promise<void>;
+  /** Point the project at another database. For a server, `password`
+   *  replaces the saved one (empty string forgets it); null keeps it. */
+  changeConnection: (connection: DbConnection, password: string | null) => Promise<void>;
+  /** Start a fresh database session for the blocks (see `src-tauri/src/db/session.rs`). */
+  resetDatabaseSession: () => Promise<void>;
+  /** Re-read the database structure. Only project creation may create the
+   *  SQLite file; otherwise a missing file is reported as `missing`. With
+   *  `reportChangesSince`, a toast tells what changed since that schema. */
+  refreshSchema: (options?: { mayCreateDatabase?: boolean; reportChangesSince?: DbSchema }) => Promise<void>;
+  saveProject: () => Promise<void>;
+  /** Compare this database's schema with `other`'s (same engine), named
+   *  `otherLabel`: a note with the differences, or a toast when there are
+   *  none. Resolves to the note's id, or null. */
+  compareSchemaWith: (
+    other: DbConnection,
+    otherLabel: string,
+    position?: { x: number; y: number },
+  ) => Promise<string | null>;
+}
+
+function flattenSchema(dbSchema: DbSchema): Record<string, string[]> {
+  return Object.fromEntries(dbSchema.map((table) => [table.name, table.columns.map((column) => column.name)]));
+}
+
+const EMPTY_PROJECT = {
+  projectName: null,
+  projectPath: null,
+  connection: null,
+  dbStatus: "none" as DbStatus,
+  dbSchema: [],
+  dbRoutines: [],
+  dbEnums: [],
+  schema: {},
+  snippets: [],
+  nodes: [],
+  edges: [],
+  focusedBlockId: null,
+};
+
+function singlePage(page: Omit<Page, "id" | "name">): Page {
+  return { id: createId("page"), name: "Page 1", ...page };
+}
+
+/** Store a server password in the keychain and point the connection at it;
+ *  an empty password removes it. */
+async function rememberPassword(server: ServerConnection, password: string): Promise<ServerConnection> {
+  if (!password) {
+    if (server.credentialId) await deletePassword(server.credentialId);
+    return { ...server, credentialId: undefined };
+  }
+  const credentialId = server.credentialId ?? newCredentialId();
+  await savePassword(credentialId, password);
+  return { ...server, credentialId };
+}
+
+/** Leaving a database must not keep its session (and a transaction left
+ *  open in it) alive behind the user's back. */
+async function closeDatabaseSession(state: GraftState) {
+  try {
+    await resetSession();
+  } catch (error) {
+    state.notify("error", "Could not close the database session.", String(error));
+  }
+  await state.refreshTransactionState();
+}
+
+async function writeProjectFile(state: GraftState, projectPath: string) {
+  await invoke("save_notebook", {
+    path: projectPath,
+    contents: JSON.stringify(serializeProject(snapshotProject(state)), null, 2),
+  });
+}
+
+/** Tell what a run changed in the database structure, if anything. */
+function reportSchemaChanges(get: () => GraftState, before: DbSchema, after: DbSchema) {
+  const changes = diffSchemas(before, after);
+  if (!hasSchemaChanges(changes)) return;
+  get().notify("info", `Schema changed: ${summarizeSchemaChanges(changes)}`, describeSchemaChanges(changes));
+}
+
+export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
+  const rememberCurrentProject = () => {
+    const { projectName, projectPath, connection, recentProjects } = get();
+    if (!projectPath) return;
+    set({
+      recentProjects: withRecentProject(recentProjects, {
+        name: projectName ?? "untitled",
+        projectPath,
+        engine: connection?.engine,
+        connectionLabel: describeConnection(connection),
+      }),
+    });
+  };
+
+  return {
+    view: "home",
+    ...EMPTY_PROJECT,
+    recentProjects: loadRecentProjects(),
+    savedConnections: loadSavedConnections(),
+    isDirty: false,
+
+    goHome: () => set({ view: "home" }),
+
+    resumeProject: () => {
+      if (get().projectPath) set({ view: "canvas" });
+    },
+
+    createProject: async (options) => {
+      if (!(await confirmDiscardChanges(get()))) return false;
+      await closeDatabaseSession(get());
+      const paths = await invoke<{ projectPath: string; dbPath: string }>("create_project_paths", {
+        dir: options.directory,
+        name: options.name,
+      });
+      let connection: DbConnection;
+      if (options.database.engine === "sqlite") {
+        connection = { engine: "sqlite", path: options.database.existingFile?.trim() || paths.dbPath };
+      } else {
+        try {
+          const { server, password } = options.database;
+          connection = password === null ? server : await rememberPassword(server, password);
+        } catch (error) {
+          get().notify("error", "Could not save the password in the keychain.", String(error));
+          return false;
+        }
+      }
+      const firstPage = singlePage(
+        options.withSampleCanvas ? buildSampleCanvas(connection.engine) : { nodes: [], edges: [] },
+      );
+
+      set({
+        ...EMPTY_PROJECT,
+        view: "canvas",
+        projectName: options.name,
+        projectPath: paths.projectPath,
+        connection,
+        pages: [firstPage],
+        activePageId: firstPage.id,
+        nodes: firstPage.nodes,
+        edges: firstPage.edges,
+      });
+
+      // Introspecting also creates a new SQLite file, so the very first save
+      // already carries the schema and the database exists on disk.
+      await get().refreshSchema({ mayCreateDatabase: true });
+      await writeProjectFile(get(), paths.projectPath);
+      markProjectSaved(get());
+      set({ isDirty: false });
+      rememberCurrentProject();
+      return true;
+    },
+
+    openProjectByPath: async (projectPath) => {
+      if (!(await confirmDiscardChanges(get()))) return;
+      await closeDatabaseSession(get());
+      let project;
+      try {
+        const contents = await invoke<string>("load_notebook", { path: projectPath });
+        project = deserializeProject(JSON.parse(contents) as NotebookFile);
+      } catch (error) {
+        set({ recentProjects: withoutRecentProject(get().recentProjects, projectPath) });
+        get().notify("error", "Could not open the project.", String(error));
+        return;
+      }
+
+      const activePage = project.pages[0];
+      set({
+        ...EMPTY_PROJECT,
+        view: "canvas",
+        projectName: project.name,
+        projectPath,
+        connection: project.connection,
+        // The cached structure is usable right away; refreshSchema() then
+        // reconciles it with the database as it is now.
+        dbSchema: project.dbSchema,
+        schema: flattenSchema(project.dbSchema),
+        dbStatus: project.connection ? "ok" : "none",
+        snippets: project.snippets,
+        pages: project.pages,
+        activePageId: activePage.id,
+        nodes: activePage.nodes,
+        edges: activePage.edges,
+      });
+      markProjectSaved(get());
+      set({ isDirty: false });
+      rememberCurrentProject();
+      void get().refreshSchema();
+    },
+
+    openProjectFromDialog: async () => {
+      const path = await pickProjectFile();
+      if (path) await get().openProjectByPath(path);
+    },
+
+    closeProject: async () => {
+      if (!(await confirmDiscardChanges(get()))) return;
+      await closeDatabaseSession(get());
+      stopTrackingProject();
+      const emptyPage = singlePage({ nodes: [], edges: [] });
+      set({
+        ...EMPTY_PROJECT,
+        view: "home",
+        isDirty: false,
+        pages: [emptyPage],
+        activePageId: emptyPage.id,
+      });
+    },
+
+    removeRecentProject: (projectPath) =>
+      set({ recentProjects: withoutRecentProject(get().recentProjects, projectPath) }),
+
+    forgetSavedConnection: (id) => set({ savedConnections: withoutSavedConnection(get().savedConnections, id) }),
+    renameSavedConnection: (id, name) =>
+      set({ savedConnections: withSavedConnectionName(get().savedConnections, id, name) }),
+    setSavedConnectionProduction: (id, isProduction) =>
+      set({ savedConnections: withProductionFlag(get().savedConnections, id, isProduction) }),
+
+    renameProject: (name) => {
+      const trimmed = name.trim();
+      if (!trimmed || trimmed === get().projectName) return;
+      set({ projectName: trimmed });
+    },
+
+    relinkDatabaseFromDialog: async () => {
+      const path = await pickSqliteFile();
+      if (path) await get().changeConnection({ engine: "sqlite", path }, null);
+    },
+
+    changeConnection: async (connection, password) => {
+      let next = connection;
+      if (connection.engine !== "sqlite" && password !== null) {
+        try {
+          next = await rememberPassword(connection, password);
+        } catch (error) {
+          get().notify("error", "Could not save the password in the keychain.", String(error));
+          return;
+        }
+      }
+      await closeDatabaseSession(get());
+      set({ connection: next });
+      await get().refreshSchema();
+      if (get().dbStatus === "ok") get().notify("success", "Database connected.", describeConnection(next));
+    },
+
+    resetDatabaseSession: async () => {
+      await closeDatabaseSession(get());
+      get().notify(
+        "info",
+        "Started a fresh database session.",
+        "Temporary tables and settings were discarded; an open transaction was rolled back.",
+      );
+    },
+
+    refreshSchema: async (options) => {
+      const { connection } = get();
+      if (!connection) {
+        set({ dbStatus: "none", schema: {}, dbSchema: [], dbRoutines: [], dbEnums: [] });
+        return;
+      }
+      try {
+        // An existing project whose file vanished must not get a fresh empty
+        // database created behind the user's back.
+        if (connection.engine === "sqlite" && !options?.mayCreateDatabase) {
+          const exists = await invoke<boolean>("path_exists", { path: connection.path });
+          if (!exists) {
+            set({ dbStatus: "missing" });
+            return;
+          }
+        }
+        const { tables, routines, enums = [] } = await introspectSchema(connection);
+        // The connection may have changed while the server was answering.
+        if (get().connection !== connection) return;
+        set({ dbSchema: tables, dbRoutines: routines, dbEnums: enums, schema: flattenSchema(tables), dbStatus: "ok" });
+        if (options?.reportChangesSince) reportSchemaChanges(get, options.reportChangesSince, tables);
+        if (isServerConnection(connection)) {
+          set({ savedConnections: withSavedConnection(get().savedConnections, connection) });
+        }
+      } catch (error) {
+        if (get().connection !== connection) return;
+        set({ dbStatus: "error" });
+        const message =
+          connection.engine === "sqlite" ? "Could not read the database schema." : "Could not connect to the database.";
+        get().notify("error", message, String(error));
+      }
+    },
+
+    compareSchemaWith: async (other, otherLabel, position) => {
+      const { connection } = get();
+      if (!connection) {
+        get().notify("info", "Link a database to this project first.");
+        return null;
+      }
+      if (other.engine !== connection.engine) {
+        get().notify("info", "Compare with a database of the same engine.");
+        return null;
+      }
+      let otherTables: DbSchema;
+      try {
+        await get().refreshSchema();
+        otherTables = (await introspectSchema(other)).tables;
+      } catch (error) {
+        get().notify("error", `Could not read the schema of ${otherLabel}.`, String(error));
+        return null;
+      }
+      const { isIdentical, report } = compareSchemas(get().dbSchema, otherTables, otherLabel);
+      if (isIdentical) {
+        get().notify("success", `Same schema as ${otherLabel}.`);
+        return null;
+      }
+      get().notify("info", `The schema differs from ${otherLabel}: the differences are in a note.`);
+      return get().addNote(position, report);
+    },
+
+    saveProject: async () => {
+      const { projectPath } = get();
+      if (!projectPath) return;
+      try {
+        await writeProjectFile(get(), projectPath);
+      } catch (error) {
+        get().notify("error", "Could not save the project.", String(error));
+        return;
+      }
+      markProjectSaved(get());
+      set({ isDirty: false });
+      rememberCurrentProject();
+    },
+  };
+};

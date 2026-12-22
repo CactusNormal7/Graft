@@ -16,6 +16,10 @@ use std::sync::Mutex;
 pub enum Access {
     Read,
     Write,
+    /// Write files directly inside a directory (an export folder).
+    WriteInto,
+    /// Read the files directly inside a directory (an import folder).
+    ReadInto,
 }
 
 /// Paths the user explicitly chose this session, per access kind.
@@ -62,6 +66,8 @@ mod tests {
         scope.grant(Access::Write, file);
         assert!(scope.check(Access::Write, file).is_ok());
         assert!(scope.check(Access::Read, file).is_err());
-        assert!(scope.check(Access::Write, Path::new("/tmp/other.sql")).is_err());
+        assert!(scope
+            .check(Access::Write, Path::new("/tmp/other.sql"))
+            .is_err());
     }
 }

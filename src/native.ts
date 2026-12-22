@@ -14,12 +14,26 @@ export const pickSqliteFile = () => invoke<string | null>("pick_sqlite_file");
 
 export const pickDirectory = () => invoke<string | null>("pick_directory");
 
-/** `.json` / `.sql` to import — the backend grants read access to it. */
+/** Folder to export files into — the backend grants writing files in it. */
+export const pickExportDirectory = (title: string) => invoke<string | null>("pick_export_directory", { title });
+
+/** A folder to import files from — the backend grants reading the files directly in it. */
+export const pickImportDirectory = (title: string) => invoke<string | null>("pick_import_directory", { title });
+
+/** `.json` / `.csv` / `.sql` to import — the backend grants read access to it. */
 export const pickImportFile = () => invoke<string | null>("pick_import_file");
 
-/** Destination of a `.sql` export — the backend grants write access to it. */
-export const pickExportFile = (defaultName: string) =>
-  invoke<string | null>("pick_export_file", { defaultName });
+export interface ExportFileKind {
+  /** Dialog title, e.g. "Export INSERTs". */
+  title: string;
+  /** File type shown in the dialog, e.g. "SQL". */
+  filterName: string;
+  extension: string;
+}
+
+/** Destination of an export — the backend grants write access to it. */
+export const pickExportFile = (defaultName: string, kind: ExportFileKind) =>
+  invoke<string | null>("pick_export_file", { defaultName, ...kind });
 
 /** Native OK/Cancel confirmation; resolves to true when confirmed. */
 export const confirmDialog = (title: string, message: string, okLabel: string) =>
@@ -29,3 +43,7 @@ export const confirmDialog = (title: string, message: string, okLabel: string) =
  *  close / app quit. */
 export const setUnsavedChanges = (dirty: boolean) =>
   invoke<void>("set_unsaved_changes", { dirty });
+
+/** Grey out the menu bar items that need an open project, or enable them. */
+export const setProjectCommandsEnabled = (enabled: boolean) =>
+  invoke<void>("set_project_commands_enabled", { enabled });

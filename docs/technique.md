@@ -12,7 +12,9 @@
 | Frontend | **React 19 + TypeScript + Vite** | intégration officielle Tauri, pas de besoins SSR |
 | Canvas | **React Flow** (`@xyflow/react`) | vrai modèle nœuds/arêtes pour les connexions blocs ↔ schéma |
 | Éditeur SQL | **CodeMirror 6** (`@uiw/react-codemirror` + `@codemirror/lang-sql`) | léger pour N éditeurs sur le canvas ; coloration + autocomplétion schéma natives (préféré à Monaco) |
+| Serveur de langage SQL | **sql-language-server** (`sql-language-server`) + **`@codemirror/lsp-client`** | décision de Jules (déc. 2026) : le vrai serveur LSP multi-moteur plutôt que l'analyse maison seule. Il tourne dans un **Web Worker** du webview, Node remplacé par de petites doublures (`src/lsp/workerShims/`) : ni runtime Node à livrer (~80 Mo), ni processus à piloter. Utilisé pour l'**autocomplétion** ; ses diagnostics sont coupés, car son analyseur refuse du SQL PostgreSQL / MySQL valide |
 | État | **Zustand** | évite les re-renders en cascade du Context API |
+| Mise en forme SQL | **sql-formatter** (`sql-formatter`) | *Format SQL* d'un bloc, dialectes PostgreSQL / MySQL / SQLite ; choisi plutôt qu'un formateur maison, qui devrait analyser chaque dialecte (dollar quotes, backticks, procédures) pour ne rien casser |
 | Graphiques | **Recharts** (`recharts`) | vue `chart` des résultats (bar/line/area/pie), déclaratif React ; compromis : plus lourd que uPlot/visx, à réévaluer si perf |
 | Drivers DB | **sqlx** — **Postgres + MySQL + SQLite** | API async unifiée multi-moteur |
 | Tests | **Vitest** (frontend) + `cargo test` (backend) | Vitest réutilise la config Vite, aucun outillage à part |
@@ -21,20 +23,147 @@
 
 ### Support multi-moteur (exigence forte)
 
-**Postgres, MySQL et SQLite sont les trois moteurs absolument indispensables** —
-SQLite seul (v0.1) n'est qu'un point de départ. `sqlx` est précisément choisi pour
-ça : une seule API async couvre les trois via des features de compilation
-(`postgres`, `mysql`, `sqlite`). Conséquences d'archi à anticiper dès maintenant :
+**Postgres, MySQL et SQLite sont les trois moteurs absolument indispensables**, et
+les trois sont **branchés** : `sqlx` couvre les trois via des features de
+compilation (`sqlite`, `postgres`, `mysql`, TLS via `tls-rustls-ring-native-roots`
+pour accepter les autorités de certification du système). Organisation :
 
-- le moteur devient une **dimension de la connexion** (type + chaîne de
-  connexion), plus un simple chemin de fichier comme en v0.1 ;
-- la commande d'exécution doit router vers le bon pool selon le moteur ;
-- le mapping des types et les spécificités de dialecte (DDL, procédures,
-  `RETURNING`, etc.) diffèrent par moteur — à abstraire proprement.
+- la base d'un projet est décrite par une **connexion** (`DbConnection` côté TS,
+  `ConnectionConfig` côté Rust) : `{ engine: "sqlite", path }` ou
+  `{ engine: "postgres" | "mysql", host, port, database, user, sslMode,
+  credentialId? }` (voir `src/domain/connections.ts`) ;
+- chaque commande (`execute_sql` / `execute_parameterized_sql`, `introspect_schema`, `test_connection`) route
+  vers le module du moteur (`src-tauri/src/db/{sqlite,postgres,mysql}.rs`), qui
+  renvoie les mêmes formes (`QueryResult`, `TableInfo`) ;
+- le **SQL généré** par Graft (actions de ligne, INSERT, `SELECT` depuis la
+  sidebar, canvas d'exemple) suit le dialecte du projet : guillemets (`"x"` ou
+  `` `x` `` sur MySQL), échappement des antislashs sur MySQL, booléens
+  `TRUE`/`FALSE` sur PostgreSQL, `() VALUES ()` au lieu de `DEFAULT VALUES` sur
+  MySQL (`src/domain/sqlFormat.ts`, `sqlDialectOf(state)`) ;
+- l'éditeur CodeMirror utilise le dialecte du moteur (mots-clés, coloration).
 
-L'ambition « complète » (cf. `docs/conceptuel.md` § Ambition) implique aussi un
-**gestionnaire de connexions** (créer/éditer/sauver des connexions nommées,
-secrets) plutôt que la sélection de fichier ad hoc actuelle.
+Les **mots de passe** ne sont jamais dans le `.graft` : ils vont dans le trousseau
+du système (crate `keyring` : Trousseau macOS, Gestionnaire d'identification
+Windows, Secret Service sous Linux), sous un `credentialId` propre au projet. Le
+webview peut enregistrer ou effacer un mot de passe, mais ne le relit jamais :
+c'est le backend qui le récupère au moment de se connecter.
+
+**Tunnel SSH** (`src-tauri/src/db/ssh_tunnel.rs`) : `ServerConnection.ssh`
+(`{ host, port, user }`, côté TS et Rust, enregistré dans le `.graft` car sans
+secret) fait passer la connexion par un bastion. Plutôt qu'une bibliothèque SSH
+embarquée, le backend lance le **client OpenSSH du système** :
+`ssh -N -L 127.0.0.1:<port libre>:<hôte>:<port> -o BatchMode=yes -o
+ExitOnForwardFailure=yes -o StrictHostKeyChecking=accept-new -o
+ServerAliveInterval=30 user@bastion` (fenêtre console masquée sous Windows par
+`CREATE_NO_WINDOW`). Avantages : clés, agent, `~/.ssh/config` et `known_hosts`
+de l'utilisateur, aucune dépendance ajoutée ; limite : pas de mot de passe SSH
+(mode batch). `ServerConnection::endpoint()` renvoie l'hôte et le port à donner
+à sqlx : le serveur, ou l'extrémité locale du tunnel. Un tunnel par (bastion,
+hôte, port), gardé dans un registre global (`OPEN_TUNNELS`) et réutilisé par la
+session, l'introspection, les tests et l'annulation ; s'il est mort (`try_wait`),
+il est rouvert à la connexion suivante. `RunEvent::Exit` appelle
+`close_ssh_tunnels()`. La clé de session (`session_key`) inclut le bastion, et
+`isSameServerTarget` aussi : une même adresse privée derrière deux bastions,
+ce sont deux serveurs. Tests : `GRAFT_TEST_SSH=user@hôte[:port]` (accès par clé)
+active l'ouverture / réutilisation d'un tunnel et, avec `GRAFT_TEST_POSTGRES`,
+une connexion PostgreSQL à travers lui.
+
+**Connexions enregistrées** (`src/store/savedConnections.ts`) : toute connexion
+serveur qui a fonctionné (introspection réussie, à la création, à l'ouverture
+ou après un changement de connexion) est mémorisée dans `localStorage`
+(`graft.savedConnections`, max 20, la plus récente en tête). Une entrée par
+cible (moteur, bastion SSH, hôte sans casse, port, base, utilisateur : `isSameServerTarget`) ;
+elle ne porte que le `credentialId`, jamais le mot de passe, et un `name`
+facultatif (`withSavedConnectionName`, conservé quand la connexion resert ; la
+barre d'état le retrouve avec `findSavedConnection`) ainsi qu'un drapeau
+`isProduction` (`withProductionFlag`) qui active la confirmation avant
+modification décrite plus bas. Choisir une entrée
+dans *New project* ou dans les réglages remplit le formulaire et **partage le
+mot de passe du trousseau** (champ vide = `password: null`, le mot de passe est
+gardé). Si l'utilisateur modifie ensuite l'hôte, le port, la base ou
+l'utilisateur, `detachCredentialIfRetargeted` retire le `credentialId` : un
+nouveau mot de passe ne peut pas écraser celui des autres projets. Oublier une
+entrée (✕) ne supprime pas son mot de passe, que des projets utilisent encore.
+
+**Estimation du nombre de lignes** : `TableInfo.estimated_rows` reprend la
+statistique du serveur, sans compter : `pg_class.reltuples` (tables et tables
+partitionnées ; absent tant que la table n'a jamais été analysée, `-1`
+depuis PostgreSQL 14) et `information_schema.TABLES.TABLE_ROWS` (approximatif
+en InnoDB). Absent pour les vues et pour SQLite, où il faudrait un
+`COUNT(*)` par table. Affiché par `rowEstimateLabel` (`≈ 1.2K rows`) dans la
+carte de survol et l'infobulle de l'explorateur.
+
+**Valeurs par défaut** : `ColumnInfo.default` est l'expression SQL telle que
+le moteur la donne : PostgreSQL `pg_get_expr(adbin)` (hors colonnes générées,
+et absente pour un `serial`, dont le `nextval` est sous-entendu par
+`generated`), SQLite `pragma_table_info.dflt_value`, MySQL
+`COLUMN_DEFAULT` remis en SQL par `default_as_sql` : MariaDB l'écrit déjà
+quoté, MySQL 8 écrit une chaîne sans guillemets (requotée selon le type) et
+marque une expression `DEFAULT_GENERATED` (mise entre parenthèses) ; un
+`DEFAULT NULL` explicite ne compte pas. Utilisée par le `CREATE TABLE`
+reconstruit et la carte de survol (`char(2) = 'eu'`, coupée à 24 caractères).
+
+**Définition des vues** : `TableInfo.definition` (vues seulement) donne un
+`CREATE` prêt à modifier : PostgreSQL `CREATE OR REPLACE VIEW` (ou `CREATE
+MATERIALIZED VIEW`) + `c.oid::regclass` + `pg_get_viewdef(c.oid, true)`,
+MySQL `CREATE OR REPLACE VIEW` + `information_schema.VIEWS.VIEW_DEFINITION`
+(vide, donc absent, sans le droit de la lire), SQLite `sqlite_master.sql`.
+L'explorateur l'ouvre dans un bloc *view* (*Open definition*).
+
+**Schémas PostgreSQL** : l'introspection couvre **tous les schémas
+utilisateur** (hors `pg_catalog`, `information_schema`, `pg_toast*`,
+`pg_temp_*`). `TableInfo.name` est le nom à écrire en SQL : nu si le
+`search_path` trouve la relation (`pg_table_is_visible`), `schema.table`
+sinon ; `TableInfo.schema` donne son schéma. Le SQL généré passe par
+`quoteTableName(name, dialect)` (`sqlFormat.ts`), qui cite chaque partie
+(`"archive"."orders"`) sur PostgreSQL uniquement : SQLite et MySQL ne listent
+que des noms nus, un point y fait partie du nom. Limite assumée : un schéma
+PostgreSQL dont le nom contient un point serait mal cité.
+
+**Session partagée** (`db/session.rs`) : les blocs d'un projet s'exécutent sur
+**une seule connexion gardée ouverte**, comme une console SQL. Un `SET`, une
+table temporaire ou une transaction ouverte (`BEGIN` dans un bloc, `COMMIT` /
+`ROLLBACK` dans un autre) passent d'un bloc au suivant. Le `SessionStore` (état
+Tauri) ne garde qu'une session, identifiée par la base visée (moteur, hôte,
+port, base, utilisateur, TLS, ou chemin SQLite ; pas le mot de passe) : exécuter
+sur une autre base ferme la précédente. Une erreur SQL garde la session ; une
+connexion perdue (E/S, TLS, protocole) est abandonnée et la prochaine exécution
+se reconnecte. Le mot de passe n'est lu dans le trousseau qu'à l'ouverture.
+`reset_session` ferme la session (le serveur annule une transaction en cours) :
+c'est fait en quittant ou en changeant de projet ou de connexion, et à la
+demande (*Reset session* dans les réglages, la palette et le menu Block).
+L'introspection et le test de connexion utilisent leurs propres connexions
+courtes ; ils ne voient donc pas les changements non validés de la session.
+
+**Transaction ouverte** : après chaque exécution (succès ou erreur) et chaque
+fermeture de session, `executionSlice.refreshTransactionState` appelle
+`transaction_state`, qui interroge la session sous son verrou. PostgreSQL :
+`SELECT now() <> statement_timestamp()` en protocole simple (`now()` est figé au
+début de la transaction) ; l'erreur `25P02` d'une transaction avortée compte
+comme « ouverte ». MariaDB : `@@in_transaction`. MySQL n'expose rien (réponse
+`None`, rien n'est affiché). SQLite : un `BEGIN` refusé (« within a
+transaction ») signifie ouverte ; accepté, il est aussitôt annulé (`ROLLBACK`
+d'une transaction vide, sans verrou pris). La barre d'état affiche alors
+*Transaction open* avec **Commit** / **Rollback** (`endTransaction`, qui exécute
+`COMMIT` ou `ROLLBACK` sur la session).
+
+**Annulation** : à l'ouverture, la session note son identifiant sur le serveur
+(`pg_backend_pid()`, `CONNECTION_ID()`) dans un `CancelTarget` rangé hors du
+verrou de la session (un `std::sync::Mutex` à part), car ce verrou est tenu
+pendant toute l'exécution. `cancel_query` ouvre une seconde connexion courte et
+envoie `pg_cancel_backend(pid)` (PostgreSQL : l'instruction échoue avec
+*canceling statement due to user request*, une transaction ouverte est
+avortée) ou `KILL QUERY id` (MySQL : la connexion reste ouverte). **SQLite**
+n'a pas de serveur : la session garde le handle brut de sa connexion
+(`sqlite::InterruptHandle`, via `lock_handle().as_raw_handle()`) et
+`cancel_query` appelle `sqlite3_interrupt`, prévu pour être appelé depuis un
+autre thread (l'instruction échoue avec *interrupted*). Ce handle n'est valide
+que tant que la connexion est ouverte : la session vide le `CancelTarget` sous
+son verrou **avant** de fermer la connexion, et l'interruption se fait verrou
+tenu (seul code `unsafe` du projet). Dépendance directe `libsqlite3-sys`
+(même version que celle de sqlx) pour cet appel. `cancel_query` répond `false`
+sans session, et l'interface dit qu'aucune requête ne tourne. Bouton ■ sur un bloc en cours, **Stop** à la place de
+*Run all* pendant une chaîne, palette et menu *Block*.
 
 ### Plateformes cibles
 
@@ -58,9 +187,29 @@ Graft cible une **application desktop classique**, pas un canvas plein écran :
 
 - **Barre latérale (sidebar)** : connexions, explorateur de schéma, navigation
   entre notebooks/vues.
-- **Barre de menus native** (Fichier, Édition, Affichage, Fenêtre…) via l'**API
-  Menu de Tauri**, rendue nativement sur **macOS** (menu bar système) et
-  **Windows** (menu de fenêtre).
+- **Barre de menus native** (File, Edit, View, Block, Window, Help, plus le menu
+  « Graft » sur macOS) via l'**API Menu de Tauri** (`src-tauri/src/menu.rs`),
+  rendue nativement sur **macOS** (menu bar système) et **Windows** (menu de
+  fenêtre). Chaque élément Graft a un identifiant (`file.save_project`,
+  `view.zoom_in`, `block.run_all`…) : le choisir, ou taper son raccourci, émet
+  l'évènement `menu-command`, que `MenuCommandBridge.tsx` traduit en action du
+  store ou du canvas. Sur l'accueil, `MenuCommandBridge` appelle
+  `set_project_commands_enabled(false)` : tous les éléments Graft sauf *New
+  Project*, *Open…* et *Help → Keyboard Shortcuts* sont **grisés**, comme dans une app native (les éléments
+  système ne sont pas touchés) ; ils se réactivent à l'ouverture d'un projet. Les
+  éléments système (copier/coller, réduire, quitter) sont pris en charge par
+  l'OS ; sur macOS, Annuler/Couper/Copier/Coller/Tout sélectionner sont
+  indispensables pour que ces raccourcis fonctionnent dans WKWebView, alors que
+  le webview Windows les gère seul (pas d'éléments système dans Edit sous
+  Windows). Les raccourcis de l'éditeur de bloc (⌘↵, ⇧⌘↵, ⌘I…) ne sont
+  volontairement pas pris par le menu, dont l'accélérateur passerait avant.
+  La **fiche des raccourcis** (`ShortcutsModal.tsx`, montée au niveau d'`App`
+  pour l'accueil aussi) liste `components/shortcutList.ts`, à tenir à jour avec
+  les gestionnaires (keymap de `SqlEditor`, hooks du canvas, accélérateurs de
+  `menu.rs`) ; elle s'ouvre par *Help → Keyboard Shortcuts*
+  (`help.keyboard_shortcuts`), la palette, ou `?` sur le canvas
+  (`useCanvasEditShortcuts`). `⌘/` reste à l'éditeur (commenter la ligne).
+  Quitter passe par la garde « modifications non sauvegardées ».
 - **Canvas** comme surface centrale parmi d'autres (console SQL, grille de
   données, diagrammes…), pas comme l'application entière.
 - **Décors de fenêtre** : natifs par défaut (Fluent sur Windows, traffic-light
@@ -80,20 +229,25 @@ design », design system `graft-design-system`) et est **miroité** dans le repo
   blocks, data), thèmes **dark** (défaut) **et light** via l'attribut
   `[data-theme]` sur `<html>`. Densité **compact**/**comfortable** via
   `[data-density]`. Les deux attributs sont posés dans `main.tsx`.
-- **Composants/coquille** : `src/styles/app.css` traduit les styles inline du
-  wireframe en classes (`.toolbar`, `.sidebar`, `.statusbar`, `.card`,
-  `.btn`/`.btn-accent`, `.badge--<type>`, `.dot-grid`, `.sql-block`,
-  `.result-table`, etc.) bâties sur les tokens.
-- **Police** : **JetBrains Mono** appliquée partout (parti pris « terminal/dev »
-  du wireframe), **bundlée via `@fontsource/jetbrains-mono`** (400/500/600/700)
-  — pas de Google Fonts au runtime, l'app doit marcher hors-ligne.
+- **Composants/coquille** : `src/styles/app.css` n'est plus qu'un point d'entrée
+  qui importe une feuille par surface : `base.css` (reset, boutons, champs,
+  menus), `shell.css` (toolbar, sidebar, onglets, barre de statut),
+  `canvas.css` (blocs, zones, connecteurs), `links.css` (liens), `results.css`
+  (table / JSON / chart / pagination) et `overlays.css` (modales, palette,
+  toasts, accueil). Toutes bâties sur les tokens.
+- **Direction visuelle (refonte déc. 2026)** : légère, épurée, **arrondie**
+  (rayons 6/8/12/16 px), ombres douces, un seul accent. Les états restent
+  lisibles sans la couleur (icône + couleur). Icônes : **`lucide-react`**
+  (tree-shakable, un seul jeu cohérent, remplace les glyphes/emojis).
+- **Polices** : interface en **sans-serif système** (`--font-ui`) pour une
+  chrome plus légère ; **JetBrains Mono** (bundlée via `@fontsource`, pas de CDN)
+  réservée au SQL, aux données et aux identifiants.
 - **Synchronisation** : accès via le MCP `claude_design` (skill `/design-sync`).
   Toute évolution du DS dans Claude Design doit être répercutée dans
   `src/styles/tokens/`. Détails et lien projet en mémoire (`design-system`).
 
-> Le wireframe décrit aussi des éléments **pas encore fonctionnels** rendus en
-> placeholder : explorateur de schéma (introspection v0.3), connexions
-> Postgres/MySQL (v0.3), graphiques, palette de commandes ⌘K, minimap riche.
+> Explorateur de schéma, graphiques, palette ⌘K et minimap sont fonctionnels.
+> La barre de menus native et les connexions Postgres/MySQL sont branchées.
 
 ## Arborescence
 
@@ -101,64 +255,144 @@ design », design system `graft-design-system`) et est **miroité** dans le repo
 Graft/
 ├── index.html                # point d'entrée Vite
 ├── package.json              # scripts + deps frontend
-├── vite.config.ts            # config Vite (port fixe 1420 pour Tauri)
+├── vite.config.ts            # config Vite (port fixe 1420 pour Tauri), plugin du worker LSP
+├── vite/sqlLanguageServerWorker.ts # résolution des modules du worker : doublures Node, protocole LSP unique
 ├── tsconfig.json
 ├── docs/                     # documentation vivante (ce dossier)
 ├── src/                      # frontend React
 │   ├── main.tsx              # bootstrap : fonts + tokens + CSS React Flow + thème
-│   ├── App.tsx               # routeur de vue (home / canvas) + coquille
+│   ├── App.tsx               # routeur de vue (home / canvas), coquille, raccourcis globaux (⌘S, ⌘K)
 │   ├── types.ts              # types domaine (BlockType, QueryResult, NotebookFile…)
-│   ├── sqlFormat.ts          # quoteIdent / sqlLiteral (échappement SQL centralisé)
-│   ├── paths.ts              # basename() cross-platform (sépare sur / et \)
 │   ├── native.ts             # dialogues natifs + confirmation + état « non sauvegardé » (commandes backend)
+│   ├── database.ts           # appels au backend base de données : exécution, introspection, test, trousseau
 │   ├── test/schema.ts        # fixtures de schéma partagées par les tests Vitest
+│   ├── lsp/                  # serveur de langage SQL (sql-language-server dans un Web Worker)
+│   │   ├── sqlLanguageServer.worker.ts # le serveur, connecté au thread principal par messages
+│   │   ├── sqlLanguageClient.ts # client CodeMirror, transport worker, statut, envoi du schéma
+│   │   ├── useSqlLanguageServer.ts # démarrage avec le projet, schéma tenu à jour, statut pour l'UI
+│   │   ├── languageServerProtocol.ts # constantes partagées (notification graft/schema, fichier du schéma)
+│   │   └── workerShims/      # doublures des modules Node (fs en mémoire, log4js muet, pas de client de base…)
+│   ├── domain/               # logique PURE (ni React, ni store, ni Tauri), testée
+│   │   ├── connections.ts    # description d'une connexion (SQLite / PostgreSQL / MySQL), libellés, validation
+│   │   ├── links.ts          # types de liens, validation (boucle, doublon), ordre d'exécution, amont/aval
+│   │   ├── sqlObjects.ts     # analyse légère du SQL : objets créés / utilisés
+│   │   ├── dependencies.ts   # liens « dépendance » déduits (B utilise une table ou appelle une routine créée par A)
+│   │   ├── snippets.ts       # favoris : expansion {{nom}} + normalisation des noms
+│   │   ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject
+│   │   ├── orm.ts            # résultat / JSON imbriqué → INSERT multi-tables
+│   │   ├── csvImport.ts      # fichier CSV → INSERT multi-lignes dans une table
+│   │   ├── schemaChangeSql.ts # changements de schéma depuis l'explorateur (colonne, table, index) → SQL de migration par moteur
+│   │   ├── tableSql.ts       # modèles SELECT / INSERT / UPDATE / DELETE / CREATE TABLE d'une table de l'explorateur
+│   │   ├── resultDiff.ts     # écart entre un résultat de référence et le dernier (par clé primaire ou ligne entière)
+│   │   ├── migrationStatus.ts # état d'une migration (pending / applied / edited / applied elsewhere), empreinte du SQL
+│   │   ├── runConditions.ts  # liens conditionnels (if rows / if no rows) : condition remplie, bloc à sauter
+│   │   ├── resultSets.ts     # un jeu de résultats par instruction d'un script : liste, affichage de l'un d'eux
+│   │   ├── cellValueView.ts  # valeur entière d'une cellule pour la visionneuse (JSON objet/tableau mis en forme)
+│   │   ├── schemaChanges.ts  # écart entre deux lectures du schéma (tables, colonnes, index, triggers) et son résumé
+│   │   ├── relativeTime.ts   # « 5 min ago », « yesterday » (accueil, migrations)
+│   │   ├── scriptSplit.ts    # découpe un script en instructions telles qu'écrites (commentaires, $$, refus BEGIN…END)
+│   │   ├── nodeArrangement.ts # aligner / répartir une sélection (rectangles absolus → coins)
+│   │   ├── diagnostics.ts    # requêtes de santé DBA par moteur (sessions, verrous, tailles, index, clés, rôles…)
+│   │   ├── rowSql.ts         # SQL des actions par ligne (UPDATE / DELETE / dupliquer / ouvrir)
+│   │   ├── sessionControl.ts # colonnes d'identifiant de session d'un résultat, SQL pour arrêter une session
+│   │   ├── sqlFormat.ts      # quoteIdent / quoteTableName / sqlLiteral (échappement SQL centralisé)
+│   │   ├── sqlErrorLocation.ts # où une erreur SQL se situe dans le bloc (position PG, messages SQLite/MySQL)
+│   │   ├── schemaTree.ts     # regroupement des tables par schéma pour la sidebar
+│   │   ├── runHistory.ts     # historique des exécutions d'un bloc (20 dernières, session seulement)
+│   │   ├── textSearch.ts     # recherche par mots (palette) et extrait autour de la correspondance
+│   │   ├── unknownTables.ts  # tables nommées par un bloc mais inconnues (soulignées à la frappe)
+│   │   ├── tableHover.ts     # infobulle au survol d'une table (colonnes, types, clés)
+│   │   ├── textReplace.ts    # chercher / remplacer du texte littéral (casse, mots entiers)
+│   │   ├── queryParameters.ts # paramètres :nom : repérage, liaison des valeurs, plan d'exécution d'un bloc
+│   │   ├── sqlStatements.ts  # découpage d'un script en instructions, détection des écritures (garde production)
+│   │   ├── explainPlan.ts    # instruction EXPLAIN par moteur et plan d'exécution remis en arbre
+│   │   ├── blockTags.ts      # tags des blocs : normalisation, saisie, liste du projet, texte de recherche
+│   │   ├── pageExport.ts     # export d'une page en script SQL, Markdown ou rapport HTML
+│   │   ├── resultExport.ts   # résultat en CSV, en JSON ou en tableau Markdown
+│   │   ├── resultRows.ts     # tri (nextSort / sortRows) et filtre (filterRows) des lignes affichées
+│   │   ├── formatSql.ts      # mise en forme du SQL d'un bloc (sql-formatter, références {{favori}} préservées)
+│   │   ├── schemaDiagram.ts  # diagramme du schéma : liens de clés étrangères et placement en colonnes
+│   │   ├── schemaDump.ts     # tout le schéma en un script SQL, tables triées par clés étrangères
+│   │   ├── enumCompletion.ts # valeurs d'enum proposées dans `colonne = '…` (PostgreSQL)
+│   │   ├── migrationFiles.ts # blocs migration ↔ fichiers numérotés 001_nom.sql
+│   │   ├── migrationRollback.ts # brouillon de rollback d'une migration (CREATE → DROP, ADD → DROP, renommages inversés)
+│   │   ├── schemaCompare.ts  # écarts entre le schéma du projet et celui d'une autre base (rapport texte)
+│   │   ├── connections.ts    # description des connexions (SQLite / serveur), cibles, libellés
+│   │   └── paths.ts          # basename() cross-platform (sépare sur / et \)
 │   ├── store/
-│   │   ├── useGraftStore.ts  # store Zustand (view, pages, nodes/edges de la page active, dbPath, palette, actions)
-│   │   └── snippets.ts       # favoris : expansion {{nom}} + normalisation des noms
+│   │   ├── useGraftStore.ts  # assemble les slices + synchro « non sauvegardé » (UI et backend)
+│   │   ├── graftState.ts     # type GraftState = union des slices
+│   │   ├── canvasModel.ts    # types de nœuds/liens React Flow, tailles, fabriques, helpers immuables
+│   │   ├── notebookFormat.ts # (dé)sérialisation du `.graft`, migration des anciennes versions
+│   │   ├── projectSnapshot.ts# vues en lecture seule partagées (pages à jour, instantané du projet)
+│   │   ├── unsavedChanges.ts # empreinte « dirty », confirmation avant abandon
+│   │   ├── recentProjects.ts # projets récents (localStorage)
+│   │   ├── savedConnections.ts # connexions serveur réutilisables entre projets (localStorage)
+│   │   ├── sampleCanvas.ts   # canvas d'exemple proposé à la création (schéma → seed → rapport)
+│   │   └── slices/           # un slice par responsabilité
+│   │       ├── projectSlice.ts      # cycle de vie du projet, base de données, schéma, sauvegarde
+│   │       ├── pagesSlice.ts        # pages (onglets) : ajout, renommage, duplication, suppression
+│   │       ├── blocksSlice.ts       # nœuds : blocs SQL, blocs résultat, zones
+│   │       ├── linksSlice.ts        # liens stockés (flow, result) : tracé, légende, inversion
+│   │       ├── executionSlice.ts    # exécution : bloc, chaîne, « jusqu'ici », tout
+│   │       ├── snippetsSlice.ts     # favoris {{nom}}
+│   │       ├── dataTransferSlice.ts # INSERT générés, import .json/.csv/.sql
+│   │       ├── autoRefreshSlice.ts  # relance périodique d'un bloc en lecture seule (session seulement)
+│   │       └── uiSlice.ts           # toasts, palette, réglages, préférences d'affichage
 │   ├── styles/
-│   │   ├── app.css           # classes de la coquille + composants (issu du wireframe)
+│   │   ├── app.css           # point d'entrée : importe les feuilles ci-dessous
+│   │   ├── base.css · shell.css · canvas.css · links.css · results.css · overlays.css
 │   │   └── tokens/           # design tokens (miroir du DS Claude Design)
-│   │       ├── colors.css    # surfaces, texte, accent, sémantiques (dark + light)
-│   │       ├── typography.css# familles, échelle, graisses
-│   │       ├── spacing.css   # grille 4px, hauteurs, rayons, densité
-│   │       ├── elevation.css # ombres, focus ring, z-index
-│   │       ├── blocks.css    # couleur par type de bloc
-│   │       └── data.css      # couleurs grille de données (null, types, diff)
 │   ├── screens/
-│   │   └── HomeScreen.tsx    # écran d'accueil (connexions, quick connect, récents)
+│   │   └── HomeScreen.tsx    # accueil : créer, ouvrir, reprendre ; cartes des projets récents
 │   ├── components/
-│   │   ├── NewProjectModal.tsx # modale de création de projet (nom, emplacement, moteur, fichier SQLite)
-│   │   ├── CommandPalette.tsx  # barre d'actions ⌘K / Ctrl+K (favoris) — état `paletteOpen` dans le store
-│   │   ├── Toolbar.tsx       # barre du haut : connexion, +Block, Run all, zoom
-│   │   ├── Sidebar.tsx       # explorateur de schéma live (tables/colonnes, recherche, insertion) + liste des blocs
-│   │   ├── SqlEditor.tsx     # CodeMirror 6 SQLite : coloration, autocomplete schéma, gutter, brackets, Mod-Enter
-│   │   ├── PageTabs.tsx      # barre d'onglets de pages (Excel-like) en bas du canvas
-│   │   └── StatusBar.tsx     # barre de statut bas
+│   │   ├── Toolbar.tsx       # barre du haut : projet, base, +Bloc, Zone, Run all, outils, zoom
+│   │   ├── Sidebar.tsx       # schéma (types, PK, FK), favoris, blocs de la page
+│   │   ├── PageTabs.tsx      # onglets de pages
+│   │   ├── StatusBar.tsx     # état de la base, compteurs
+│   │   ├── CommandPalette.tsx       # ⌘K : commandes, recherche plein texte dans le SQL de tous les blocs (toutes pages), favoris
+│   │   ├── NewProjectModal.tsx      # création : nom, dossier, base nouvelle/existante, canvas d'exemple
+│   │   ├── ProjectSettingsModal.tsx # renommer, voir/changer la base, fermer le projet
+│   │   ├── ReplaceInBlocksModal.tsx # chercher / remplacer dans le SQL de tous les blocs (pagesSlice.replaceInAllBlocks)
+│   │   ├── Toasts.tsx        # notifications non bloquantes (remplacent alert())
+│   │   ├── MenuCommandBridge.tsx # exécute les commandes de la barre de menus native
+│   │   ├── SqlEditor.tsx     # CodeMirror 6 : dialecte du moteur, autocomplétion schéma, ⌘↵ / ⇧⌘↵
+│   │   ├── ServerConnectionForm.tsx # hôte, port, base, utilisateur, mot de passe, TLS + « Test connection »
+│   │   ├── editorRegistry.ts # registre id→EditorView pour insérer / sélectionner depuis la sidebar, la palette, l'erreur
+│   │   ├── sqlErrorHighlight.ts # extension CodeMirror : soulignement de l'erreur jusqu'à la prochaine modification
+│   │   ├── SavedConnectionPicker.tsx # liste des connexions enregistrées (choisir / nommer / marquer production / oublier)
+│   │   ├── shortcuts.ts      # libellés de raccourcis selon l'OS (⌘ / Ctrl)
+│   │   ├── shortcutList.ts   # tous les raccourcis, par groupe, pour la fiche des raccourcis
+│   │   ├── ShortcutsModal.tsx # fiche des raccourcis clavier (?, Help, palette)
+│   │   └── ui/               # primitives : Modal, ContextMenu, TextPrompt
 │   └── canvas/
-│       ├── GraftCanvas.tsx   # <ReactFlow> + dot-grid + Controls/MiniMap + empty state + drag→groupe
-│       ├── SqlBlockNode.tsx  # nœud custom : header (titre éditable, dupliquer, supprimer, Run), éditeur, résultats
-│       ├── ResultBlockNode.tsx # bloc résultat lié (lecture seule) d'un bloc SQL
-│       ├── blockChrome.tsx   # UI partagée bloc SQL / bloc résultat : statut, icônes de vue, pied de résultat
-│       ├── BlockContextMenu.tsx # menu contextuel générique (portail vers <body>)
-│       ├── GroupNode.tsx     # nœud conteneur coloré (parent React Flow) : titre, couleur, resize
-│       ├── editorRegistry.ts # registre id→EditorView pour insérer depuis la sidebar / la palette
-│       ├── useInnerScroll.ts # scroll molette interne au bloc sélectionné (pinch = zoom canvas)
-│       ├── ResultTable.tsx   # conteneur d'un result set : vue table, pagination client, menus cellule/ligne
-│       ├── JsonTreeView.tsx  # vue json : arbre repliable
-│       ├── ChartView.tsx     # vue chart : Recharts (bar/line/area/pie) + config
-│       ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject (colonnes dupliquées suffixées _2…)
-│       ├── orm.ts            # pont relationnel : résultat/JSON imbriqué → INSERT multi-tables
-│       ├── rowSql.ts         # SQL des actions par ligne (UPDATE / DELETE / dupliquer / ouvrir) sur table résolue
-│       └── clipboard.ts      # copie presse-papiers
+│       ├── GraftCanvas.tsx   # <ReactFlow> : nœuds, liens, menus contextuels, suppression clavier, drag→zone
+│       ├── useBlockKeyboardNavigation.ts # ⌥↑/↓ entre blocs (ordre de lecture), Entrée → éditeur
+│       ├── useCanvasEditShortcuts.ts # hors éditeur : ⌘Z / ⇧⌘Z annuler / rétablir, ⌘C / ⌘X / ⌘V copier / couper / coller des nœuds
+│       ├── canvasKeyTarget.ts # une touche vise-t-elle le canvas (pas un champ, un éditeur, une modale) ?
+│       ├── EmptyCanvas.tsx   # aide sur une page vide : nouveaux blocs, départs depuis la base
+│       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, NoteNode, TableNode, BlockConnectors, RunHistoryModal, BlockTagsModal, BlockParameters, blockChrome, useEditableTitle
+│       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
+│       └── results/          # ResultTable, CellValueModal (visionneuse de valeur), RowRecordModal (ligne en fiche), JsonTreeView, ChartView, PlanView/usePlan, useInnerScroll, clipboard
 └── src-tauri/                # backend Rust (Tauri)
-    ├── Cargo.toml            # deps Rust (tauri, sqlx, tokio, plugins)
+    ├── Cargo.toml            # deps Rust (tauri, sqlx, libsqlite3-sys, tokio, keyring, plugins)
     ├── tauri.conf.json       # config app (fenêtre, bundle, identifier)
     ├── capabilities/default.json  # permissions du webview : `core:default` uniquement
     └── src/
         ├── main.rs           # appelle graft_lib::run()
         ├── lib.rs            # Builder Tauri, commandes, garde fermeture/quit si non sauvegardé
-        ├── db.rs             # moteur SQLite (execute_sql, introspect_schema) + tests
-        ├── notebook.rs       # E/S fichiers (atomique, .graft only / chemins accordés), projets + tests
+        ├── db/
+        │   ├── mod.rs        # ConnectionConfig, commandes execute_sql / execute_parameterized_sql / introspect_schema / test_connection
+        │   ├── session.rs    # session partagée par les blocs (SET, transactions, tables temporaires) + tests
+        │   ├── ssh_tunnel.rs # tunnels SSH par le client OpenSSH du système (ssh -N -L), un par bastion et serveur
+        │   ├── test_support.rs # lecture des serveurs de test (GRAFT_TEST_POSTGRES / GRAFT_TEST_MYSQL)
+        │   ├── results.rs    # agrégation des résultats d'un script, conversion texte → JSON + tests
+        │   ├── sqlite.rs     # moteur SQLite (fichier) + tests
+        │   ├── postgres.rs   # moteur PostgreSQL (protocole simple) + tests d'intégration
+        │   └── mysql.rs      # moteur MySQL / MariaDB (requête texte) + tests d'intégration
+        ├── credentials.rs    # mots de passe dans le trousseau du système
+        ├── menu.rs           # barre de menus native, relaie les commandes au frontend
+        ├── notebook.rs       # E/S fichiers (atomique, .graft only / chemins accordés), projets, path_exists + tests
         ├── scope.rs          # FileScope : chemins accordés par dialogue pour la session + tests
         └── dialogs.rs        # dialogues natifs côté backend (fichiers, dossier, confirmation)
 ```
@@ -166,24 +400,62 @@ Graft/
 ## Flux de données
 
 ### Exécution d'une requête
-1. L'utilisateur clique **▶ Run** sur un bloc → `runBlock(id)` dans le store.
+1. L'utilisateur clique **▶** sur un bloc (ou ⌘↵) → `runBlock(id)` dans le store
+   (`executionSlice`). Avec une sélection non vide dans l'éditeur, ⌘↵ appelle
+   `runBlock(id, { from, to })` : seul ce morceau est exécuté, la position d'une
+   erreur est décalée de `from` pour être soulignée au bon endroit du bloc, et
+   l'entrée d'historique porte `isSelection: true`. Si la base du projet est introuvable (`dbStatus:
+   "missing"`), l'exécution est **refusée** avec un message : on ne laisse pas
+   SQLite créer silencieusement une base vide à la place.
+   **Serveur de production** : si la connexion correspond à une connexion
+   enregistrée marquée `isProduction` (`isProductionConnection`), le SQL qui
+   peut modifier la base (`mayModifyDatabase`, `src/domain/sqlStatements.ts` :
+   tout ce qui n'est pas une lecture d'après le premier mot de chaque
+   instruction, plus les `WITH … DELETE/UPDATE/INSERT/MERGE`) passe d'abord
+   par une confirmation native (`confirmDialog`). `runBlock` demande pour un
+   bloc ; `runChain`, `runUpTo`, `runAll` et `runZone` demandent **une fois** pour toute
+   la série, puis exécutent via `executeBlock` (interne, sans question).
 2. Le store passe le bloc en `running` et appelle la commande Tauri
-   `invoke("execute_sql", { dbPath, sql, maxRows: MAX_FETCH_ROWS })`.
-3. Côté Rust (`db.rs`) : ouverture d'**une** connexion `SqliteConnection` sur
-   `dbPath` (`SqliteConnectOptions::filename` + `create_if_missing` — pas de
-   parsing d'URL, donc les chemins Windows ou contenant `?`/`#` passent tels
-   quels ; pas de pool pour une unité de travail unique), puis :
-   - statement qui renvoie des lignes — détecté après avoir sauté les
-     **commentaires de tête** (`-- …`, `/* … */`) : `select`/`with`/`pragma`/
-     `explain`/`values`, ou tout statement contenant le mot-clé `RETURNING` →
-     lecture en **flux** (`fetch`) : seules les `max_rows` premières lignes sont
-     converties en `serde_json::Value` (sondage de types i64 → f64 → bool →
-     String → blob), les suivantes sont seulement **comptées** (jamais
-     matérialisées en mémoire). Un résultat vide garde ses **noms de colonnes**
-     (lus via `prepare` du statement) pour afficher les en-têtes ;
-   - sinon (`INSERT`/`UPDATE`/DDL…) → `execute`, on renvoie `rows_affected`.
+   `execute_sql` avec `{ connection, sql, maxRows: MAX_FETCH_ROWS }`
+   (`src/database.ts`). Si le SQL (favoris développés) contient des
+   paramètres `:nom`, `planBlockRun` (`domain/queryParameters.ts`) le découpe
+   autour d'eux et appelle à la place `execute_parameterized_sql` avec
+   `{ fragments, values }` (une valeur par occurrence, prise dans
+   `data.parameterValues`, sauvegardé dans le `.graft`) ; il refuse avant tout
+   appel un bloc de plusieurs instructions ou une valeur vide. Le repérage
+   ignore texte entre quotes, identifiants quotés, commentaires, corps
+   `$tag$…$tag$` et tout `:` précédé d'un caractère d'identifiant ou d'un `:`
+   (`::type`, `arr[1:n]`, `@v := 1`).
+3. Côté Rust, `execute_sql` passe par la **session** du projet (connexion
+   ouverte au premier besoin puis réutilisée, voir plus haut). **PostgreSQL /
+   MySQL** : à l'ouverture, délai max 10 s avec un message lisible si le serveur
+   ne répond pas, et mot de passe lu dans le trousseau ; le SQL est envoyé **sans
+   paramètres** (protocole simple PostgreSQL, requête texte MySQL). Ce mode
+   accepte un **script de plusieurs instructions** (migrations) et renvoie chaque
+   valeur en texte : nombres et booléens sont restaurés d'après le type de
+   colonne, le reste (dates, décimaux très longs, JSON, types d'extension) reste
+   du texte, sans perte. **SQLite** (`db/sqlite.rs`) : connexion
+   `SqliteConnection` sur le fichier (`SqliteConnectOptions::filename` +
+   `create_if_missing` — pas de parsing d'URL, donc les chemins Windows ou
+   contenant `?`/`#` passent tels quels) ; chaque cellule est sondée i64 → f64
+   → bool → String → blob.
+   Les trois moteurs lisent le script en **flux** (`fetch_many`) dans un
+   `ResultCollector` (`db/results.rs`) : seules les `max_rows` premières lignes
+   **de chaque instruction** sont converties en `serde_json::Value`, les
+   suivantes sont seulement **comptées** ; les `rows_affected` s'additionnent.
+   La **dernière** instruction qui renvoie des lignes remplit le résultat, et
+   les précédentes arrivent dans `earlier_result_sets` (19 au plus, les plus
+   récentes ; absent pour un résultat unique). Sur SQLite, un résultat vide
+   garde ses **noms de colonnes** (lus via `prepare`) pour afficher les
+   en-têtes.
 4. Le résultat (`QueryResult { columns, rows, rows_affected, elapsed_ms,
-   total_rows, truncated }`) revient au store, qui met le bloc en `success` (ou
+   total_rows, truncated }`) passe par `withStatementResults`
+   (`domain/resultSets.ts`) : s'il y a plusieurs jeux de résultats, il les
+   range tous dans `statement_results` (le dernier affiché,
+   `shown_statement_result`) ; `showStatementResult` recopie un autre jeu dans
+   les champs du résultat, si bien que tout ce qui agit sur « le résultat »
+   (exports, référence, INSERT générés) suit celui qui est affiché. Il revient
+   ensuite au store, qui met le bloc en `success` (ou
    `error`) et déclenche le rendu inline (`ResultTable` ou message d'erreur).
 
 **Plafond de lignes (perf)** — la conversion JSON + la sérialisation IPC de
@@ -194,36 +466,55 @@ total (`total_rows`) et un drapeau `truncated` affiché dans le pied du bloc
 (« 5000 / 50000 row(s) · truncated »). L'UI pagine ensuite ces lignes (100/page).
 
 ### Projets (création / ouverture / sauvegarde)
-Un **projet** = un fichier `.graft` + une connexion (type + base). Cycle de vie :
+Un **projet** = un fichier `.graft` + une **connexion** (fichier SQLite ou
+serveur PostgreSQL/MySQL). Le cycle de vie vit dans `projectSlice.ts` :
 
-- **Créer** (`createProject(name, dir, dbType)`) : `create_project_paths` valide
-  le nom (non vide, ni `.`/`..`, ni séparateur de chemin ni caractère interdit
-  sous Windows), **refuse un `.graft` déjà existant** (sinon la première
-  sauvegarde l'écraserait), puis dérive `<dir>/<name>.graft` et `<dir>/<name>.db`
-  (join natif cross-platform) ; le store
-  passe en `canvas` avec un canevas vide, puis **écrit immédiatement le `.graft`**
-  (`save_notebook`) → le projet est persisté dès sa création. La modale propose un
-  emplacement par défaut (`default_project_dir` = `<Documents|Home>/Graft`) et un
-  *Browse* (dialogue dossier).
-- **Sauvegarder** (`saveNotebook()`) : écrit dans le `projectPath` courant **sans
-  dialogue** (le projet a toujours un chemin). L'état d'exécution transitoire
-  (status/result/error) est remis à zéro avant écriture → fichiers diff-friendly.
-  L'écriture est **atomique** (fichier temporaire `<fichier>.tmp` puis `rename`) :
-  un crash ou un disque plein en cours d'écriture laisse l'ancienne version
-  intacte. Une erreur d'écriture est signalée à l'utilisateur.
-- **Ouvrir** : `openProjectByPath(path)` (clic sur un récent) ou
-  `openProjectFromDialog()` (Open file…) lit le JSON via `load_notebook` et
-  reconstruit `name`/`dbType`/`dbPath`/nodes/edges. Si le fichier est illisible,
-  l'entrée est purgée des récents.
-- **Revenir** : `goHome()` garde le projet chargé ; l'accueil affiche alors
-  « ↩ Back to <projet> » (`resumeProject()`).
+- **Créer** (`createProject({ name, directory, database, withSampleCanvas })`) :
+  `create_project_paths` valide le nom (non vide, ni `.`/`..`, ni séparateur ni
+  caractère interdit sous Windows), **refuse un `.graft` déjà existant**, puis
+  dérive `<dir>/<name>.graft` et `<dir>/<name>.db`. `database` vaut
+  `{ engine: "sqlite", existingFile }` (nouvelle base `<name>.db`, créée à
+  l'introspection, ou fichier existant) ou `{ engine: "server", server,
+  password }` : le mot de passe est rangé dans le trousseau
+  (`save_password`) et la connexion ne garde que son `credentialId` ;
+  `password: null` (connexion enregistrée, champ laissé vide) réutilise le
+  `credentialId` existant sans toucher au trousseau. Option
+  **canvas d'exemple** (`sampleCanvas.ts`) : trois blocs liés *Create schema →
+  Seed data → Revenue by customer*, écrits pour le dialecte du moteur
+  (`INSERT OR IGNORE` / `ON CONFLICT DO NOTHING` / `INSERT IGNORE`) ; décoché
+  par défaut pour un serveur, qui contient souvent de vraies données. Le
+  `.graft` est écrit immédiatement.
+- **Sauvegarder** (`saveProject()`) : écrit dans le `projectPath` courant sans
+  dialogue ; état d'exécution remis à zéro, `errorRange` et `history` retirés
+  (fichiers diff-friendly) ; écriture
+  **atomique** (`<fichier>.tmp` puis `rename`). Les erreurs arrivent en toast.
+- **Ouvrir** : `openProjectByPath(path)` / `openProjectFromDialog()` ; le JSON
+  passe par `deserializeProject` (migration des anciennes versions). Un fichier
+  illisible est retiré des récents.
+- **Réglages** (`ProjectSettingsModal`, clic sur le nom du projet ou sur la
+  pastille de base) : renommer (`renameProject`), voir l'état de la base,
+  changer de moteur, **choisir un autre fichier** (`relinkDatabaseFromDialog`)
+  ou **modifier la connexion serveur** (`changeConnection(connection,
+  password)` : `null` garde le mot de passe enregistré, `""` l'efface),
+  revérifier, **fermer le projet** (`closeProject`, avec confirmation si non
+  sauvegardé). « Test connection » (`test_connection`) renvoie la version du
+  serveur avant d'enregistrer quoi que ce soit.
+- **Base introuvable** : `refreshSchema` vérifie d'abord l'existence du fichier
+  (`path_exists`). Seule la création de projet peut créer la base
+  (`{ mayCreateDatabase: true }`) ; sinon `dbStatus` passe à `missing`, la
+  pastille de la toolbar devient rouge et les exécutions sont refusées jusqu'au
+  « relink ». `dbStatus` vaut `none` / `ok` / `missing` / `error` ; pour un
+  serveur, `error` signifie injoignable ou connexion refusée (les exécutions
+  restent possibles, le serveur peut revenir).
+- **Revenir** : `goHome()` garde le projet chargé ; l'accueil propose « Back to
+  <projet> » (`resumeProject()`).
 
 ### Modifications non sauvegardées
 Le projet est **« dirty »** quand ce qui serait écrit sur disque diffère de ce
 qui a été sauvegardé ou ouvert en dernier. Plutôt que de marquer chaque action,
 le store compare une **empreinte** (`fingerprint` = `serializeNotebook` en JSON,
-sans `dbSchema`) à celle enregistrée par `markSaved` (création, ouverture,
-sauvegarde). Conséquence : ce que le fichier ne stocke pas — résultats, statut
+sans `dbSchema`) à celle enregistrée par `markProjectSaved` (création,
+ouverture, sauvegarde) — voir `store/unsavedChanges.ts`. Conséquence : ce que le fichier ne stocke pas — résultats, statut
 d'exécution, sélection, viewport — ne rend jamais le projet dirty ; éditer du
 SQL, déplacer/redimensionner un bloc, renommer, changer de vue de résultat,
 oui.
@@ -233,9 +524,10 @@ oui.
   (`confirmDialog` natif, « Discard changes ») avant d'abandonner des
   changements ; refus → rien ne change (`createProject` renvoie `false` et la
   modale reste ouverte).
-- `state.dirty` : même information, **débouncée** (250 ms, `subscribe` sur
-  `nodes`/`edges`/`pages`/`snippets`) pour l'UI — point orange après le nom du
-  projet dans la toolbar, « Save ● », « ↩ Back to <projet> ● » sur l'accueil.
+- `state.isDirty` : même information, **débouncée** (250 ms, `subscribe` sur
+  `nodes`/`edges`/`pages`/`snippets`/nom/base) pour l'UI — point orange après
+  le nom du projet, icône Save mise en avant, « Back to <projet> ● » sur
+  l'accueil.
 - Chaque bascule de `dirty` est poussée au backend (`set_unsaved_changes`) :
   `lib.rs` intercepte **la fermeture de la fenêtre** (`WindowEvent::CloseRequested`)
   et **la sortie de l'app** (`RunEvent::ExitRequested` sans code, ex. ⌘Q sur
@@ -243,20 +535,154 @@ oui.
   est remis à zéro avant de fermer pour ne pas redemander.
 - **⌘S / Ctrl+S** sauvegarde (écouteur global dans `App.tsx`, actif sur le
   canvas, y compris depuis un éditeur).
+- **Sauvegarde automatique** (préférence `isAutoSaveEnabled`, `uiSlice`,
+  activée par défaut, rangée dans `localStorage` avec les autres préférences) :
+  un `subscribe` de `useGraftStore.ts` lance `saveProject` 1,5 s après que
+  `isDirty` passe à vrai, délai relancé à chaque changement de `nodes`, si bien
+  qu'un glisser ne déclenche qu'une écriture à la fin. Bascule dans la palette.
 
 ### Projets récents
 Liste persistée dans **`localStorage`** (`graft.recentProjects`, max 12) :
-`{ name, projectPath, dbType, dbPath, modifiedAt }`. Mise à jour (remontée en tête)
-à chaque création / ouverture / sauvegarde. Affichée sur l'accueil, réouvrable au
-clic, supprimable (✕).
+`{ name, projectPath, engine, connectionLabel, modifiedAt }` (les entrées
+antérieures à la v7 ont `dbPath` à la place). Mise à jour (remontée en tête)
+à chaque création / ouverture / sauvegarde. Affichée sur l'accueil sous forme de
+cartes (base, date relative) ; un projet dont le fichier a disparu est signalé
+« File not found » (`path_exists`) ; recherche au-delà de 6 projets ; retrait de
+la liste (✕) sans toucher au fichier.
+
+## Liens entre blocs
+
+Les liens sont **typés** : chaque type a un sens, un tracé et des règles
+(`src/domain/links.ts`, rendu dans `src/canvas/links/`).
+
+| Type | Créé par | Sens | Tracé |
+|------|----------|------|-------|
+| `flow` | l'utilisateur | « la cible s'exécute après la source » | trait plein accent, flèche |
+| `result` | Graft | bloc SQL → son bloc résultat | tirets gris |
+| `dependency` | **déduit du SQL** | la cible utilise un objet créé par la source | pointillés violets + noms des objets |
+| `reference` | **lu dans le schéma** | clé étrangère : la table source référence la table cible | trait turquoise + colonnes |
+
+**Tracer un lien** : chaque bloc SQL porte un connecteur par côté (visible au
+survol). Pendant le glisser, **tout le bloc cible devient zone de dépôt**
+(`BlockConnectors`) : vert si accepté, rouge sinon. Lâcher dans le vide **crée
+un nouveau bloc déjà lié** (`onConnectEnd`). Les connexions sont validées par
+`checkFlowLink` : pas de lien vers soi, pas de doublon, uniquement entre blocs
+SQL, **pas de boucle** (la cible ne doit pas déjà précéder la source). Un refus
+est expliqué dans un toast.
+
+**Tracé flottant** (`floatingGeometry.ts`) : un lien part et arrive sur le côté
+de chaque bloc qui fait face à l'autre (intersection de la droite entre centres
+avec le bord), en courbe de Bézier. Des ancres invisibles restent montées pour
+que React Flow sache toujours rendre les liens.
+
+**Interagir** : clic = sélection (le lien s'épaissit ; sélectionner un bloc met
+aussi ses liens en avant) ; un lien `flow` sélectionné affiche une pastille
+*légende / inverser / supprimer* ; double-clic sur la légende pour l'éditer ;
+**Suppr / Retour arrière** supprime les liens et blocs sélectionnés (les
+cascades passent par `deleteNodes` via `onBeforeDelete`) ; clic droit = menu
+(légende, inverser, lancer la chaîne, supprimer ; pour une dépendance : « en
+faire un lien d'exécution » ou masquer les dépendances).
+
+**Exécution en chaîne** (`executionSlice.ts`) : `runChain(id)` exécute le bloc
+puis tous ses descendants `flow` ; `runUpTo(id)` ses ancêtres puis lui ;
+`runAll()` toute la page, `runZone(zoneId)` les blocs SQL dont `parentId` est la zone. L'ordre est topologique (`orderForExecution`),
+départagé par l'ordre de lecture (haut→bas, gauche→droite). Les blocs en attente
+passent en `queued`, le lien en cours s'anime, et **la chaîne s'arrête à la
+première erreur** (les suivants repassent `idle`, un toast le dit). Raccourci
+éditeur : **⇧⌘↵ / Shift+Ctrl+Entrée**.
+
+**Dépendances détectées** (`sqlObjects.ts`, `dependencies.ts`) : une analyse
+légère (commentaires et chaînes retirés, puis motifs `CREATE TABLE/VIEW/INDEX/
+TRIGGER…`, `FROM`, `JOIN`, `INTO`, `UPDATE`, `REFERENCES`, `ALTER/DROP TABLE`,
+listes `FROM a, b`) relie le bloc qui **crée** un objet aux blocs qui
+l'**utilisent** ; une fonction ou procédure créée sur la page est aussi reliée
+aux blocs qui l'**appellent** (`nom(…)`, `CALL nom`, `EXECUTE FUNCTION nom` —
+champ `calls`, à part de `uses` car il contient aussi les fonctions natives,
+sans effet tant qu'aucun bloc ne crée ce nom). Ces liens ne sont **jamais sauvegardés** : ils sont recalculés
+(mémoïsés sur le SQL, pas sur les positions) par `useDependencyLinks`, et masqués
+quand un lien `flow` relie déjà les deux blocs dans le même sens. Affichage
+basculable (toolbar, menu du canvas, palette ; préférence mémorisée). Ce n'est
+pas un parseur : l'analyse sert à **montrer**, jamais à décider d'une action sur
+la base.
+
 
 ### Éditeur SQL & autocomplétion
-- **`src/components/SqlEditor.tsx`** : CodeMirror 6 (dialecte SQLite), coloration
+- **`src/components/SqlEditor.tsx`** : CodeMirror 6 (dialecte du moteur du projet), coloration
   syntaxique, **numéros de ligne**, **active line**, **bracket matching** +
   auto-close, indentation à la volée, **autocomplétion** ouverte à la frappe
   (`activateOnTyping: true`, sources combinées `schemaCompletionSource` +
-  `keywordCompletionSource`) et raccourci **`Mod-Enter` (Ctrl/Cmd+Entrée)** pour
+  `keywordCompletionSource` + `enumLabelCompletionSource` : dans une chaîne
+  comparée à une colonne de type énuméré — `=`, `<>`, `!=`, `IN (…` — les
+  valeurs du type, via `domain/enumCompletion.ts` et la facette
+  `enumTypesFacet` alimentée par `dbEnums`), **Échap** qui rend la main au canvas en
+  sélectionnant le bloc (la liste de complétion garde Échap pour se fermer ;
+  `useBlockKeyboardNavigation` écoute ensuite, en phase de capture pour passer
+  avant React Flow qui décalerait le nœud, ⌥↑/↓ — `adjacentSqlBlock`, ordre de
+  lecture — et Entrée) et raccourci **`Mod-Enter` (Ctrl/Cmd+Entrée)** pour
   exécuter le bloc focalisé (keymap en `Prec.highest`).
+- **Tables et colonnes inconnues, avant exécution** : `unknownNameHighlight`
+  (`src/components/unknownNameHighlight.ts`, un `ViewPlugin`) souligne en
+  orange, à la frappe, les tables nommées après `FROM` / `JOIN` / `INTO` /
+  `UPDATE` que ni la base ni la page ne connaissent (`findUnknownTables`,
+  `src/domain/unknownTables.ts`). Les noms connus viennent de
+  `knownTablesKey` (`src/store/knownTables.ts`) : tables du schéma + tables
+  créées par les blocs de la page, en une chaîne triée mise en cache sur
+  `nodes`/`dbSchema`, pour que les blocs ne se re-rendent que si l'ensemble
+  change. Faute de vrai parseur, la règle se tait dès qu'elle doute : CTE,
+  argument de fonction (`EXTRACT(year FROM d)`), fonction-table, catalogues
+  système (`information_schema`, `pg_*`, `sqlite_*`), clauses `FOR UPDATE` /
+  `ON DUPLICATE KEY UPDATE`. Le même plugin souligne aussi les colonnes
+  qualifiées (`alias.colonne`, `table.colonne`) absentes de leur table
+  (`findUnknownColumns`, `src/domain/unknownColumns.ts`) : l'alias est résolu
+  via les `FROM` / `JOIN` du bloc, et seules les tables du schéma lu sont
+  vérifiées (une table créée par la page, dont on ignore les colonnes, est
+  ignorée). Désactivé tant que le schéma n'est pas lu.
+- **Serveur de langage (`src/lsp/`)** : `useSqlLanguageServer` (monté dans
+  l'espace projet) démarre une fois `sql-language-server` dans un Web Worker
+  et lui envoie le schéma à chaque changement de `dbSchema` / `dbRoutines`
+  (`toLanguageServerSchema`, `domain/languageServerSchema.ts` : `schema.table`
+  → `database` + `tableName`, type de colonne en description, routines en
+  fonctions). Le serveur est configuré sur son adaptateur `json` : il lit un
+  fichier du `fs` en mémoire du worker, rempli par la notification
+  `graft/schema` ; il ne se connecte jamais à une base et ne voit aucun mot de
+  passe. Le transport (`workerTransport`) répond lui-même à la requête
+  `workspace/configuration` du serveur, que le client CodeMirror ne gère pas.
+  Chaque éditeur est un document `graft://block/<id>.sql`
+  (`client.plugin`). Quand le serveur est prêt, `serverCompletionSource`
+  remplace `schemaCompletionSource` + `keywordCompletionSource` ; tant qu'il
+  démarre, ou s'il a échoué, ces sources intégrées restent. La barre d'état
+  dit lequel complète. Le bundle du worker (≈ 320 Ko) passe par
+  `vite/sqlLanguageServerWorker.ts`, appliqué aux seuls workers : `fs`,
+  `path`, `process`, `events`, `log4js` vers les doublures ; clients de base
+  (pg, mysql2, sqlite3, BigQuery), journal fichier, connexion stdio, sqlint et
+  diagnostics retirés ; une seule copie de `vscode-languageserver-protocol` /
+  `vscode-jsonrpc` (deux copies cassent les héritages de classes). Le module
+  natif `sqlite3`, dépendance du paquet, n'est jamais compilé
+  (`ignoredBuiltDependencies`).
+- **Survol d'une table** : `tableHoverTooltip` (`hoverTooltip` de
+  CodeMirror) affiche les colonnes, types, clé primaire et clés étrangères de
+  la table survolée, et l'estimation de son nombre de lignes quand le serveur
+  en a une (`domain/tableHover.ts` : `wordAt`, `findHoveredTable`,
+  `summarizeTable`, `rowEstimateLabel`, 12 colonnes au plus). Les tables viennent de `dbSchema` via
+  `schemaTablesFacet`. Infobulles et complétion sont rendues dans `<body>`
+  (`tooltips({ parent: document.body })`) : un bloc rogne son contenu.
+- **Aller à la définition** : ⌘/Ctrl-clic dans l'éditeur (`mousedown` de
+  `SqlEditor`, prop `onGoToTable`) lit le nom sous le pointeur ; `SqlBlockNode`
+  cherche le bloc de la page qui crée cette table (`findBlockCreatingTable`,
+  `store/knownTables.ts`, même normalisation que les liens de dépendance) et
+  centre la vue dessus. Sans bloc trouvé, le clic garde son effet normal.
+- **Erreurs situées** : quand une exécution échoue, `executionSlice` lit
+  l'erreur (`readSqlError`) et calcule `data.errorRange` avec
+  `locateSqlError` (`src/domain/sqlErrorLocation.ts`) : position renvoyée par
+  PostgreSQL (`PgErrorPosition::Original`, convertie des caractères vers les
+  index JavaScript), sinon le texte cité par MySQL (`near '…' at line n`) ou
+  SQLite (`near "…": syntax error`), ou le nom d'une table / colonne
+  introuvable cherché comme mot entier. Rien n'est localisé si des `{{favoris}}`
+  ont été développés (les positions ne correspondraient plus). L'éditeur
+  souligne le jeton fautif et teinte sa ligne (`sqlErrorHighlight.ts`, un
+  `StateField` CodeMirror sans dépendance supplémentaire) jusqu'à la première
+  modification ; le message d'erreur commence par un bouton **Line n** qui
+  sélectionne le jeton (`revealInEditor`). `errorRange` n'est pas sauvegardé.
 - **Focus & registre** : chaque `SqlEditor` s'enregistre dans un module
   `src/canvas/editorRegistry.ts` (map `id → EditorView`) via le callback
   `onCreateEditor` de `@uiw/react-codemirror` — la vue est créée de façon
@@ -270,8 +696,18 @@ clic, supprimable (✕).
   commande `introspect_schema`. Rafraîchi à la **création/ouverture** d'un projet
   et après un statement **DDL** réussi (`CREATE`/`ALTER`/`DROP`). Passé tel quel à
   `@codemirror/lang-sql` comme `schema` **et** rendu dans la sidebar
-  (`Sidebar.tsx`) : arbre tables → colonnes, recherche (filtre sur noms de
-  tables + colonnes), bouton **↻** de rafraîchissement manuel.
+  (`Sidebar.tsx`) : arbre (schémas →) tables → colonnes et index, recherche
+  (filtre sur noms de tables + colonnes), bouton **↻** de rafraîchissement
+  manuel. Le regroupement par schéma (`src/domain/schemaTree.ts`) n'apparaît
+  que s'il y a plus d'un schéma ; ceux du `search_path` viennent en premier et
+  sont dépliés, les autres repliés. Les triggers s'affichent sous les index ;
+  une section **Routines** liste `store.dbRoutines` (lu à chaque
+  introspection, **pas** mis en cache dans le `.graft`, contrairement aux
+  tables). Double-clic sur un trigger ou une routine : sa définition s'ouvre
+  dans un nouveau bloc (type *trigger* ou *procedure*). Définitions : SQLite
+  `sqlite_master.sql`, PostgreSQL `pg_get_triggerdef` / `pg_get_functiondef`,
+  MySQL `SHOW CREATE PROCEDURE|FUNCTION` (vide sans le privilège de lire le
+  corps) et trigger reconstruit depuis `information_schema.TRIGGERS`.
 - Le nœud (`SqlBlockNode`) expose aussi **titre éditable** (double-clic),
   **dupliquer** (⧉), **supprimer** (✕) et **▶ Run** — le run est aussi
   déclenché par `Mod-Enter`.
@@ -280,21 +716,33 @@ clic, supprimable (✕).
 
 | Commande | Signature | Rôle |
 |----------|-----------|------|
-| `execute_sql` | `(db_path: String, sql: String, max_rows: Option<usize>) -> Result<QueryResult, String>` | exécute un statement SQLite ; **plafonne** les lignes renvoyées (défaut 5000) |
-| `introspect_schema` | `(db_path: String) -> Result<Vec<TableInfo>, String>` | structure SQLite : tables/vues, colonnes (type, notnull, pk) et **clés étrangères** |
+| `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
+| `execute_parameterized_sql` | `(connection: ConnectionConfig, statement: { fragments: Vec<String>, values: Vec<String> }, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute **une** instruction aux paramètres `:nom` découpée par le front (`fragments.len() == values.len() + 1`, au moins une valeur) ; les valeurs sont liées, jamais insérées dans le SQL (voir Sécurité) |
+| `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines, enums }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`) ; **enums** PostgreSQL (`pg_enum`, valeurs dans l'ordre `enumsortorder`, absent si aucun ; ceux d'extensions exclus). PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
+| `reset_session` | `() -> Result<(), String>` | ferme la session partagée par les blocs (transaction en cours annulée) |
+| `transaction_state` | `() -> Result<Option<bool>, String>` | la session est-elle dans une transaction ? (`None` : le moteur ne sait pas le dire, MySQL) |
+| `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours de la session (tous moteurs) ; `false` sans session |
+| `test_connection` | `(connection: ConnectionConfig, password: Option<String>) -> Result<String, String>` | vérifie une connexion avant de l'enregistrer ; renvoie la version du serveur |
+| `save_password` / `delete_password` / `has_password` | `(credential_id, …)` | mot de passe d'une connexion dans le trousseau du système (jamais relu par le webview) |
 | `save_notebook` | `(path: String, contents: String) -> Result<(), String>` | écrit un `.graft` (atomique) |
 | `load_notebook` | `(path: String) -> Result<String, String>` | lit un `.graft` |
 | `write_text_file` | `(path: String, contents: String) -> Result<(), String>` | écrit un fichier texte (export `.sql`, atomique) — **chemin accordé en écriture** requis |
-| `read_text_file` | `(path: String) -> Result<String, String>` | lit un fichier texte (import `.json`/`.sql`) — **chemin accordé en lecture** requis |
+| `read_text_file` | `(path: String) -> Result<String, String>` | lit un fichier texte (import `.json`/`.csv`/`.sql`) — **chemin accordé en lecture** requis |
 | `pick_project_file` | `() -> Result<Option<String>, String>` | dialogue « ouvrir un `.graft` » |
 | `pick_sqlite_file` | `() -> Result<Option<String>, String>` | dialogue « choisir une base SQLite » |
 | `pick_directory` | `() -> Result<Option<String>, String>` | dialogue « choisir un dossier » (emplacement projet) |
-| `pick_import_file` | `() -> Result<Option<String>, String>` | dialogue import `.json`/`.sql` ; **accorde la lecture** du chemin choisi |
-| `pick_export_file` | `(default_name: String) -> Result<Option<String>, String>` | dialogue export `.sql` ; **accorde l'écriture** du chemin choisi |
+| `pick_import_file` | `() -> Result<Option<String>, String>` | dialogue import `.json`/`.csv`/`.sql` ; **accorde la lecture** du chemin choisi |
+| `pick_export_file` | `(title, default_name, filter_name, extension: String) -> Result<Option<String>, String>` | dialogue d'export (`.sql`, `.md`) ; **accorde l'écriture** du chemin choisi |
+| `pick_export_directory` | `(title: String) -> Result<Option<String>, String>` | dialogue « choisir un dossier » d'export ; **accorde l'écriture de fichiers dedans** (`Access::WriteInto`) |
+| `pick_import_directory` | `(title: String) -> Result<Option<String>, String>` | dialogue « choisir un dossier » d'import ; **accorde la lecture des fichiers dedans** (`Access::ReadInto`) |
+| `read_sql_files` | `(directory: String) -> Result<[{ name, contents }], String>` | les `.sql` directement dans un dossier accordé (ni sous-dossiers ni fichiers cachés), triés par nom, 1000 au plus |
+| `write_sql_files` | `(directory: String, files: [{ name, contents }]) -> Result<usize, String>` | écrit des `.sql` (atomiques) directement dans un dossier accordé ; chaque nom est validé avant toute écriture (pas de dossier, pas de `..` ni de fichier caché, extension `.sql`) |
 | `confirm_dialog` | `(title, message, ok_label) -> Result<bool, String>` | confirmation native OK/Annuler |
 | `set_unsaved_changes` | `(dirty: bool)` | reflète l'état « non sauvegardé » pour la garde fermeture/quit |
+| `set_project_commands_enabled` | `(enabled: bool)` | grise (ou réactive) les éléments de menu qui demandent un projet ouvert |
 | `default_project_dir` | `() -> Result<String, String>` | dossier projet par défaut `<Documents\|Home>/Graft` (créé) |
 | `create_project_paths` | `(dir, name) -> Result<{projectPath, dbPath}, String>` | valide le nom, refuse un projet existant, dérive `.graft`/`.db` (join cross-platform) |
+| `path_exists` | `(path: String) -> bool` | indique seulement si un **fichier** existe (jamais son contenu) : base déplacée/supprimée, projet récent disparu |
 
 > Convention : `db_path`/`sql` côté Rust (snake_case) ↔ `dbPath`/`sql` côté JS
 > (Tauri convertit automatiquement le camelCase en snake_case).
@@ -329,12 +777,41 @@ lire ou écrire n'importe quel fichier du disque.
   `load_notebook` ne touchent que des fichiers **`.graft`** (les projets récents
   vivant dans `localStorage`, on ne peut pas exiger un dialogue à chaque
   réouverture). `path_exists` (inutilisée) a été supprimée.
+- **Paramètres liés, jamais concaténés** (`execute_parameterized_sql`) : les
+  valeurs passent toujours par une requête préparée, puis l'instruction les
+  relit sur la session, ce qui garde le format texte des résultats que le
+  décodage de Graft attend (les requêtes préparées sqlx renvoient du binaire
+  en PostgreSQL / MySQL). **PostgreSQL** : `describe` de l'instruction avec
+  `$n` donne le type inféré de chaque paramètre (`format_type(oid)`), chaque
+  valeur est posée par `SELECT set_config('graft.parameter_n', $2, false)`,
+  et l'instruction lit `current_setting('graft.parameter_n')::<type>` via le
+  protocole simple. **MySQL** : l'instruction (avec `?`) et les valeurs vont
+  dans des variables `@graft_*` par des `SET … = ?` préparés, puis
+  `PREPARE graft_statement FROM @graft_statement` et `EXECUTE … USING` :
+  les valeurs se comportent comme des littéraux (pas de conflit de collation
+  avec les colonnes, `LIMIT ?` accepté). **SQLite** : `?N` liés directement
+  (sqlx SQLite décode déjà par type). Un entier simple (`42`, pas `007`) est lié
+  comme nombre sur MySQL / SQLite (`integer_value`).
 - **Limite assumée** : `execute_sql` exécute le SQL de l'utilisateur tel quel —
   c'est la fonction même de l'outil — donc `ATTACH DATABASE` peut toujours créer
   un fichier SQLite où l'on veut. La protection porte sur les commandes
   fichiers, pas sur le moteur SQL.
 
 ## Format de fichier `.graft`
+
+**Version 7 (actuelle)** — la base est décrite par `connection` (fichier SQLite
+ou serveur PostgreSQL/MySQL, **sans mot de passe**), à la place de `dbType` +
+`dbPath`. Migration à la lecture : un ancien `dbPath` devient
+`{ engine: "sqlite", path }`. Les colonnes du schéma en cache gagnent
+`generated` (clé remplie par la base : rowid, serial/identity, AUTO_INCREMENT) ;
+absent des anciens caches, il est alors déduit du type `INTEGER` (SQLite).
+
+**Version 6** — les liens sont **typés** : chaque arête porte
+`kind` (`"flow"` ou `"result"`) et, pour un lien `flow`, une légende
+optionnelle `label`. Les liens `dependency` ne sont jamais écrits (recalculés
+depuis le SQL). Migration à la lecture (`notebookFormat.ts`) : une arête sans
+`kind` vers un bloc résultat devient `result`, toute autre devient `flow` ; une
+arête dont une extrémité n'existe plus est ignorée.
 
 Depuis la **version 4**, le fichier est **paginé** : `pages[]` (onglets type
 Excel), chacune avec ses propres `nodes`/`edges`. Les fichiers v1–v3 (canvas plat
@@ -343,14 +820,16 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
 
 ```jsonc
 {
-  "version": 4,                            // 1 pré-blocs liés · 2 blocs liés · 3 groupes+parentId · 4 pages (rétro-compatible en lecture)
+  "version": 7,                            // 4 pages · 5 schéma+favoris · 6 liens typés · 7 connexion (rétro-compatible en lecture)
   "name": "analytics",
-  "dbType": "sqlite",                      // sqlite | postgres | mysql
-  "dbPath": "/chemin/vers/base.sqlite",   // ou null
+  "connection": { "engine": "sqlite", "path": "/chemin/vers/base.sqlite" },
+  // ou { "engine": "postgres", "host": "db", "port": 5432, "database": "app",
+  //      "user": "me", "sslMode": "prefer", "credentialId": "graft-…" }
+  // (jamais de mot de passe ; null si pas de base)
   "pages": [{ "id": "page-...", "name": "Page 1", "nodes": [
     {
       "id": "block-...",
-      "type": "sqlBlock",                  // sqlBlock | resultBlock | group
+      "type": "sqlBlock",                  // sqlBlock | resultBlock | group | note | table
       "position": { "x": 80, "y": 80 },
       "data": {
         "title": "Query 1",
@@ -364,6 +843,12 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
           "type": "bar",                   // bar | line | area | pie
           "xCol": "name",
           "yCols": ["total"]
+        },
+        "tags": ["perf", "v2.3"],          // tags normalisés (domain/blockTags) ; absent si aucun
+        "appliedMigration": {              // blocs migration : dernière exécution complète réussie ; absent sinon
+          "appliedAt": "2026-12-17T10:00:00.000Z",
+          "target": "billing.db",          // describeConnection() de la base visée
+          "sqlFingerprint": "3f2a9c1e"     // FNV-1a du SQL, espaces normalisés
         },
         "emitToBlock": false,              // si true : résultat routé vers un bloc lié
         "linkedResultId": null,            // id du bloc résultat lié (si spawn)
@@ -386,7 +871,7 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
         "height": 320
       }
     }
-  ], "edges": [ { "id": "...", "source": "block-a", "target": "block-b" } ] }]
+  ], "edges": [ { "id": "flow:block-a->block-b", "source": "block-a", "target": "block-b", "kind": "flow", "label": "seed", "condition": "ifNoRows" } ] }]
 }
 ```
 
@@ -409,7 +894,7 @@ l'autocomplétion CodeMirror et la sidebar.
 
 **Blocs favoris / snippets (v5)** — `snippets: Snippet[]` (persistés dans le
 `.graft`). Un favori est référencé par `{{nom}}` dans n'importe quelle requête ;
-`expandSnippets` (`src/store/snippets.ts`) substitue la référence par le SQL du
+`expandSnippets` (`src/domain/snippets.ts`) substitue la référence par le SQL du
 favori **entre parenthèses** (donc utilisable en sous-requête), résout les
 références imbriquées, et laisse intactes les références inconnues ou cycliques
 (garde anti-boucle + profondeur max 10). L'expansion a lieu dans `runBlock`,
@@ -447,10 +932,54 @@ traitée comme une **vraie source de données relationnelle**. Tout y est pur
 
 Exposé par : menu contextuel d'un bloc/résultat (**Generate INSERTs → new
 block**, **Copy INSERTs**, **Export INSERTs (.sql)…**) et bouton **Import…** de
-la toolbar (`.json` imbriqué → INSERT multi-tables, `.sql` → chargé tel quel
-dans un bloc `script`). E/S fichier via les commandes `write_text_file` /
+la toolbar (`.json` imbriqué → INSERT multi-tables, `.csv` → INSERT dans une
+table via `domain/csvImport.ts`, `.sql` → chargé tel quel dans un bloc
+`script`). `csvImport.ts` : `parseCsv` (RFC 4180, délimiteur détecté par
+`detectDelimiter` parmi `,` `;` tabulation, BOM ignoré ; un champ vide non
+quoté vaut `null`), puis `csvToInserts` choisit la table nommée comme le
+fichier (avec ou sans schéma), sinon `matchTable` sur l'en-tête, sinon le nom
+du fichier (avertissement). Valeurs toujours en littéral chaîne (le serveur
+convertit), INSERT multi-lignes par 100, au plus `MAX_IMPORTED_ROWS` (10 000)
+lignes ; lignes au mauvais nombre de champs ignorées et signalées. E/S fichier via les commandes `write_text_file` /
 `read_text_file`. Le formatage SQL (`quoteIdent`/`sqlLiteral`) est centralisé
 dans `src/sqlFormat.ts`.
+
+**Export d'un résultat** — `copyResult` / `exportResult(blockId, format)`
+(menus ⋯ des blocs SQL et résultat, entrées communes dans
+`nodes/resultExportActions.tsx`) prennent le résultat affiché (le sien ou celui
+du bloc résultat lié) et le mettent en forme avec `domain/resultExport.ts` : CSV
+RFC 4180 (en-tête, CRLF, guillemets seulement si nécessaire, NULL → champ vide)
+ou JSON (tableau d'objets, via `rowToObject`). Un résultat tronqué (limite de
+lignes récupérées) est signalé avant l'export.
+
+**Export d'une page** — `dataTransferSlice.exportActivePage(format)` (menu
+*File*, palette) rassemble les notes non vides (de haut en bas) et les blocs SQL
+dans l'ordre de *Run all* (`orderForExecution` sur l'ordre de lecture), avec les
+`{{favoris}}` développés (`expandSnippets`). `domain/pageExport.ts` les met en
+forme : script `.sql` (notes en commentaires `--`, jamais `/* */` qu'une note
+pourrait fermer ; un titre par bloc avec type et tags) ou document `.md` (une
+section par bloc, clôture de code plus longue que toute suite de backticks du
+SQL, puis le résultat affiché du bloc, `displayedResult`, en tableau Markdown
+limité à `MAX_EXPORTED_RESULT_ROWS` lignes, ou ses lignes affectées) ou
+rapport `.html` (même contenu, styles en ligne, ni script ni ressource externe ;
+tout texte de la page, cellules comprises, passe par `escapeHtml`, NULL en
+classe à part pour le distinguer du texte `'NULL'`). L'écriture
+passe par `pick_export_file` puis `write_text_file`.
+
+**Export des migrations en fichiers** — `exportMigrationFiles()` prend les blocs
+`migration` de la page dans le même ordre (`pageBlocksInExecutionOrder`, partagé
+avec l'export de page), `domain/migrationFiles.ts` les nomme
+(`001_<slug du titre>.sql`, numéros élargis au-delà de 999 pour rester triés)
+et ajoute le titre en commentaire ; `pick_export_directory` puis
+`write_sql_files` les écrivent. Dans l'autre sens, `importMigrationFolder()`
+lit un dossier (`pick_import_directory` puis `read_sql_files`) ;
+`migrationsFromFiles` trie par nom (nombres comparés comme des nombres), écarte
+les `*.down.sql` et les fichiers vides, tire le titre du nom (préfixe de
+version retiré) ou de l'en-tête `-- titre` qu'il a lui-même écrit, et
+`openMigrationZone` (blocksSlice) les range en colonne dans une nouvelle zone
+et les chaîne par des liens d'exécution, sans rien exécuter. La zone est
+dimensionnée par la même grille que la zone de diagnostics
+(`createZoneOfBlocks`).
 
 **Pages en mémoire** — le store garde `pages: Page[]` + `activePageId`, et
 `nodes`/`edges` (top-level) = **copie de travail de la page active** (les
@@ -459,9 +988,24 @@ composants restent inchangés). `commitActivePage` resynchronise cette copie dan
 `renamePage`, `deletePage` (garde au moins une page), `switchPage`. Barre
 d'onglets : `components/PageTabs.tsx`.
 
+### Tags des blocs
+
+`SqlBlockData.tags` (optionnel, enregistré dans le `.graft`) contient des
+étiquettes normalisées par `domain/blockTags.ts` : minuscules, sans `#`,
+espaces remplacés par des tirets, 32 caractères au plus. `setBlockTags` retire
+le champ quand la liste est vide. Le menu ⋯ → *Tags…* ouvre `BlockTagsModal`
+(saisie séparée par virgules ou espaces, suggestions = `collectTags` sur toutes
+les pages). Les tags s'affichent sous l'en-tête du bloc ; un clic appelle
+`uiSlice.filterBlocksByTag`, qui filtre la liste *Blocks* de la sidebar (et
+l'affiche si elle était masquée) et estompe sur le canvas les blocs sans ce tag
+(`.is-filtered-out`). Le tag effectif vient de `store/activeBlockTag.ts` : un
+filtre sur un tag absent de la page est ignoré, ce qui évite un état périmé
+après un changement de page ou de projet.
+La palette cherche les tags sous la forme `#tag` (`tagsSearchText`).
+
 ### Vues de résultat
 
-Trois modes disponibles pour un bloc SQL (`normalizeResultView` mappe les
+Quatre modes disponibles pour un bloc SQL (`normalizeResultView` mappe les
 anciennes valeurs `records`/`nested` vers `json`) :
 
 - **`table`** — feuille de calcul classique, avec numéros de ligne.
@@ -479,6 +1023,39 @@ anciennes valeurs `records`/`nested` vers `json`) :
   Les couleurs viennent des tokens `--chart-1..8` (palette catégorielle validée
   CVD via le skill dataviz, déclinée clair/sombre), lus au rendu pour suivre le
   thème. La vue chart ignore la pagination (elle trace tout le résultat).
+- **`plan`** — un **plan d'exécution en arbre** (`PlanView.tsx`), proposé
+  seulement quand `usePlan` reconnaît un plan dans le résultat
+  (`domain/explainPlan.ts` → `parsePlan`). PostgreSQL : le document de
+  `EXPLAIN (FORMAT JSON)`, avec lignes et coût estimés, une barre de part du
+  coût total et les conditions utiles (*Index Cond*, *Filter*, *Sort Key*…).
+  SQLite : les lignes `id / parent / detail` de `EXPLAIN QUERY PLAN`, remises en
+  arbre. Les parcours complets de table (`Seq Scan`, `SCAN x`) sont signalés
+  (`isFullScan`). MySQL garde la vue table : son format JSON diffère entre
+  MySQL et MariaDB.
+
+**Placement des nouveaux nœuds** — blocs, notes et tables ajoutés (barre
+d'outils, palette, menu du canvas, explorateur) passent par `placeNewNode` :
+la position demandée, ou la prochaine case de la grille, puis `findClearSpot`
+(`canvasModel.ts`) qui la fait glisser sous tout nœud qu'elle couvrirait. Un
+nouveau nœud ne se pose donc jamais sur un autre.
+
+**Plan d'exécution** — `blocksSlice.explainBlock(id)` (menu ⋯ → *Explain plan*)
+ouvre un bloc « Plan · <titre> » à droite de la source (`findClearSpot` le fait
+glisser sous les blocs déjà présents dans cette colonne, sans chevauchement),
+plus haut qu'un bloc par défaut, en vue `plan`, et l'exécute. `explainStatement` n'explique que la
+**première instruction** (`firstStatement`, qui ignore commentaires et `;` entre
+guillemets, `sqlStatements.ts`) : envoyer un script entier ferait réellement exécuter les
+instructions suivantes. Sans `ANALYZE`, rien n'est exécuté. Le bloc plan n'a
+aucun lien d'exécution, il ne s'exécute donc jamais dans une chaîne.
+`explainBlock(id, true)` (*Explain analyze*, PostgreSQL seulement) envoie
+`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`, qui **exécute** la requête :
+`explainAnalyzeRefusal` le refuse dès que la première instruction peut écrire
+(`mayModifyDatabase`, qui compte d'ailleurs un `EXPLAIN ANALYZE` d'écriture
+comme une écriture pour la garde production). `parsePlan` lit alors
+`Actual Rows` et `Actual Total Time` multipliés par `Actual Loops`
+(`actualRows`, `actualTimeMs`) ; `PlanView` dimensionne la barre sur la part
+du temps total au lieu du coût et `isMisestimated` surligne un écart d'au
+moins ×10 entre lignes estimées et réelles.
 
 **Ré-imbrication (vue `json`)** — `detectNestedShape` reconstruit un document
 relationnel à partir des lignes plates d'un `JOIN` par **détection automatique**,
@@ -506,17 +1083,224 @@ de page). Les noms de colonnes dupliqués (`SELECT a.id, b.id`) sont suffixés
 s'écraser ; dans le menu cellule, une valeur `NULL` produit `IS NULL` (et non
 `= NULL`, qui ne matche jamais).
 
-**Actions par ligne (`rowSql.ts`)** — les entrées « Set NULL / Open row /
-Duplicate row / Delete row » du menu contextuel **génèrent du SQL dans un
+**Modèles par table (`tableSql.ts`)** — clic droit sur une table de
+l'explorateur → `addTableStatementBlock(table, statement)` ouvre un bloc
+(`query` pour SELECT, `script` pour INSERT/UPDATE/DELETE, `migration` pour
+CREATE TABLE) sans l'exécuter. `UPDATE`/`DELETE` filtrent sur la clé primaire
+(toutes les colonnes sans clé) avec `= NULL` : exécutés tels quels, ils ne
+touchent aucune ligne. Le `CREATE TABLE` (`createTableSql`) est reconstruit
+depuis `TableInfo` : types, `NOT NULL`, valeurs par défaut (`ColumnInfo.default`),
+PK, FK, contraintes `CHECK` (`TableInfo.checks`) et index hors PK. SQLite ne
+liste pas ses `CHECK` : le commentaire de tête (`rebuiltSchemaHeader`) le dit
+alors. `checks` vient de
+`pg_get_constraintdef` (PostgreSQL) et de `information_schema.CHECK_CONSTRAINTS`
+joint à `TABLE_CONSTRAINTS` (MySQL 8.0.16+, MariaDB ; un serveur plus ancien
+n'a pas cette table et donne une liste vide plutôt qu'une erreur).
+
+**Changements de schéma (`schemaChangeSql.ts`)** — clic droit sur une table,
+une colonne ou un index de l'explorateur (`ColumnRow`, `IndexRow` dans
+`Sidebar.tsx`). `columnChangeSql(table, colonne, changement, dialecte)`
+(`index`, `rename`, `changeType`, `toggleRequired`, `drop`), `tableChangeSql`
+(`addColumn`, `rename`, `drop`) et `dropIndexSql` rendent `{ title, sql }`,
+ouvert dans un bloc `migration` non exécuté. MySQL passe par `MODIFY COLUMN`,
+qui redéclare toute la colonne : type, `NULL` / `NOT NULL` et `DEFAULT` sont
+repris de `ColumnInfo`. Sur PostgreSQL, `DROP INDEX` reprend le schéma de la
+table, et un index unique rappelle en commentaire le `DROP CONSTRAINT` à
+utiliser si une contrainte le possède. `foreignKeySql` devine la table visée
+d'après le nom de la colonne (`guessReferencedTable` : suffixe `_id` / `Id` /
+`_fk` retiré, puis singulier, `+s`, `+es`, `y → ies`) et vise sa clé primaire ;
+sans correspondance, un `referenced_table (id)` à remplir. `columnChangeRefusal`
+(SQLite n'a pas d'`ALTER COLUMN`), `foreignKeyRefusal` (colonne déjà liée, ou
+SQLite) et `indexDropRefusal` (index de clé primaire) grisent les entrées avec
+leur raison.
+
+**Comparaison de schémas (`schemaCompare.ts`)** — `compareSchemaWith(autre,
+libellé, position)` (projectSlice) rafraîchit le schéma du projet, lit celui de
+l'autre base par `introspect_schema` (même moteur exigé ; le mot de passe d'une
+connexion enregistrée vient du trousseau via son `credentialId`), puis
+`compareSchemas(ici, là-bas, libellé)` réutilise `diffSchemas` (là-bas = avant,
+ici = après) et rédige un rapport texte. Avec des écarts, il est posé dans une
+note (`addNote(position, texte)`, taille estimée par `noteSizeForText`, plafonnée
+à 520 px) ; sinon un toast. Entrées de palette : une par connexion enregistrée
+comparable (`comparableSavedConnections` : même moteur, autre cible), plus
+*Compare schema with a SQLite file…* sur SQLite (`useCompareSchema`).
+
+**Schéma en SQL (`schemaDump.ts`)** — `addSchemaDumpBlock()` ouvre un bloc
+`script` (non exécuté) avec tout le schéma : les types énumérés PostgreSQL
+(`createEnumSql`, aussi utilisé par la section *Types* de la sidebar, store
+`dbEnums`, non mis en cache dans le `.graft`), puis les tables dans un ordre où une
+table référencée précède celles qui la référencent (`orderByForeignKeys`, tri
+topologique ; une auto-référence ou une table hors schéma ne compte pas), puis
+les tables prises dans un cycle de clés étrangères, précédées d'une note, puis
+les vues dont le serveur partage la définition (terminées par un seul `;`).
+Les routines et triggers n'y sont pas : leurs corps contiennent des `;` qu'un
+script ne découpe pas sûrement sur tous les moteurs ; l'explorateur ouvre
+chacun séparément. Accès : bouton de la section *Schema*, palette, menu
+*Block → Open Schema as SQL* (`block.schema_dump`).
+
+**Migrations appliquées (`migrationStatus.ts`, `store/pendingMigrations.ts`)**
+— quand un bloc `migration` s'exécute **en entier** sans erreur (pas une
+sélection), `executeBlock` y enregistre `appliedMigration` (`recordApplication` :
+date, `describeConnection` de la base, empreinte FNV-1a du SQL aux espaces
+normalisés). Ce champ est **enregistré dans le `.graft`** : c'est la mémoire du
+projet, pas une table de la base. `migrationState(application, sql, target)`
+donne `pending` (jamais appliquée), `applied`, `edited` (SQL changé depuis ; une
+remise en forme ne compte pas) ou `appliedElsewhere` (le projet vise une autre
+base). L'en-tête du bloc l'affiche (`MigrationStateChip`), la barre d'état
+compte les migrations restantes de la page (`outstandingMigrationCount`, un
+nombre pour ne pas re-rendre à chaque frappe) et `runPendingMigrations` les
+exécute dans l'ordre de `runAll` (ordre calculé sur toute la page puis filtré,
+pour garder un ordre transitif via des blocs non-migrations), avec la même
+confirmation production. `setMigrationApplied` marque à la main (migration
+passée par un autre outil) ou oublie la marque. Dupliquer, copier ou coller
+un bloc ne reprend pas la marque ; elle fait partie des données vivantes de
+`canvasHistory` (une exécution ne crée pas d'étape d'annulation).
+
+**Brouillon de rollback (`migrationRollback.ts`)** — `migrationRollback(title,
+sql, dialect)` découpe le SQL (`splitStatements`), le parcourt à l'envers et
+défait par expressions régulières ce que le texte seul permet : création de
+table, index (le `DROP INDEX` reprend le schéma de la table sur PostgreSQL,
+nomme la table sur MySQL), vue (pas `CREATE OR REPLACE`, dont l'ancienne
+définition est perdue), trigger (`ON table` sur PostgreSQL), séquence, schéma,
+type, extension, domaine ; `ALTER TABLE` à **une seule** action : `ADD COLUMN`,
+`ADD CONSTRAINT nom`, `RENAME TO`, `RENAME COLUMN`. Les noms sont recopiés tels
+qu'écrits (guillemets compris). Le reste devient un commentaire « To undo by
+hand ». `addRollbackBlock` ouvre le résultat dans un bloc `script` à côté (ni
+lien, ni exécution) ; rien n'est ouvert quand aucune instruction n'a pu être
+défaite.
+
+**Liens conditionnels (`runConditions.ts`)** — `LinkData.condition`
+(`"ifRows"` / `"ifNoRows"`, absent = toujours) n'existe que sur les liens
+`flow` ; il est enregistré dans le `.graft` (`NotebookEdge.condition`), suit
+le copier-coller, le découpage et la fusion de blocs, et disparaît quand on
+inverse le lien (il portait sur les lignes de l'ancienne source).
+`runSequence` garde l'issue de chaque bloc (`RunOutcome` : sauté, ou son
+résultat affiché via `displayedResult`) ; avant chaque bloc,
+`shouldRunBlock(liens entrants, issues)` le saute si une source a été sautée
+ou si la condition d'un lien entrant n'est pas remplie (`isRunConditionMet` :
+lignes renvoyées par un `SELECT`, sinon `rows_affected`). Les liens venant de
+blocs hors de l'exécution (chaîne lancée au milieu) ne comptent pas. Un bloc
+sauté revient à `idle` ; un toast liste les blocs sautés en fin d'exécution.
+Une erreur arrête toujours tout. Le lien conditionnel est pointillé
+(`.is-conditional`) avec une pastille. Un lien sélectionné est surélevé
+(`elevateEdgesOnSelect`) : ses chemins ne captent plus le pointeur, sinon ils
+avaleraient les clics sur sa propre barre d'outils.
+
+**Changements de schéma (`schemaChanges.ts`)** — un bloc dont le SQL
+correspond à `SCHEMA_CHANGING_STATEMENT` relance `refreshSchema({
+reportChangesSince })` avec le schéma d'avant l'exécution ; `diffSchemas`
+compare par nom (tables, colonnes avec type et `NOT NULL`, index, triggers) et
+`reportSchemaChanges` affiche un toast (`summarizeSchemaChanges`, détail
+`describeSchemaChanges`) s'il y a un écart. Pendant une chaîne
+(`isRunningBatch`), les blocs ne relisent pas le schéma : `runSequence` le fait
+une seule fois à la fin, depuis le schéma d'avant la chaîne, y compris après
+un échec (le bloc fautif a pu changer le schéma avant son erreur).
+
+**Copier / coller (`store/canvasClipboard.ts`)** — `copyNodes` prend la
+sélection (une zone emmène ses enfants, les blocs résultat restent),
+débarrassée de l'état d'exécution, avec des positions absolues sauf pour un
+enfant dont la zone est copiée, et les liens `flow` internes à la copie. Le
+presse-papiers est l'état `canvasClipboard` (session, survit au changement de
+page ou de projet) ; le SQL des blocs part en plus dans le presse-papiers
+système (`navigator.clipboard.writeText`). `pasteNodes` crée de nouveaux ids,
+rebranche liens et parents, et sélectionne les copies ; `pasteClipboard`
+décale de 40 px par collage successif, ou pose le coin haut-gauche sous le
+pointeur (*Paste here*). Les raccourcis passent par `useCanvasEditShortcuts`
+(keydown hors champ ; une sélection de texte garde ⌘C natif).
+
+**Rafraîchissement automatique (`slices/autoRefreshSlice.ts`)** —
+`setAutoRefresh(id, secondes | null)` garde un `setInterval` par bloc (dans la
+fermeture du slice) et `autoRefreshSeconds` (id → secondes) pour l'interface ;
+rien n'est enregistré dans le `.graft`. Chaque tour relit le bloc : absent du
+canvas → arrêt silencieux ; SQL qui peut écrire (`mayModifyDatabase`) → arrêt
+avec un toast ; bloc `running` / `queued` ou fenêtre cachée → tour sauté ;
+sinon `runBlock`, et un échec arrête aussi. Le premier tour part tout de
+suite. Les exécutions passent par le chemin normal (historique, résultat),
+sans étape d'annulation.
+
+**Annuler sur le canvas (`store/canvasHistory.ts`, `slices/historySlice.ts`)**
+— une souscription du store appelle `trackCanvasChange(scope)` à chaque
+changement de `nodes`/`edges`, de page ou de projet. Une étape se ferme après
+`CANVAS_STEP_DELAY_MS` (400 ms) d'immobilité : un glisser fait une seule
+étape. Elle n'est empilée que si `structureSignature` change, c'est-à-dire la
+structure sans les données « vivantes » (`sql`, `text`, statut, résultat,
+historique, référence, vue de résultat…). `restoreStructure` remet la
+structure d'une étape en gardant ces données vivantes pour les nœuds encore
+là (un nœud supprimé revient tel qu'il était) et la sélection actuelle.
+Historique par page (50 étapes), remis à zéro au changement de page ou de
+projet ; le texte garde l'annulation de son éditeur, que le raccourci du
+canvas ignore (`isCanvasKeyTarget`).
+
+**Résultat de référence (`resultDiff.ts`)** — `setResultBaseline(id, true)`
+copie le résultat affiché (`displayedResult`, celui du bloc résultat s'il y en
+a un) dans `SqlBlockData.baseline`, retiré à l'enregistrement comme
+`history`. `ResultTable` calcule `diffResults(baseline, result, keyIndexes)`
+avec la clé primaire de `resolveRowTarget` quand elle existe (lignes
+ajoutées, retirées, cellules changées avec leur ancienne valeur), sinon un
+appariement ligne entière en multiensemble. Les marques sont indexées par
+objet ligne (`changesByRow`), donc survivent au tri et au filtre ; les lignes
+retirées s'affichent sur la dernière page, 50 au plus. Seules les lignes
+récupérées (plafond du backend) sont comparées, ce que la ligne de résumé
+signale.
+
+**Découper un bloc (`scriptSplit.ts`)** — `splitScript` coupe après chaque
+`;` hors chaînes, identifiants quotés, commentaires et corps `$tag$…$tag$`, en
+gardant le texte d'origine (un commentaire final rejoint la dernière
+instruction). Il refuse une instruction `CREATE TRIGGER/PROCEDURE/FUNCTION/
+EVENT` contenant `BEGIN` (corps MySQL/SQLite que les `;` couperaient) et un
+script d'une seule instruction. `splitBlockIntoStatements` garde la première
+instruction dans le bloc (id, liens entrants, résultat), empile les autres
+dessous (`findClearSpot` hors zone), les chaîne par des liens `flow` et
+reporte les liens `flow` sortants sur le dernier bloc. `mergeSelectedBlocks` fait
+l'inverse : ordre `orderForExecution` (lecture en départage), scripts joints
+dans le premier bloc (un `;` final ajouté si besoin, sur sa propre ligne après
+un commentaire `--`), blocs absorbés supprimés avec leurs résultats, et
+`rewireFlowLinksForMerge` (`links.ts`) reporte les liens extérieurs sur le bloc
+gardé en écartant doublons et boucles.
+
+**Aligner / répartir (`nodeArrangement.ts`)** — `arrangeSelectedNodes`
+travaille sur les rectangles absolus (`absolutePosition` + `nodeSize`) des
+nœuds sélectionnés, en écartant ceux dont la zone est aussi sélectionnée (ils
+suivent déjà leur zone), puis reconvertit chaque coin en coordonnées relatives
+au parent. Répartir garde le premier nœud et l'étendue actuelle, avec un écart
+égal d'au moins `MIN_DISTRIBUTION_GAP`. Le clic droit sur un nœud d'une
+sélection multiple (`isInMultiSelection`) laisse passer l'événement au canvas
+(`onNodeContextMenu` / `onSelectionContextMenu`) au lieu d'ouvrir le menu du
+bloc.
+
+**Zone de diagnostic (`diagnostics.ts`)** — `addDiagnosticsZone(position?)`
+pose une zone `Diagnostics · <moteur>` et, dedans (`parentId`), un bloc
+`query` par requête de `diagnosticQueries(engine)`, en grille de deux colonnes
+dimensionnée d'avance ; rien n'est exécuté. Les requêtes ne lisent que les
+vues système (`pg_stat_activity`, `pg_blocking_pids`, `pg_stat_user_*`,
+`pg_constraint` / `pg_index`, `pg_stat_database`, `pg_roles`, `information_schema.table_constraints`,
+`information_schema.processlist` / `innodb_trx`, `sys.*`, `PRAGMA`, `dbstat`
+— activé dans le SQLite embarqué de `libsqlite3-sys`). Vérifiées sur
+PostgreSQL 16, MariaDB 10.11 et SQLite.
+
+**Arrêter une session (`sessionControl.ts`)** — `sessionIdColumns(colonnes,
+dialecte)` repère les identifiants de session : `pid` / `*_pid` sur
+PostgreSQL ; `session_id`, `*_pid`, `processlist_id`, `thread_id` sur MySQL, et
+`id` seulement à côté de `command` et `host` (forme de la processlist). Le
+menu de ligne de `ResultTable` propose une entrée par identifiant entier
+(`sessionIdOf` n'accepte que des chiffres, seule chose qui entre dans le SQL)
+et ouvre `stopSessionSql` dans un bloc `script` : annulation de l'instruction,
+fin de session en commentaire.
+
+**Actions par ligne (`rowSql.ts`)** — les entrées « Edit value / Set NULL /
+Open row / Duplicate row / Delete row » du menu contextuel **génèrent du SQL dans un
 nouveau bloc `script`** (`store.openSqlBlock`) au lieu de modifier la base
 directement : pour une audience DBA, une écriture se relit avant d'être
-exécutée. `resolveRowTarget(columns, dbSchema)` n'accepte une cible que si
+exécutée. *Edit value* remplace la cellule par un champ (`CellEditor`, état
+`editedCell` de `ResultTable`, effacé quand les colonnes changent) ;
+`editedCellValue` garde un nombre en nombre si le texte en est un, sinon le
+littéral est une chaîne échappée (`sqlLiteral`) que la base convertit. `resolveRowTarget(columns, dbSchema)` n'accepte une cible que si
 elle est sûre : pas de nom de colonne dupliqué, **toutes** les colonnes du
 résultat appartiennent à une seule table (vues exclues ; à égalité, la table
 ayant exactement ces colonnes, sinon refus « ambiguë »), table avec clé
 primaire déclarée, et **toute** la clé (composite comprise) présente dans le
 résultat. Sinon l'action est grisée et `hint` (infobulle) en donne la raison —
-`BlockContextMenu` utilise `aria-disabled` plutôt que `disabled` pour que
+`ContextMenu` (`components/ui/`) utilise `aria-disabled` plutôt que `disabled` pour que
 l'infobulle reste visible. La clé d'une ligne est comparée avec `sqlEquals`
 (`IS NULL` pour une clé nulle). La duplication omet une clé
 `INTEGER PRIMARY KEY` (alias de rowid, assignée par SQLite) et recopie toute
@@ -537,6 +1321,50 @@ pied du bloc source mais spawne (première fois) ou met à jour un
 `resultBlock` est en lecture seule, expose le même sélecteur de vue, et
 sa suppression déclenche automatiquement l'unlink côté source.
 
+### Tables dessinées (`table`) et diagramme du schéma
+
+Un nœud `table` (`TableNode.tsx`, data `TableNodeData { table }`) ne stocke que
+le nom (`TableInfo.name`) : colonnes et clés sont lues dans `dbSchema` au rendu,
+donc le dessin suit la base après un *Refresh schema* (une table disparue
+s'affiche en pointillé). Sa hauteur suit ses colonnes : ni `height` forcée au
+chargement, ni poignée de redimensionnement. Ancres passives seulement (pas de
+lien d'exécution vers une table).
+
+- `pagesSlice.openSchemaDiagram()` crée une page « Schema diagram » avec toutes
+  les tables, placées par `domain/schemaDiagram.ts` → `layoutSchemaDiagram` :
+  une colonne par niveau de clés étrangères (une table est un niveau à droite des
+  tables qu'elle référence ; un cycle est coupé là où il est rencontré).
+  `useOpenSchemaDiagram` cadre ensuite la vue (sidebar, palette, menu natif).
+- `blocksSlice.addTableNode(table, position)` pose une table sur la page
+  courante (une seule fois par page) depuis la sidebar.
+- Liens dérivés, jamais enregistrés (`useCanvasLinks.ts`) : `reference` entre
+  deux tables, de la table qui porte la clé vers la table référencée
+  (`deriveForeignKeyLinks`, libellé `colonne → colonne`, toujours affichés) ; et
+  `dependency` d'une table vers chaque bloc qui l'utilise (`deriveDependencyLinks`
+  reçoit les tables comme sources). Un lien partant d'une table ne propose pas
+  *Turn into an execution link*, et un lien `reference` n'a pas de menu.
+
+### Déplacer un bloc vers une autre page
+
+`pagesSlice.moveBlockToPage(blockId, pageId)` (menu du bloc → *Move to
+<page>*) retire le bloc et son bloc résultat lié de la page active et les ajoute
+à la page cible, en position absolue (ils quittent leur zone, qui reste sur sa
+page), décalés par `findClearSpot` pour ne rien recouvrir. Le lien `result`
+entre eux suit ; les autres liens qui les touchent sont supprimés, un lien ne
+traversant jamais deux pages.
+
+### Notes (`note`)
+
+Un nœud `note` (`NoteNode.tsx`, data `NoteBlockData { text }`, 280 × 180 par
+défaut) est un texte libre posé sur le canvas : contexte d'une migration, étapes
+à suivre. Il n'est jamais exécuté et n'entre ni dans les liens ni dans la
+détection de dépendances. Le texte s'édite en place (`updateNoteText`) ; la note
+se déplace par son en-tête, se redimensionne, et peut être rangée dans une zone
+comme un bloc. Création : bouton **Note** de la barre, clic droit sur le fond,
+palette, menu natif *Block → New Note* (`blocksSlice.addNote`). La sérialisation
+garde `data` tel quel (pas d'état d'exécution à retirer). La palette liste les
+notes non vides dans une section *Notes* et cherche dans tout leur texte.
+
 ### Groupes conteneurs (`group`)
 
 Un nœud `group` (`GroupNode.tsx`, data `GroupBlockData { title, color }`) est un
@@ -550,11 +1378,12 @@ Un nœud `group` (`GroupNode.tsx`, data `GroupBlockData { title, color }`) est u
   est convertie entre **absolu** et **relatif au parent** (via
   `getInternalNode(id).internals.positionAbsolute`). `store.reparentNode` applique
   le changement. Déplacer un groupe déplace nativement ses enfants.
-- `store.deleteGroup` supprime le cadre mais **conserve les blocs** (détachés :
+- `deleteNodes` sur une zone supprime le cadre mais **conserve les blocs** (détachés :
   `parentId` retiré, position reconvertie en absolu).
-- La **suppression clavier est désactivée** (`deleteKeyCode={null}`) pour que
-  toutes les suppressions passent par les boutons ✕ (cascades : résultat lié,
-  détachement des enfants).
+- La **suppression clavier** (Suppr / Retour arrière) passe par
+  `onBeforeDelete`, qui confie les nœuds à `deleteNodes` : les cascades
+  (bloc résultat, détachement des enfants d'une zone, liens) s'appliquent donc
+  aussi au clavier.
 - Persistance : chaque nœud sérialise `parentId` (si présent) ; format `.graft`
   **version 3**. Les fichiers v1/v2 restent lisibles (pas de groupe, pas de
   `parentId`).
@@ -579,14 +1408,29 @@ pnpm build          # type-check (tsc) + build frontend seul
 cargo check         # (dans src-tauri/) vérifie le backend Rust
 pnpm test           # tests frontend (Vitest, une passe)
 pnpm test:watch     # Vitest en mode watch
-cargo test          # (dans src-tauri/) tests unitaires db.rs / notebook.rs / scope.rs
+cargo test          # (dans src-tauri/) tests unitaires db/, notebook.rs, scope.rs
 ```
+
+**Tests d'intégration PostgreSQL / MySQL** — ignorés silencieusement tant que les
+variables suivantes ne sont pas définies (format `hôte:port:base:utilisateur:mot_de_passe`) :
+
+```bash
+GRAFT_TEST_POSTGRES=localhost:5432:graft_test:postgres:secret \
+GRAFT_TEST_MYSQL=127.0.0.1:3306:graft_test:graft:secret \
+cargo test
+```
+
+Ils créent puis suppriment deux tables préfixées `graft_` (script multi-instructions,
+plafond de lignes, types restaurés, erreurs, introspection avec clés étrangères et
+clés générées). Vérifiés sur PostgreSQL 16 et MariaDB 10.11.
 
 **Tests frontend (Vitest)** — fichiers `*.test.ts` à côté du code testé,
 environnement `node`, config reprise de `vite.config.ts`. Couvrent les modules
-purs (`orm.ts`, `rowSql.ts`, `resultShape.ts`, `snippets.ts`, `sqlFormat.ts`,
-`paths.ts`) et le store (`useGraftStore.test.ts` : suivi des modifications non
-sauvegardées et confirmation, avec `@tauri-apps/api/core` et `src/native.ts`
+purs (`orm.ts`, `rowSql.ts`, `resultShape.ts`, `snippets.ts`, `sqlFormat.ts` avec
+ses trois dialectes, `links.ts`, `sqlObjects.ts`, `paths.ts`, `connections.ts`,
+`savedConnections.ts`) et le store
+(`useGraftStore.test.ts` : modifications non sauvegardées, liens et chaînes,
+connexions serveur et trousseau, avec `@tauri-apps/api/core` et `src/native.ts`
 remplacés par des faux via `vi.mock`). Fixtures de schéma : `src/test/schema.ts`.
 
 > Sous Linux/WSL, `cargo check`/`cargo test` exigent les libs de dev GTK/WebKit
@@ -699,11 +1543,13 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   tables/colonnes, double-clic pour insérer au curseur), actions par bloc
   (renommer, dupliquer, supprimer), table de résultats numérotée avec copie
   cellule au double-clic.
-- Autocomplétion alimentée par l'introspection **SQLite** uniquement (Postgres/MySQL
-  en v0.3).
-- Seul **SQLite** est branché (Postgres/MySQL en v0.3) — mais `sqlx` est déjà
-  choisi pour une API unifiée.
-- Les arêtes entre blocs sont dessinables mais n'ont pas encore de sémantique
-  d'exécution (ordre/dépendances) — à définir avec la granularité des blocs.
-- Les `alert`/`prompt` du webview (messages d'erreur, nom d'un favori) ne sont
-  pas encore remplacés par des dialogues natifs ou des modales de l'app.
+- **SQLite, PostgreSQL et MySQL** sont branchés. PostgreSQL : tous les schémas
+  utilisateur sont introspectés (tables et routines hors `search_path`
+  qualifiées). Séquences, types et vues matérialisées en tant que tels ne sont
+  pas encore distingués dans l'explorateur.
+- Une seule session à la fois, exécutions sérialisées.
+- Chaque projet porte sa connexion ; les connexions qui ont fonctionné sont
+  reproposées et peuvent être nommées (`savedConnections.ts`), mais leurs
+  paramètres ne s'éditent pas encore dans un gestionnaire dédié.
+- Les liens ont désormais une sémantique d'exécution (`flow`, chaînes) ; la
+  granularité des blocs reste une question ouverte.

@@ -52,7 +52,10 @@ fn require_project_file(path: &Path) -> Result<(), String> {
     if is_project {
         Ok(())
     } else {
-        Err(format!("not a .{PROJECT_EXTENSION} project file: {}", path.display()))
+        Err(format!(
+            "not a .{PROJECT_EXTENSION} project file: {}",
+            path.display()
+        ))
     }
 }
 
@@ -64,6 +67,90 @@ fn write_granted(scope: &FileScope, path: &Path, contents: &str) -> Result<(), S
 fn read_granted(scope: &FileScope, path: &Path) -> Result<String, String> {
     scope.check(Access::Read, path)?;
     fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+/// One `.sql` file of an export or import folder.
+#[derive(serde::Deserialize, Serialize)]
+pub struct NamedFile {
+    name: String,
+    contents: String,
+}
+
+/// Extension of the files an export folder may receive or an import folder offers.
+const SQL_EXTENSION: &str = "sql";
+
+/// Most `.sql` files read from one import folder: a migrations folder holds
+/// dozens or hundreds; past this, the folder was most likely picked by mistake.
+const MAX_IMPORTED_SQL_FILES: usize = 1000;
+
+/// `Ok` for a plain `.sql` file name: no folder part, no hidden or parent
+/// entry, nothing Windows forbids.
+fn require_sql_file_name(name: &str) -> Result<(), String> {
+    let is_plain = !name.starts_with('.')
+        && !name.contains(FORBIDDEN_NAME_CHARS)
+        && Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(SQL_EXTENSION));
+    if is_plain {
+        Ok(())
+    } else {
+        Err(format!("not a plain .{SQL_EXTENSION} file name: {name}"))
+    }
+}
+
+/// Write `.sql` files (atomically) directly inside a folder chosen in the
+/// export dialog; an existing file of the same name is replaced. Answers how
+/// many files were written.
+#[tauri::command]
+pub fn write_sql_files(
+    scope: State<'_, FileScope>,
+    directory: String,
+    files: Vec<NamedFile>,
+) -> Result<usize, String> {
+    let directory = Path::new(&directory);
+    scope.check(Access::WriteInto, directory)?;
+    for file in &files {
+        require_sql_file_name(&file.name)?;
+    }
+    for file in &files {
+        write_atomic(&directory.join(&file.name), &file.contents).map_err(|e| e.to_string())?;
+    }
+    Ok(files.len())
+}
+
+/// The `.sql` files directly inside `directory` (not its subfolders, not
+/// hidden files), sorted by name.
+fn sql_files_in(directory: &Path) -> Result<Vec<NamedFile>, String> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_file = entry.file_type().map_err(|e| e.to_string())?.is_file();
+        if !is_file || require_sql_file_name(&name).is_err() {
+            continue;
+        }
+        if files.len() == MAX_IMPORTED_SQL_FILES {
+            return Err(format!(
+                "more than {MAX_IMPORTED_SQL_FILES} .{SQL_EXTENSION} files in {}",
+                directory.display()
+            ));
+        }
+        let contents = fs::read_to_string(entry.path()).map_err(|e| format!("{name}: {e}"))?;
+        files.push(NamedFile { name, contents });
+    }
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(files)
+}
+
+/// Read the `.sql` files directly inside a folder chosen in the import dialog.
+#[tauri::command]
+pub fn read_sql_files(
+    scope: State<'_, FileScope>,
+    directory: String,
+) -> Result<Vec<NamedFile>, String> {
+    let directory = Path::new(&directory);
+    scope.check(Access::ReadInto, directory)?;
+    sql_files_in(directory)
 }
 
 /// Write UTF-8 text (atomically) to a path chosen in the export dialog.
@@ -164,6 +251,14 @@ pub fn create_project_paths(dir: String, name: String) -> Result<ProjectPaths, S
     })
 }
 
+/// Whether a file exists at `path`. Only reveals existence (never contents),
+/// so the frontend can warn about a moved or deleted database file instead of
+/// letting SQLite silently create an empty one in its place.
+#[tauri::command]
+pub fn path_exists(path: String) -> bool {
+    Path::new(&path).is_file()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,10 +312,24 @@ mod tests {
 
         scope.grant(Access::Write, &file);
         write_granted(&scope, &file, "SELECT 1;").unwrap();
-        assert!(read_granted(&scope, &file).is_err(), "write grant is not a read grant");
+        assert!(
+            read_granted(&scope, &file).is_err(),
+            "write grant is not a read grant"
+        );
 
         scope.grant(Access::Read, &file);
         assert_eq!(read_granted(&scope, &file).unwrap(), "SELECT 1;");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn path_exists_only_reports_files() {
+        let dir = scratch_dir("exists-check");
+        let file = dir.join("data.db");
+        assert!(!path_exists(file.to_string_lossy().into_owned()));
+        fs::write(&file, "").unwrap();
+        assert!(path_exists(file.to_string_lossy().into_owned()));
+        assert!(!path_exists(dir.to_string_lossy().into_owned()));
         fs::remove_dir_all(&dir).ok();
     }
 
@@ -233,5 +342,37 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "two");
         assert!(!dir.join("n.graft.tmp").exists());
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reads_only_the_sql_files_of_a_folder_sorted_by_name() {
+        let dir = scratch_dir("sql-folder");
+        fs::write(dir.join("002_orders.sql"), "CREATE TABLE orders ();").unwrap();
+        fs::write(dir.join("001_users.SQL"), "CREATE TABLE users ();").unwrap();
+        fs::write(dir.join("README.md"), "notes").unwrap();
+        fs::write(dir.join(".hidden.sql"), "DROP TABLE users;").unwrap();
+        fs::create_dir(dir.join("nested.sql")).unwrap();
+
+        let files = sql_files_in(&dir).unwrap();
+        let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
+        assert_eq!(names, ["001_users.SQL", "002_orders.sql"]);
+        assert_eq!(files[1].contents, "CREATE TABLE orders ();");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn accepts_only_plain_sql_file_names() {
+        assert!(require_sql_file_name("001_create_users.sql").is_ok());
+        assert!(require_sql_file_name("002_SEED.SQL").is_ok());
+        for name in [
+            "../escape.sql",
+            "sub/file.sql",
+            "sub\\file.sql",
+            ".hidden.sql",
+            "notes.txt",
+            "a:b.sql",
+        ] {
+            assert!(require_sql_file_name(name).is_err(), "{name}");
+        }
     }
 }
