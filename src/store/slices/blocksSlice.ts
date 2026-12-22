@@ -6,6 +6,7 @@ import { applyNodeChanges, type NodeChange } from "@xyflow/react";
 import { quoteTableName } from "../../domain/sqlFormat";
 import { canDrawPlan, explainAnalyzeRefusal, explainStatement } from "../../domain/explainPlan";
 import { formatSqlText } from "../../domain/formatSql";
+import type { ParameterValue } from "../../domain/queryParameters";
 import { TABLE_STATEMENT_LABEL, tableStatementSql, type TableStatement } from "../../domain/tableSql";
 import { schemaDumpSql } from "../../domain/schemaDump";
 import { replaceInEditor } from "../../components/editorRegistry";
@@ -80,7 +81,7 @@ export interface BlocksSlice {
   setBlockType: (id: string, blockType: BlockType) => void;
   setBlockTags: (id: string, tags: string[]) => void;
   /** The value of one `:name` parameter of the block's SQL. */
-  setParameterValue: (id: string, name: string, value: string) => void;
+  setParameterValue: (id: string, name: string, value: ParameterValue) => void;
   /** Pretty-print the block's SQL in its database's dialect (undoable in the editor). */
   formatBlockSql: (id: string) => void;
   setResultView: (id: string, view: ResultView) => void;

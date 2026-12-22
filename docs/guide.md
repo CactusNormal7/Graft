@@ -572,7 +572,9 @@ commentaires ne sont pas pris pour des paramètres.
   (`id = :id` lit un entier, `born > :since` une date) ; une valeur invalide
   donne l'erreur de la base. **MySQL** et **SQLite** reçoivent les entiers comme
   nombres et le reste comme texte ; `LIMIT :n` marche partout.
-- Pas de valeur `NULL` pour l'instant : une case contient toujours du texte.
+- Le bouton **NULL** d'une case envoie la valeur SQL `NULL` (un nouveau clic
+  revient à une valeur tapée). Une case vide n'est pas `NULL` : elle bloque
+  l'exécution.
 
 ### Blocs favoris & sous-requêtes (`{{nom}}`)
 - **Enregistrer un favori** : menu ⋯ (ou clic droit) d'un bloc → **« Save as favorite… »**,

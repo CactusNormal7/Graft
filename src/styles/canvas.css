@@ -149,6 +149,32 @@
   color: var(--muted-2);
 }
 
+.block-parameter__null {
+  height: 100%;
+  padding: 0 8px;
+  border: none;
+  border-left: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted-2);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.block-parameter__null:hover {
+  color: var(--text-2);
+}
+
+.block-parameter.is-null .block-parameter__null {
+  background: var(--accent-dim);
+  color: var(--accent-text);
+}
+
+.block-parameter.is-null .block-parameter__input::placeholder {
+  color: var(--accent-text);
+  font-style: italic;
+}
+
 .block-title {
   flex: 1;
   min-width: 0;
