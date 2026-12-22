@@ -18,8 +18,9 @@ use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, 
 
 use super::results::{text_cell_to_json, ResultCollector};
 use super::{
-    connect_with_timeout, ColumnInfo, DatabaseSchema, EnumInfo, ForeignKey, IndexInfo, QueryResult,
-    RoutineInfo, ServerConnection, SslMode, TableInfo, TriggerInfo,
+    connect_with_timeout, ColumnInfo, DatabaseSchema, EnumInfo, ForeignKey, IndexInfo,
+    ParameterizedStatement, QueryResult, RoutineInfo, ServerConnection, SslMode, TableInfo,
+    TriggerInfo,
 };
 
 pub(super) async fn connect(
@@ -86,6 +87,68 @@ pub(super) async fn run_on(
         }
     }
     Ok(collector.finish())
+}
+
+/// Run one statement with `:name` parameters. The values are bound into
+/// session settings with a prepared `set_config` (never spliced into SQL),
+/// then the statement reads them back through the simple query protocol, so
+/// its result keeps the text format every type can be shown in. Each read is
+/// cast to the type the server infers for that spot (`id = :id` reads an
+/// integer), as if it were a real `$n` parameter.
+pub(super) async fn run_parameterized_on(
+    connection: &mut PgConnection,
+    statement: &ParameterizedStatement,
+    max_rows: usize,
+) -> Result<QueryResult, sqlx::Error> {
+    let type_names = inferred_parameter_types(connection, statement).await?;
+    for (index, value) in statement.values.iter().enumerate() {
+        sqlx::query("SELECT set_config($1, $2, false)")
+            .bind(parameter_setting(index + 1))
+            .bind(value)
+            .execute(&mut *connection)
+            .await?;
+    }
+    let sql = statement.sql_with(|position| {
+        let type_name = type_names.get(position - 1).map_or("text", String::as_str);
+        format!(
+            "current_setting('{}')::{type_name}",
+            parameter_setting(position)
+        )
+    });
+    run_on(connection, &sql, max_rows).await
+}
+
+/// The session setting holding parameter `position`; custom settings need a dotted name.
+fn parameter_setting(position: usize) -> String {
+    format!("graft.parameter_{position}")
+}
+
+/// The type the server infers for each `$n` of the statement, as SQL it can be cast to.
+async fn inferred_parameter_types(
+    connection: &mut PgConnection,
+    statement: &ParameterizedStatement,
+) -> Result<Vec<String>, sqlx::Error> {
+    let described = connection
+        .describe(&statement.sql_with(|position| format!("${position}")))
+        .await?;
+    let Some(Either::Left(types)) = described.parameters() else {
+        return Ok(Vec::new());
+    };
+    let mut type_names = Vec::with_capacity(types.len());
+    for type_info in types {
+        let type_name = match type_info.oid() {
+            // format_type quotes and schema-qualifies the name when needed (enums, domains).
+            Some(oid) => {
+                sqlx::query_scalar("SELECT format_type($1, NULL)")
+                    .bind(oid)
+                    .fetch_one(&mut *connection)
+                    .await?
+            }
+            None => type_info.name().to_string(),
+        };
+        type_names.push(type_name);
+    }
+    Ok(type_names)
 }
 
 /// The server process serving `connection`, to cancel its statements.
@@ -487,6 +550,54 @@ mod tests {
     use super::super::ssh_tunnel::SshTunnelConfig;
     use super::super::test_support::server_from_env;
     use super::*;
+
+    #[tokio::test]
+    async fn casts_bound_parameters_to_the_type_the_server_infers() {
+        let Some((server, password)) = server_from_env("GRAFT_TEST_POSTGRES") else {
+            return;
+        };
+        let mut connection = connect(&server, Some(password.as_str())).await.unwrap();
+        run_on(
+            &mut connection,
+            "CREATE TEMP TABLE graft_parameters (id int, name text, born date); \
+             INSERT INTO graft_parameters VALUES (1, 'a', '2020-01-01'), (2, 'b', '2021-06-01')",
+            10,
+        )
+        .await
+        .unwrap();
+        let statement = ParameterizedStatement {
+            fragments: vec![
+                "SELECT name FROM graft_parameters WHERE id >= ".into(),
+                " AND born > ".into(),
+                " AND name <> ".into(),
+                " LIMIT ".into(),
+                "".into(),
+            ],
+            values: vec![
+                "1".into(),
+                "2020-06-01".into(),
+                "x' OR '1'='1".into(),
+                "10".into(),
+            ],
+        };
+        let result = run_parameterized_on(&mut connection, &statement, 10)
+            .await
+            .unwrap();
+        assert_eq!(result.rows, vec![vec![serde_json::json!("b")]]);
+
+        let bad_integer = ParameterizedStatement {
+            fragments: vec![
+                "SELECT * FROM graft_parameters WHERE id = ".into(),
+                "".into(),
+            ],
+            values: vec!["abc".into()],
+        };
+        let error = run_parameterized_on(&mut connection, &bad_integer, 10)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("integer"), "{error}");
+        connection.close().await.unwrap();
+    }
 
     #[test]
     fn decodes_trigger_timing_and_events() {

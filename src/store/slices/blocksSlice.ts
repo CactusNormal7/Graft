@@ -79,6 +79,8 @@ export interface BlocksSlice {
   renameBlock: (id: string, title: string) => void;
   setBlockType: (id: string, blockType: BlockType) => void;
   setBlockTags: (id: string, tags: string[]) => void;
+  /** The value of one `:name` parameter of the block's SQL. */
+  setParameterValue: (id: string, name: string, value: string) => void;
   /** Pretty-print the block's SQL in its database's dialect (undoable in the editor). */
   formatBlockSql: (id: string) => void;
   setResultView: (id: string, view: ResultView) => void;
@@ -371,6 +373,12 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       set({ nodes });
     },
 
+    setParameterValue: (id, name, value) => {
+      const block = get().nodes.find((node) => node.id === id);
+      if (!block || !isSqlNode(block)) return;
+      const parameterValues = { ...block.data.parameterValues, [name]: value };
+      set({ nodes: patchNodeData(get().nodes, id, { parameterValues }) });
+    },
     setBlockType: (id, blockType) => set({ nodes: patchNodeData(get().nodes, id, { blockType }) }),
 
     setResultView: (id, view) => set({ nodes: patchNodeData(get().nodes, id, { resultView: view }) }),

@@ -13,8 +13,9 @@ use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, Statement}
 
 use super::results::ResultCollector;
 use super::{
-    group_index_columns, strip_leading_comments, ColumnInfo, DatabaseSchema, ForeignKey,
-    IndexColumnRow, IndexInfo, QueryResult, TableInfo, TriggerInfo, EXPRESSION_PLACEHOLDER,
+    group_index_columns, integer_value, strip_leading_comments, ColumnInfo, DatabaseSchema,
+    ForeignKey, IndexColumnRow, IndexInfo, ParameterizedStatement, QueryResult, TableInfo,
+    TriggerInfo, EXPRESSION_PLACEHOLDER,
 };
 
 /// Open a single connection to the database file. A pool would be overkill:
@@ -109,20 +110,55 @@ pub(super) async fn run_on(
     sql: &str,
     max_rows: usize,
 ) -> Result<QueryResult, sqlx::Error> {
+    let outcomes = conn.fetch_many(sql);
+    let collector = collect_outcomes(outcomes, max_rows).await?;
+    finish_with_columns(conn, sql, collector).await
+}
+
+/// Run one statement with `:name` parameters, bound as `?N` (SQLite types
+/// values per row, so integers are bound as integers).
+pub(super) async fn run_parameterized_on(
+    conn: &mut SqliteConnection,
+    statement: &ParameterizedStatement,
+    max_rows: usize,
+) -> Result<QueryResult, sqlx::Error> {
+    let sql = statement.sql_with(|position| format!("?{position}"));
+    let mut query = sqlx::query(&sql);
+    for value in &statement.values {
+        query = match integer_value(value) {
+            Some(number) => query.bind(number),
+            None => query.bind(value.as_str()),
+        };
+    }
+    let collector = collect_outcomes(conn.fetch_many(query), max_rows).await?;
+    finish_with_columns(conn, &sql, collector).await
+}
+
+async fn collect_outcomes<'e>(
+    mut outcomes: futures_util::stream::BoxStream<
+        'e,
+        Result<Either<sqlx::sqlite::SqliteQueryResult, SqliteRow>, sqlx::Error>,
+    >,
+    max_rows: usize,
+) -> Result<ResultCollector, sqlx::Error> {
     let mut collector = ResultCollector::new(max_rows);
-    {
-        let mut outcomes = conn.fetch_many(sql);
-        while let Some(outcome) = outcomes.try_next().await? {
-            match outcome {
-                Either::Left(statement) => collector.end_statement(statement.rows_affected()),
-                Either::Right(row) => collector.add_row(
-                    || column_names(&row),
-                    || (0..row.len()).map(|i| cell_to_json(&row, i)).collect(),
-                ),
-            }
+    while let Some(outcome) = outcomes.try_next().await? {
+        match outcome {
+            Either::Left(statement) => collector.end_statement(statement.rows_affected()),
+            Either::Right(row) => collector.add_row(
+                || column_names(&row),
+                || (0..row.len()).map(|i| cell_to_json(&row, i)).collect(),
+            ),
         }
     }
+    Ok(collector)
+}
 
+async fn finish_with_columns(
+    conn: &mut SqliteConnection,
+    sql: &str,
+    mut collector: ResultCollector,
+) -> Result<QueryResult, sqlx::Error> {
     // An empty result still has columns: ask SQLite for the statement's shape
     // so the UI can show headers. Best effort — some scripts can't be prepared.
     if !collector.has_rows() && returns_rows(sql) {
@@ -369,6 +405,51 @@ pub async fn introspect(db_path: &str) -> Result<DatabaseSchema, String> {
 mod tests {
     use super::*;
     use crate::db::ResultSet;
+
+    #[tokio::test]
+    async fn binds_parameters_without_splicing_them_into_the_sql() {
+        let dir = std::env::temp_dir().join(format!("graft-parameters-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("p.db");
+        let mut conn = connect(&db.to_string_lossy()).await.unwrap();
+        run_on(
+            &mut conn,
+            "CREATE TABLE t (id INTEGER, name TEXT); INSERT INTO t VALUES (1, 'a'), (2, 'b''); DROP TABLE t; --')",
+            10,
+        )
+        .await
+        .unwrap();
+        let hostile = ParameterizedStatement {
+            fragments: vec![
+                "SELECT id, name FROM t WHERE name = ".into(),
+                " OR id > ".into(),
+                " LIMIT ".into(),
+                "".into(),
+            ],
+            values: vec!["x' OR 1=1 --".into(), "1".into(), "5".into()],
+        };
+        let result = run_parameterized_on(&mut conn, &hostile, 10).await.unwrap();
+        assert_eq!(result.columns, vec!["id", "name"]);
+        assert_eq!(
+            result.rows,
+            vec![vec![
+                serde_json::json!(2),
+                serde_json::json!("b'); DROP TABLE t; --")
+            ]]
+        );
+
+        let none_found = ParameterizedStatement {
+            fragments: vec!["SELECT id FROM t WHERE id = ".into(), "".into()],
+            values: vec!["9".into()],
+        };
+        let empty = run_parameterized_on(&mut conn, &none_found, 10)
+            .await
+            .unwrap();
+        assert_eq!(empty.columns, vec!["id"]);
+        assert!(empty.rows.is_empty());
+        conn.close().await.unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn reads_trigger_timing_and_event_from_the_header_only() {

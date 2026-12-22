@@ -17,9 +17,9 @@ use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, 
 
 use super::results::{text_cell_to_json, ResultCollector};
 use super::{
-    connect_with_timeout, group_index_columns, ColumnInfo, DatabaseSchema, ForeignKey,
-    IndexColumnRow, QueryResult, RoutineInfo, ServerConnection, SslMode, TableInfo, TriggerInfo,
-    EXPRESSION_PLACEHOLDER,
+    connect_with_timeout, group_index_columns, integer_value, ColumnInfo, DatabaseSchema,
+    ForeignKey, IndexColumnRow, ParameterizedStatement, QueryResult, RoutineInfo, ServerConnection,
+    SslMode, TableInfo, TriggerInfo, EXPRESSION_PLACEHOLDER,
 };
 
 pub(super) async fn connect(
@@ -90,6 +90,52 @@ pub(super) async fn run_on(
         }
     }
     Ok(collector.finish())
+}
+
+/// Run one statement with `:name` parameters as a server-side prepared
+/// statement driven from SQL: the statement and the values are bound into user
+/// variables with prepared `SET`s (never spliced into SQL), then `PREPARE` and
+/// `EXECUTE … USING` run it. Going through `EXECUTE` keeps the text protocol,
+/// so the result decodes like any other block's, and the values act as
+/// literals: no collation clash with columns, and `LIMIT ?` is accepted.
+pub(super) async fn run_parameterized_on(
+    connection: &mut MySqlConnection,
+    statement: &ParameterizedStatement,
+    max_rows: usize,
+) -> Result<QueryResult, sqlx::Error> {
+    sqlx::query(&format!("SET {STATEMENT_VARIABLE} = ?"))
+        .bind(statement.sql_with(|_| "?".to_string()))
+        .execute(&mut *connection)
+        .await?;
+    for (index, value) in statement.values.iter().enumerate() {
+        let assignment = format!("SET {} = ?", parameter_variable(index + 1));
+        let query = sqlx::query(&assignment);
+        let query = match integer_value(value) {
+            Some(number) => query.bind(number),
+            None => query.bind(value.as_str()),
+        };
+        query.execute(&mut *connection).await?;
+    }
+    // Preparing again under the same name replaces the previous statement, so
+    // it is never deallocated explicitly.
+    connection
+        .execute(format!("PREPARE {PREPARED_STATEMENT} FROM {STATEMENT_VARIABLE}").as_str())
+        .await?;
+    let variables: Vec<String> = (1..=statement.values.len())
+        .map(parameter_variable)
+        .collect();
+    let execute = format!(
+        "EXECUTE {PREPARED_STATEMENT} USING {}",
+        variables.join(", ")
+    );
+    run_on(connection, &execute, max_rows).await
+}
+
+const STATEMENT_VARIABLE: &str = "@graft_statement";
+const PREPARED_STATEMENT: &str = "graft_statement";
+
+fn parameter_variable(position: usize) -> String {
+    format!("@graft_parameter_{position}")
 }
 
 #[cfg(test)]
@@ -478,6 +524,39 @@ async fn read_tables(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>,
 mod tests {
     use super::super::test_support::server_from_env;
     use super::*;
+
+    #[tokio::test]
+    async fn binds_parameters_into_session_variables() {
+        let Some((server, password)) = server_from_env("GRAFT_TEST_MYSQL") else {
+            return;
+        };
+        let mut connection = connect(&server, Some(password.as_str())).await.unwrap();
+        run_on(
+            &mut connection,
+            "CREATE TEMPORARY TABLE graft_parameters (id INT, name VARCHAR(40)); \
+             INSERT INTO graft_parameters VALUES (1, 'a'), (2, 'b')",
+            10,
+        )
+        .await
+        .unwrap();
+        let statement = ParameterizedStatement {
+            fragments: vec![
+                "SELECT id, name FROM graft_parameters WHERE id > ".into(),
+                " AND name <> ".into(),
+                " LIMIT ".into(),
+                "".into(),
+            ],
+            values: vec!["1".into(), "x' OR '1'='1".into(), "5".into()],
+        };
+        let result = run_parameterized_on(&mut connection, &statement, 10)
+            .await
+            .unwrap();
+        assert_eq!(
+            result.rows,
+            vec![vec![serde_json::json!(2), serde_json::json!("b")]]
+        );
+        connection.close().await.unwrap();
+    }
 
     #[test]
     fn spells_mysql_defaults_as_sql() {

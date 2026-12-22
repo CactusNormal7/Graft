@@ -7,6 +7,7 @@ const files = new Map<string, string>();
 const existingDatabases = new Set<string>(["/tmp/x.db"]);
 const executedSql: string[] = [];
 const executedOn: unknown[] = [];
+const executedStatements: unknown[] = [];
 const keychain = new Map<string, string>();
 let failingSql: string | null = null;
 /** What the backend rejects `failingSql` with. */
@@ -60,6 +61,9 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
     case "delete_password":
       keychain.delete(args!.credentialId as string);
       return null;
+    case "execute_parameterized_sql":
+      executedStatements.push(args!.statement);
+      return { columns: ["x"], rows: [[1]], rows_affected: 0, elapsed_ms: 1 };
     case "execute_sql": {
       const sql = args!.sql as string;
       executedSql.push(sql);
@@ -108,6 +112,7 @@ beforeEach(async () => {
   files.clear();
   executedSql.length = 0;
   executedOn.length = 0;
+  executedStatements.length = 0;
   keychain.clear();
   failingSql = null;
   failure = new Error("boom");
@@ -1193,5 +1198,24 @@ describe("interface preferences", () => {
     expect(store.getState().isSidebarVisible).toBe(!wasVisible);
     store.getState().toggleSidebar();
     expect(store.getState().isSidebarVisible).toBe(wasVisible);
+  });
+});
+
+describe("query parameters", () => {
+  it("binds the typed :name values instead of writing them into the SQL", async () => {
+    store.getState().addBlock("query");
+    const id = store.getState().nodes[0].id;
+    store.getState().updateSql(id, "SELECT * FROM t WHERE id = :id OR parent = :id");
+    await store.getState().runBlock(id);
+    expect(store.getState().nodes[0].data.error).toBe("Give a value to :id before running.");
+    expect(executedStatements).toEqual([]);
+
+    store.getState().setParameterValue(id, "id", "7");
+    await store.getState().runBlock(id);
+    expect(store.getState().nodes[0].data.status).toBe("success");
+    expect(executedStatements).toEqual([
+      { fragments: ["SELECT * FROM t WHERE id = ", " OR parent = ", ""], values: ["7", "7"] },
+    ]);
+    expect(executedSql).toEqual([]);
   });
 });

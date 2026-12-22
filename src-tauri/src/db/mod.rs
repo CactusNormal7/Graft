@@ -1,8 +1,9 @@
 //! Database engines behind Graft's blocks: SQLite, PostgreSQL and MySQL.
 //!
 //! The frontend describes the project's database with a [`ConnectionConfig`]
-//! and calls three commands: [`execute_sql`], [`introspect_schema`] and
-//! [`test_connection`]. Each engine module turns that into a connection, runs
+//! and calls the commands below: [`execute_sql`] (or
+//! [`execute_parameterized_sql`] for a statement with `:name` parameters),
+//! [`introspect_schema`] and [`test_connection`]. Each engine module turns that into a connection, runs
 //! the work, and answers with the same [`QueryResult`] / [`TableInfo`] shapes,
 //! so the canvas never has to know which engine it talks to.
 //!
@@ -317,7 +318,99 @@ pub async fn execute_sql(
         }
     };
     sessions
-        .run(&connection, resolve_password, &sql, max_rows)
+        .run(
+            &connection,
+            resolve_password,
+            SqlToRun::Script(&sql),
+            max_rows,
+        )
+        .await
+}
+
+/// One statement whose `:name` parameters the frontend cut out: the SQL reads
+/// `fragments[0]`, parameter 1, `fragments[1]`, …, `fragments[n]`. The values
+/// never enter the SQL text: each engine binds them on the session first (see
+/// `run_parameterized_on` in each engine module).
+#[derive(Deserialize, Debug)]
+pub struct ParameterizedStatement {
+    pub fragments: Vec<String>,
+    pub values: Vec<String>,
+}
+
+impl ParameterizedStatement {
+    fn validate(&self) -> Result<(), String> {
+        if self.values.is_empty() {
+            return Err("A parameterized statement needs at least one parameter.".into());
+        }
+        if self.fragments.len() != self.values.len() + 1 {
+            return Err(format!(
+                "Expected {} SQL fragments around {} parameter(s), got {}.",
+                self.values.len() + 1,
+                self.values.len(),
+                self.fragments.len()
+            ));
+        }
+        Ok(())
+    }
+
+    /// The statement with parameter `position` (1-based) written as `placeholder(position)`.
+    fn sql_with(&self, placeholder: impl Fn(usize) -> String) -> String {
+        let mut sql = self.fragments[0].clone();
+        for (index, fragment) in self.fragments[1..].iter().enumerate() {
+            sql.push_str(&placeholder(index + 1));
+            sql.push_str(fragment);
+        }
+        sql
+    }
+}
+
+/// A value bound as an integer rather than text, so `LIMIT :n` works on the
+/// engines that type parameters by value (MySQL, SQLite). Leading zeros stay
+/// text: `007` is more likely a code than a number.
+fn integer_value(value: &str) -> Option<i64> {
+    let digits = value.strip_prefix('-').unwrap_or(value);
+    let is_plain_integer = !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (digits == "0" || !digits.starts_with('0'));
+    if is_plain_integer {
+        value.parse().ok()
+    } else {
+        None
+    }
+}
+
+/// What a block run sends to the session.
+pub(crate) enum SqlToRun<'a> {
+    /// A whole script, possibly several statements, sent as is.
+    Script(&'a str),
+    /// One statement with bound `:name` parameters.
+    Parameterized(&'a ParameterizedStatement),
+}
+
+/// Execute one statement with `:name` parameters on the project's session.
+/// The values are bound, never spliced into the SQL.
+#[tauri::command]
+pub async fn execute_parameterized_sql(
+    sessions: State<'_, SessionStore>,
+    connection: ConnectionConfig,
+    statement: ParameterizedStatement,
+    max_rows: Option<usize>,
+) -> Result<QueryResult, SqlError> {
+    statement.validate()?;
+    let max_rows = max_rows.unwrap_or(DEFAULT_MAX_ROWS).max(1);
+    let resolve_password = || match &connection {
+        ConnectionConfig::Sqlite { .. } => Ok(None),
+        ConnectionConfig::Postgres(server) | ConnectionConfig::Mysql(server) => {
+            server.resolve_password(None)
+        }
+    };
+    sessions
+        .run(
+            &connection,
+            resolve_password,
+            SqlToRun::Parameterized(&statement),
+            max_rows,
+        )
         .await
 }
 
@@ -424,6 +517,45 @@ fn strip_leading_comments(sql: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rebuilds_a_parameterized_statement_with_engine_placeholders() {
+        let statement = ParameterizedStatement {
+            fragments: vec![
+                "SELECT * FROM t WHERE a = ".into(),
+                " AND b = ".into(),
+                "".into(),
+            ],
+            values: vec!["1".into(), "x".into()],
+        };
+        assert!(statement.validate().is_ok());
+        assert_eq!(
+            statement.sql_with(|position| format!("${position}")),
+            "SELECT * FROM t WHERE a = $1 AND b = $2"
+        );
+        let missing_fragment = ParameterizedStatement {
+            fragments: vec!["SELECT ".into(), "".into()],
+            values: vec!["1".into(), "2".into()],
+        };
+        assert!(missing_fragment.validate().is_err());
+        let no_parameter = ParameterizedStatement {
+            fragments: vec!["SELECT 1".into()],
+            values: vec![],
+        };
+        assert!(no_parameter.validate().is_err());
+    }
+
+    #[test]
+    fn binds_only_plain_integers_as_numbers() {
+        assert_eq!(integer_value("42"), Some(42));
+        assert_eq!(integer_value("-7"), Some(-7));
+        assert_eq!(integer_value("0"), Some(0));
+        assert_eq!(integer_value("007"), None);
+        assert_eq!(integer_value("4.2"), None);
+        assert_eq!(integer_value("-"), None);
+        assert_eq!(integer_value(""), None);
+        assert_eq!(integer_value("99999999999999999999"), None);
+    }
 
     fn index_column(table: &str, index: &str, column: &str) -> IndexColumnRow {
         IndexColumnRow {

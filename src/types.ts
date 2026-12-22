@@ -102,6 +102,8 @@ export interface SqlBlockData {
   baseline?: QueryResult;
   /** Migration blocks: when and where it last ran in full without error. */
   appliedMigration?: MigrationApplication;
+  /** Values typed for the SQL's `:name` parameters (see domain/queryParameters), by name. */
+  parameterValues?: Record<string, string>;
   /** Normalized labels (see domain/blockTags) for the sidebar filter and the palette. */
   tags?: string[];
   resultView?: ResultView;

@@ -19,7 +19,9 @@ use sqlx::Connection;
 use std::sync::{Mutex as SyncMutex, MutexGuard};
 use tokio::sync::Mutex;
 
-use super::{mysql, postgres, sqlite, ConnectionConfig, QueryResult, ServerConnection, SqlError};
+use super::{
+    mysql, postgres, sqlite, ConnectionConfig, QueryResult, ServerConnection, SqlError, SqlToRun,
+};
 
 enum EngineConnection {
     Sqlite(SqliteConnection),
@@ -67,11 +69,30 @@ impl EngineConnection {
         })
     }
 
-    async fn run(&mut self, sql: &str, max_rows: usize) -> Result<QueryResult, sqlx::Error> {
-        match self {
-            Self::Sqlite(connection) => sqlite::run_on(connection, sql, max_rows).await,
-            Self::Postgres(connection) => postgres::run_on(connection, sql, max_rows).await,
-            Self::Mysql(connection) => mysql::run_on(connection, sql, max_rows).await,
+    async fn run(
+        &mut self,
+        work: SqlToRun<'_>,
+        max_rows: usize,
+    ) -> Result<QueryResult, sqlx::Error> {
+        match (self, work) {
+            (Self::Sqlite(connection), SqlToRun::Script(sql)) => {
+                sqlite::run_on(connection, sql, max_rows).await
+            }
+            (Self::Postgres(connection), SqlToRun::Script(sql)) => {
+                postgres::run_on(connection, sql, max_rows).await
+            }
+            (Self::Mysql(connection), SqlToRun::Script(sql)) => {
+                mysql::run_on(connection, sql, max_rows).await
+            }
+            (Self::Sqlite(connection), SqlToRun::Parameterized(statement)) => {
+                sqlite::run_parameterized_on(connection, statement, max_rows).await
+            }
+            (Self::Postgres(connection), SqlToRun::Parameterized(statement)) => {
+                postgres::run_parameterized_on(connection, statement, max_rows).await
+            }
+            (Self::Mysql(connection), SqlToRun::Parameterized(statement)) => {
+                mysql::run_parameterized_on(connection, statement, max_rows).await
+            }
         }
     }
 
@@ -125,13 +146,13 @@ pub struct SessionStore {
 }
 
 impl SessionStore {
-    /// Run `sql` on the session for `config`, opening (or replacing) it first
+    /// Run `work` on the session for `config`, opening (or replacing) it first
     /// if needed. The password is only looked up when a connection is opened.
-    pub async fn run(
+    pub(crate) async fn run(
         &self,
         config: &ConnectionConfig,
         resolve_password: impl FnOnce() -> Result<Option<String>, String>,
-        sql: &str,
+        work: SqlToRun<'_>,
         max_rows: usize,
     ) -> Result<QueryResult, SqlError> {
         let key = session_key(config);
@@ -150,7 +171,7 @@ impl SessionStore {
         }
 
         let session = current.as_mut().expect("a session was just opened");
-        match session.connection.run(sql, max_rows).await {
+        match session.connection.run(work, max_rows).await {
             Ok(result) => Ok(result),
             Err(error) => {
                 if is_connection_lost(&error) {
@@ -297,7 +318,7 @@ mod tests {
             .run(
                 &config,
                 no_password,
-                "CREATE TEMP TABLE scratch (n INTEGER)",
+                SqlToRun::Script("CREATE TEMP TABLE scratch (n INTEGER)"),
                 10,
             )
             .await
@@ -306,7 +327,7 @@ mod tests {
             .run(
                 &config,
                 no_password,
-                "INSERT INTO scratch VALUES (1), (2)",
+                SqlToRun::Script("INSERT INTO scratch VALUES (1), (2)"),
                 10,
             )
             .await
@@ -315,7 +336,7 @@ mod tests {
             .run(
                 &config,
                 no_password,
-                "SELECT COUNT(*) AS n FROM scratch",
+                SqlToRun::Script("SELECT COUNT(*) AS n FROM scratch"),
                 10,
             )
             .await
@@ -324,7 +345,12 @@ mod tests {
 
         sessions.reset().await;
         let error = sessions
-            .run(&config, no_password, "SELECT * FROM scratch", 10)
+            .run(
+                &config,
+                no_password,
+                SqlToRun::Script("SELECT * FROM scratch"),
+                10,
+            )
             .await
             .unwrap_err();
         assert!(
@@ -345,17 +371,22 @@ mod tests {
             .run(
                 &first,
                 no_password,
-                "CREATE TEMP TABLE only_here (n INTEGER)",
+                SqlToRun::Script("CREATE TEMP TABLE only_here (n INTEGER)"),
                 10,
             )
             .await
             .unwrap();
         sessions
-            .run(&second, no_password, "SELECT 1", 10)
+            .run(&second, no_password, SqlToRun::Script("SELECT 1"), 10)
             .await
             .unwrap();
         assert!(sessions
-            .run(&first, no_password, "SELECT * FROM only_here", 10)
+            .run(
+                &first,
+                no_password,
+                SqlToRun::Script("SELECT * FROM only_here"),
+                10
+            )
             .await
             .is_err());
 
@@ -379,13 +410,13 @@ mod tests {
         );
 
         sessions
-            .run(&config, with_password, "SELECT 1", 10)
+            .run(&config, with_password, SqlToRun::Script("SELECT 1"), 10)
             .await
             .unwrap();
         assert_eq!(sessions.is_in_transaction().await, Some(false));
 
         sessions
-            .run(&config, with_password, begin, 10)
+            .run(&config, with_password, SqlToRun::Script(begin), 10)
             .await
             .unwrap();
         assert_eq!(sessions.is_in_transaction().await, Some(true));
@@ -396,7 +427,7 @@ mod tests {
         );
 
         sessions
-            .run(&config, with_password, "ROLLBACK", 10)
+            .run(&config, with_password, SqlToRun::Script("ROLLBACK"), 10)
             .await
             .unwrap();
         assert_eq!(sessions.is_in_transaction().await, Some(false));
@@ -450,7 +481,12 @@ mod tests {
             move || Ok(Some(password))
         };
         sessions
-            .run(&config, with_password.clone(), "SELECT 1", 10)
+            .run(
+                &config,
+                with_password.clone(),
+                SqlToRun::Script("SELECT 1"),
+                10,
+            )
             .await
             .unwrap();
 
@@ -461,7 +497,12 @@ mod tests {
             let long_statement = long_statement.to_owned();
             tokio::spawn(async move {
                 sessions
-                    .run(&config, with_password, &long_statement, 10)
+                    .run(
+                        &config,
+                        with_password,
+                        SqlToRun::Script(&long_statement),
+                        10,
+                    )
                     .await
             })
         };
@@ -479,7 +520,12 @@ mod tests {
         );
 
         let after = sessions
-            .run(&config, || Ok(Some(password.clone())), "SELECT 2", 10)
+            .run(
+                &config,
+                || Ok(Some(password.clone())),
+                SqlToRun::Script("SELECT 2"),
+                10,
+            )
             .await;
         assert!(after.is_ok(), "the session survives a cancel: {after:?}");
         sessions.reset().await;
@@ -544,7 +590,9 @@ mod tests {
             .run(
                 &config,
                 with_password,
-                "DROP TABLE IF EXISTS graft_session; CREATE TABLE graft_session (n int)",
+                SqlToRun::Script(
+                    "DROP TABLE IF EXISTS graft_session; CREATE TABLE graft_session (n int)",
+                ),
                 10,
             )
             .await
@@ -553,20 +601,20 @@ mod tests {
             .run(
                 &config,
                 with_password,
-                "BEGIN; INSERT INTO graft_session VALUES (1)",
+                SqlToRun::Script("BEGIN; INSERT INTO graft_session VALUES (1)"),
                 10,
             )
             .await
             .unwrap();
         sessions
-            .run(&config, with_password, "ROLLBACK", 10)
+            .run(&config, with_password, SqlToRun::Script("ROLLBACK"), 10)
             .await
             .unwrap();
         let counted = sessions
             .run(
                 &config,
                 with_password,
-                "SELECT count(*) FROM graft_session",
+                SqlToRun::Script("SELECT count(*) FROM graft_session"),
                 10,
             )
             .await
@@ -578,7 +626,12 @@ mod tests {
         );
 
         sessions
-            .run(&config, with_password, "DROP TABLE graft_session", 10)
+            .run(
+                &config,
+                with_password,
+                SqlToRun::Script("DROP TABLE graft_session"),
+                10,
+            )
             .await
             .unwrap();
     }

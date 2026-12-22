@@ -48,6 +48,9 @@ import { normalizeResultView, type ChartConfig, type TextRange } from "../../typ
 import { BlockConnectors } from "./BlockConnectors";
 import { RunHistoryModal } from "./RunHistoryModal";
 import { BlockTagsModal } from "./BlockTagsModal";
+import { BlockParameters } from "./BlockParameters";
+import { queryParameterNames } from "../../domain/queryParameters";
+import { expandSnippets } from "../../domain/snippets";
 import { resultExportActions } from "./resultExportActions";
 import {
   BLOCK_TYPES,
@@ -104,6 +107,8 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
     s.edges.some((edge) => edge.target === id && edge.data?.kind === "flow"),
   );
   const actions = useGraftStore.getState;
+  const snippets = useGraftStore((s) => s.snippets);
+  const parameterNames = useMemo(() => queryParameterNames(expandSnippets(data.sql, snippets)), [data.sql, snippets]);
   const { fitView } = useReactFlow();
   const activeTag = useGraftStore(activeBlockTag);
   const currentMigrationTarget = useGraftStore((s) => migrationTarget(s.connection));
@@ -454,6 +459,15 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
             onGoToTable={goToTable}
           />
         </div>
+      )}
+
+      {!isCollapsed && parameterNames.length > 0 && (
+        <BlockParameters
+          blockId={id}
+          names={parameterNames}
+          values={data.parameterValues}
+          onRun={() => runFromEditor()}
+        />
       )}
 
       {!isCollapsed && data.status === "error" && data.error && !isResultSeparate && (

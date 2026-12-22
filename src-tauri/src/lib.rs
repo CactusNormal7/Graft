@@ -70,6 +70,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             db::execute_sql,
+            db::execute_parameterized_sql,
             db::introspect_schema,
             db::test_connection,
             db::reset_session,

@@ -7,10 +7,21 @@ import { invoke } from "@tauri-apps/api/core";
 import type { DbConnection } from "./domain/connections";
 import type { DatabaseIntrospection, QueryResult } from "./types";
 import { withStatementResults, type BackendQueryResult } from "./domain/resultSets";
+import type { ParameterizedStatement } from "./domain/queryParameters";
 
 /** Rejects with a `SqlError` (see `readSqlError`). */
 export const executeSql = async (connection: DbConnection, sql: string, maxRows: number): Promise<QueryResult> =>
   withStatementResults(await invoke<BackendQueryResult>("execute_sql", { connection, sql, maxRows }));
+
+/** One statement with `:name` parameters; the backend binds the values. Rejects like `executeSql`. */
+export const executeParameterizedSql = async (
+  connection: DbConnection,
+  statement: ParameterizedStatement,
+  maxRows: number,
+): Promise<QueryResult> =>
+  withStatementResults(
+    await invoke<BackendQueryResult>("execute_parameterized_sql", { connection, statement, maxRows }),
+  );
 
 /** A failed run: the engine's message and, on PostgreSQL, the 0-based
  *  character position of the problem in the submitted SQL. */

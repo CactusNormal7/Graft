@@ -3,7 +3,8 @@
  * Chains follow flow links (source before target) and stop at the first error,
  * like a migration run would.
  */
-import { cancelQuery, executeSql, readSqlError, transactionState } from "../../database";
+import { cancelQuery, executeParameterizedSql, executeSql, readSqlError, transactionState } from "../../database";
+import { planBlockRun } from "../../domain/queryParameters";
 import { confirmDialog } from "../../native";
 import { findDownstreamBlocks, findUpstreamBlocks, orderForExecution } from "../../domain/links";
 import type { ExecStatus, QueryResult, TextRange } from "../../types";
@@ -206,10 +207,18 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
     const typedSql = typedSqlOf(block, selection);
     const selectionStart = selection?.from ?? 0;
     const sql = expandSnippets(typedSql, get().snippets);
+    const runPlan = planBlockRun(sql, block.data.parameterValues);
+    if (runPlan.kind === "refused") {
+      writeOutcome(get, set, id, { status: "error", result: null, error: runPlan.reason });
+      return false;
+    }
     const ranAt = new Date();
     const schemaBeforeRun = get().dbSchema;
     try {
-      const result = await executeSql(connection, sql, MAX_FETCH_ROWS);
+      const result =
+        runPlan.kind === "parameterized"
+          ? await executeParameterizedSql(connection, runPlan.statement, MAX_FETCH_ROWS)
+          : await executeSql(connection, sql, MAX_FETCH_ROWS);
       writeOutcome(get, set, id, { status: "success", result, error: null });
       recordRun(get, set, id, {
         ranAt: ranAt.toISOString(),
@@ -230,8 +239,9 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
     } catch (rejection) {
       const { message, position } = readSqlError(rejection);
       writeOutcome(get, set, id, { status: "error", result: null, error: message });
-      // Expanded {{snippets}} shift positions: only locate what the user typed.
-      const rangeInRunSql = sql === typedSql ? locateSqlError(sql, message, position) : null;
+      // Expanded {{snippets}} and bound parameters shift positions: only locate what the user typed.
+      const isRunAsTyped = sql === typedSql && runPlan.kind === "script";
+      const rangeInRunSql = isRunAsTyped ? locateSqlError(sql, message, position) : null;
       const errorRange = rangeInRunSql && {
         from: rangeInRunSql.from + selectionStart,
         to: rangeInRunSql.to + selectionStart,

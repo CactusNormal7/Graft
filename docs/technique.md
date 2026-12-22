@@ -32,7 +32,7 @@ pour accepter les autorités de certification du système). Organisation :
   `ConnectionConfig` côté Rust) : `{ engine: "sqlite", path }` ou
   `{ engine: "postgres" | "mysql", host, port, database, user, sslMode,
   credentialId? }` (voir `src/domain/connections.ts`) ;
-- chaque commande (`execute_sql`, `introspect_schema`, `test_connection`) route
+- chaque commande (`execute_sql` / `execute_parameterized_sql`, `introspect_schema`, `test_connection`) route
   vers le module du moteur (`src-tauri/src/db/{sqlite,postgres,mysql}.rs`), qui
   renvoie les mêmes formes (`QueryResult`, `TableInfo`) ;
 - le **SQL généré** par Graft (actions de ligne, INSERT, `SELECT` depuis la
@@ -303,6 +303,7 @@ Graft/
 │   │   ├── unknownTables.ts  # tables nommées par un bloc mais inconnues (soulignées à la frappe)
 │   │   ├── tableHover.ts     # infobulle au survol d'une table (colonnes, types, clés)
 │   │   ├── textReplace.ts    # chercher / remplacer du texte littéral (casse, mots entiers)
+│   │   ├── queryParameters.ts # paramètres :nom : repérage, liaison des valeurs, plan d'exécution d'un bloc
 │   │   ├── sqlStatements.ts  # découpage d'un script en instructions, détection des écritures (garde production)
 │   │   ├── explainPlan.ts    # instruction EXPLAIN par moteur et plan d'exécution remis en arbre
 │   │   ├── blockTags.ts      # tags des blocs : normalisation, saisie, liste du projet, texte de recherche
@@ -370,7 +371,7 @@ Graft/
 │       ├── useCanvasEditShortcuts.ts # hors éditeur : ⌘Z / ⇧⌘Z annuler / rétablir, ⌘C / ⌘X / ⌘V copier / couper / coller des nœuds
 │       ├── canvasKeyTarget.ts # une touche vise-t-elle le canvas (pas un champ, un éditeur, une modale) ?
 │       ├── EmptyCanvas.tsx   # aide sur une page vide : nouveaux blocs, départs depuis la base
-│       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, NoteNode, TableNode, BlockConnectors, RunHistoryModal, BlockTagsModal, blockChrome, useEditableTitle
+│       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, NoteNode, TableNode, BlockConnectors, RunHistoryModal, BlockTagsModal, BlockParameters, blockChrome, useEditableTitle
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
 │       └── results/          # ResultTable, CellValueModal (visionneuse de valeur), RowRecordModal (ligne en fiche), JsonTreeView, ChartView, PlanView/usePlan, useInnerScroll, clipboard
 └── src-tauri/                # backend Rust (Tauri)
@@ -381,7 +382,7 @@ Graft/
         ├── main.rs           # appelle graft_lib::run()
         ├── lib.rs            # Builder Tauri, commandes, garde fermeture/quit si non sauvegardé
         ├── db/
-        │   ├── mod.rs        # ConnectionConfig, commandes execute_sql / introspect_schema / test_connection
+        │   ├── mod.rs        # ConnectionConfig, commandes execute_sql / execute_parameterized_sql / introspect_schema / test_connection
         │   ├── session.rs    # session partagée par les blocs (SET, transactions, tables temporaires) + tests
         │   ├── ssh_tunnel.rs # tunnels SSH par le client OpenSSH du système (ssh -N -L), un par bastion et serveur
         │   ├── test_support.rs # lecture des serveurs de test (GRAFT_TEST_POSTGRES / GRAFT_TEST_MYSQL)
@@ -416,7 +417,15 @@ Graft/
    la série, puis exécutent via `executeBlock` (interne, sans question).
 2. Le store passe le bloc en `running` et appelle la commande Tauri
    `execute_sql` avec `{ connection, sql, maxRows: MAX_FETCH_ROWS }`
-   (`src/database.ts`).
+   (`src/database.ts`). Si le SQL (favoris développés) contient des
+   paramètres `:nom`, `planBlockRun` (`domain/queryParameters.ts`) le découpe
+   autour d'eux et appelle à la place `execute_parameterized_sql` avec
+   `{ fragments, values }` (une valeur par occurrence, prise dans
+   `data.parameterValues`, sauvegardé dans le `.graft`) ; il refuse avant tout
+   appel un bloc de plusieurs instructions ou une valeur vide. Le repérage
+   ignore texte entre quotes, identifiants quotés, commentaires, corps
+   `$tag$…$tag$` et tout `:` précédé d'un caractère d'identifiant ou d'un `:`
+   (`::type`, `arr[1:n]`, `@v := 1`).
 3. Côté Rust, `execute_sql` passe par la **session** du projet (connexion
    ouverte au premier besoin puis réutilisée, voir plus haut). **PostgreSQL /
    MySQL** : à l'ouverture, délai max 10 s avec un message lisible si le serveur
@@ -708,6 +717,7 @@ la base.
 | Commande | Signature | Rôle |
 |----------|-----------|------|
 | `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
+| `execute_parameterized_sql` | `(connection: ConnectionConfig, statement: { fragments: Vec<String>, values: Vec<String> }, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute **une** instruction aux paramètres `:nom` découpée par le front (`fragments.len() == values.len() + 1`, au moins une valeur) ; les valeurs sont liées, jamais insérées dans le SQL (voir Sécurité) |
 | `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines, enums }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`) ; **enums** PostgreSQL (`pg_enum`, valeurs dans l'ordre `enumsortorder`, absent si aucun ; ceux d'extensions exclus). PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
 | `reset_session` | `() -> Result<(), String>` | ferme la session partagée par les blocs (transaction en cours annulée) |
 | `transaction_state` | `() -> Result<Option<bool>, String>` | la session est-elle dans une transaction ? (`None` : le moteur ne sait pas le dire, MySQL) |
@@ -767,6 +777,21 @@ lire ou écrire n'importe quel fichier du disque.
   `load_notebook` ne touchent que des fichiers **`.graft`** (les projets récents
   vivant dans `localStorage`, on ne peut pas exiger un dialogue à chaque
   réouverture). `path_exists` (inutilisée) a été supprimée.
+- **Paramètres liés, jamais concaténés** (`execute_parameterized_sql`) : les
+  valeurs passent toujours par une requête préparée, puis l'instruction les
+  relit sur la session, ce qui garde le format texte des résultats que le
+  décodage de Graft attend (les requêtes préparées sqlx renvoient du binaire
+  en PostgreSQL / MySQL). **PostgreSQL** : `describe` de l'instruction avec
+  `$n` donne le type inféré de chaque paramètre (`format_type(oid)`), chaque
+  valeur est posée par `SELECT set_config('graft.parameter_n', $2, false)`,
+  et l'instruction lit `current_setting('graft.parameter_n')::<type>` via le
+  protocole simple. **MySQL** : l'instruction (avec `?`) et les valeurs vont
+  dans des variables `@graft_*` par des `SET … = ?` préparés, puis
+  `PREPARE graft_statement FROM @graft_statement` et `EXECUTE … USING` :
+  les valeurs se comportent comme des littéraux (pas de conflit de collation
+  avec les colonnes, `LIMIT ?` accepté). **SQLite** : `?N` liés directement
+  (sqlx SQLite décode déjà par type). Un entier simple (`42`, pas `007`) est lié
+  comme nombre sur MySQL / SQLite (`integer_value`).
 - **Limite assumée** : `execute_sql` exécute le SQL de l'utilisateur tel quel —
   c'est la fonction même de l'outil — donc `ATTACH DATABASE` peut toujours créer
   un fichier SQLite où l'on veut. La protection porte sur les commandes

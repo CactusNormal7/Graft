@@ -556,6 +556,24 @@ les pages**. *Whole words only* évite de toucher `users_archive` en renommant
 d'expression régulière). Le remplacement modifie le SQL des blocs, rien n'est
 exécuté.
 
+### Paramètres de requête (`:nom`)
+Écris `:nom` là où une valeur change d'une exécution à l'autre :
+`WHERE customer_id = :customer AND created_at > :since`. Sous l'éditeur, le bloc
+affiche une case par paramètre ; tape les valeurs puis exécute (▷, ⌘↵ ou
+Entrée dans une case). Les valeurs sont **liées par la base**, jamais
+recopiées dans le SQL : un texte comme `x' OR '1'='1` reste une simple valeur.
+Elles sont gardées dans le projet avec le bloc. Un même nom utilisé deux fois
+prend la même valeur ; `::date` (cast PostgreSQL), le texte entre quotes et les
+commentaires ne sont pas pris pour des paramètres.
+
+- Un bloc avec paramètres ne contient **qu'une instruction** (sinon Graft
+  demande de le découper) ; une case vide bloque l'exécution avec un message.
+- **PostgreSQL** convertit chaque valeur dans le type attendu à cet endroit
+  (`id = :id` lit un entier, `born > :since` une date) ; une valeur invalide
+  donne l'erreur de la base. **MySQL** et **SQLite** reçoivent les entiers comme
+  nombres et le reste comme texte ; `LIMIT :n` marche partout.
+- Pas de valeur `NULL` pour l'instant : une case contient toujours du texte.
+
 ### Blocs favoris & sous-requêtes (`{{nom}}`)
 - **Enregistrer un favori** : menu ⋯ (ou clic droit) d'un bloc → **« Save as favorite… »**,
   puis choisis un nom. Les favoris sont listés dans la sidebar et enregistrés
