@@ -151,13 +151,14 @@ const HTML_REPORT_STYLE = [
   "h1{margin:0 0 4px}h2{margin:0 0 2px;font-size:17px}",
   ".meta{color:#6b7280;margin:0 0 12px}",
   ".type{background:#eef2ff;color:#4338ca;border-radius:999px;padding:1px 8px;font-size:12px}",
-  "section{border:1px solid #e5e7eb;border-radius:14px;padding:16px 18px;margin:16px 0;break-inside:avoid}",
+  "section{border:1px solid #e5e7eb;border-radius:14px;padding:16px 18px;margin:16px 0}",
   ".note{background:#fffbeb;border-radius:14px;padding:12px 16px;margin:16px 0;white-space:pre-wrap}",
   "pre{background:#f6f8fa;border-radius:10px;padding:12px;overflow:auto;margin:0 0 12px}",
   "code,td{font:12.5px/1.45 ui-monospace,'JetBrains Mono',monospace}",
   "table{border-collapse:collapse;width:100%;font-size:12.5px}",
   "th,td{border-bottom:1px solid #eef0f2;padding:4px 8px;text-align:left;vertical-align:top;white-space:pre-wrap}",
   "th{background:#f9fafb;font-weight:600}",
+  "pre,tr{break-inside:avoid}thead{display:table-header-group}",
   ".null{color:#9ca3af;font-style:italic}",
 ].join("\n");
 
