@@ -703,6 +703,14 @@ pnpm tauri build
 Génère l'exécutable/installeur dans `src-tauri/target/release/` (et le bundle
 `.app`/`.dmg` sur macOS).
 
+Sans Mac ni PC Windows sous la main, GitHub construit les installeurs : pousse
+un tag (`git tag v0.2.0 && git push origin v0.2.0`) ou lance le workflow
+**Release** depuis l'onglet *Actions* du dépôt. Les fichiers `.dmg` (Apple
+silicon et Intel) et `.msi` / `.exe` (Windows) arrivent dans une release en
+brouillon, à publier à la main. Ils ne sont pas encore signés : au premier
+lancement, macOS demande d'ouvrir l'app par clic droit → *Ouvrir*, et Windows
+affiche *SmartScreen* → *Informations complémentaires* → *Exécuter quand même*.
+
 ## 6. Limites actuelles (v0.1)
 
 - Le serveur de langage sert l'autocomplétion seulement : son analyseur

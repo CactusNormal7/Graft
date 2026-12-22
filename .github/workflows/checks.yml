@@ -1,0 +1,78 @@
+# Runs on every pull request and on main: the checks a change must pass
+# before it is merged (type check, tests, build, Rust lints and tests,
+# including the PostgreSQL / MariaDB integration tests on real servers).
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: graft
+          POSTGRES_DB: graft_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: graft
+          MARIADB_DATABASE: graft_test
+          MARIADB_USER: graft
+          MARIADB_PASSWORD: graft
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Test credentials of the throwaway service containers above, not secrets.
+      GRAFT_TEST_POSTGRES: localhost:5432:graft_test:postgres:graft
+      GRAFT_TEST_MYSQL: 127.0.0.1:3306:graft_test:graft:graft
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the system libraries Tauri links against
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libsoup-3.0-dev libdbus-1-dev patchelf
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install pnpm
+        run: npm install --global pnpm@10
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        run: pnpm exec tsc --noEmit
+      - name: Frontend tests
+        run: pnpm test
+      # Also produces dist/, which the Tauri build script requires.
+      - name: Frontend build
+        run: pnpm build
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Rust lints
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Rust tests (with PostgreSQL and MariaDB)
+        working-directory: src-tauri
+        run: cargo test
