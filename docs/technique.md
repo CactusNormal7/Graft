@@ -1401,6 +1401,21 @@ Un nœud `group` (`GroupNode.tsx`, data `GroupBlockData { title, color }`) est u
   Windows.
 - **Linux** : hors périmètre de distribution ; utilisable pour du dev.
 
+**Intégration continue (`.github/workflows/`)** :
+- `checks.yml`, à chaque PR et sur `main` (Ubuntu) : `tsc --noEmit`,
+  `pnpm test`, `pnpm build` (qui produit aussi `dist/`, exigé par le build
+  Tauri), `cargo clippy --all-targets -D warnings`, puis `cargo test` avec
+  des conteneurs **PostgreSQL 16** et **MariaDB 10.11** : les tests
+  d'intégration tournent donc toujours en CI (identifiants des conteneurs
+  jetables dans le workflow, pas des secrets). Une PR se fusionne quand ce
+  workflow est vert.
+- `release.yml`, sur un tag `v*` (ou à la main depuis l'onglet *Actions*) :
+  `tauri-apps/tauri-action` construit l'installeur **macOS Apple silicon**,
+  **macOS Intel** et **Windows** sur leurs runners natifs et les joint à une
+  release GitHub en **brouillon** (`v<version de tauri.conf.json>`), à relire
+  puis publier à la main. Pas encore de signature de code : macOS et Windows
+  avertissent au premier lancement.
+
 ```bash
 pnpm install        # deps frontend
 pnpm tauri dev      # lance l'app desktop (Vite + compile Rust + ouvre la fenêtre)
