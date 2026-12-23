@@ -1219,3 +1219,44 @@ describe("query parameters", () => {
     expect(executedSql).toEqual([]);
   });
 });
+
+describe("project file changed outside Graft", () => {
+  const changeOnDisk = (name: string) => writeProject("/p/a.graft", name);
+
+  it("ignores Graft's own saves", async () => {
+    store.getState().addBlock("query");
+    await store.getState().saveProject();
+    expect(await store.getState().checkProjectFileOnDisk()).toBe(false);
+  });
+
+  it("reloads the file without asking when nothing is unsaved", async () => {
+    changeOnDisk("pulled");
+    expect(await store.getState().checkProjectFileOnDisk()).toBe(true);
+    expect(store.getState().projectName).toBe("pulled");
+    expect(confirmDialog).not.toHaveBeenCalled();
+    expect(unsaved()).toBe(false);
+  });
+
+  it("asks before dropping unsaved changes, and keeps them when refused", async () => {
+    store.getState().addBlock("query");
+    changeOnDisk("pulled");
+    confirmDialog.mockResolvedValueOnce(false);
+    expect(await store.getState().checkProjectFileOnDisk()).toBe(false);
+    expect(store.getState().nodes).toHaveLength(1);
+
+    // Kept on purpose: the next save writes the open version without asking again.
+    await store.getState().saveProject();
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(files.get("/p/a.graft")!).name).toBe("a");
+  });
+
+  it("checks before saving, so a save never overwrites an outside change unseen", async () => {
+    store.getState().addBlock("query");
+    changeOnDisk("pulled");
+    confirmDialog.mockResolvedValueOnce(true);
+    await store.getState().saveProject();
+    expect(store.getState().projectName).toBe("pulled");
+    expect(store.getState().nodes).toHaveLength(0);
+    expect(JSON.parse(files.get("/p/a.graft")!).name).toBe("pulled");
+  });
+});

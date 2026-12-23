@@ -16,7 +16,7 @@ import {
   type DbConnection,
   type ServerConnection,
 } from "../../domain/connections";
-import { pickProjectFile, pickSqliteFile } from "../../native";
+import { confirmDialog, pickProjectFile, pickSqliteFile } from "../../native";
 import type { DbSchema, EnumInfo, NotebookFile, RecentProject, RoutineInfo } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
 import { createId, type Page } from "../canvasModel";
@@ -32,10 +32,12 @@ import {
   type SavedConnection,
 } from "../savedConnections";
 import { buildSampleCanvas } from "../sampleCanvas";
+import { forgetProjectFileContents, readOutsideChange, rememberProjectFileContents } from "../projectFileSync";
 import { describeSchemaChanges, diffSchemas, hasSchemaChanges, summarizeSchemaChanges } from "../../domain/schemaChanges";
 import { compareSchemas } from "../../domain/schemaCompare";
 import {
   confirmDiscardChanges,
+  hasUnsavedChanges,
   markProjectSaved,
   stopTrackingProject,
 } from "../unsavedChanges";
@@ -114,6 +116,10 @@ export interface ProjectSlice {
    *  `reportChangesSince`, a toast tells what changed since that schema. */
   refreshSchema: (options?: { mayCreateDatabase?: boolean; reportChangesSince?: DbSchema }) => Promise<void>;
   saveProject: () => Promise<void>;
+  /** When the project file changed outside Graft (git pull, another editor):
+   *  reload it, after asking when that would lose unsaved changes.
+   *  Resolves to whether the project was reloaded. */
+  checkProjectFileOnDisk: () => Promise<boolean>;
   /** Compare this database's schema with `other`'s (same engine), named
    *  `otherLabel`: a note with the differences, or a toast when there are
    *  none. Resolves to the note's id, or null. */
@@ -171,10 +177,19 @@ async function closeDatabaseSession(state: GraftState) {
 }
 
 async function writeProjectFile(state: GraftState, projectPath: string) {
-  await invoke("save_notebook", {
-    path: projectPath,
-    contents: JSON.stringify(serializeProject(snapshotProject(state)), null, 2),
-  });
+  const contents = JSON.stringify(serializeProject(snapshotProject(state)), null, 2);
+  await invoke("save_notebook", { path: projectPath, contents });
+  rememberProjectFileContents(contents);
+}
+
+/** Ask whether to reload a project file changed outside Graft, losing unsaved changes. */
+function confirmReloadOverUnsavedChanges(state: GraftState): Promise<boolean> {
+  const name = state.projectName ?? "The project";
+  return confirmDialog(
+    "Project changed on disk",
+    `"${name}" was changed outside Graft (a git pull, another editor). Reload it and lose your unsaved changes?`,
+    "Reload",
+  );
 }
 
 /** Tell what a run changed in the database structure, if anything. */
@@ -196,6 +211,35 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
         connectionLabel: describeConnection(connection),
       }),
     });
+  };
+
+  let isCheckingProjectFile = false;
+
+  /** Put the project read from `contents` on screen, on `preferredPageId`
+   *  when it still exists. Throws when the file cannot be read as a project. */
+  const showProject = (projectPath: string, contents: string, preferredPageId?: string) => {
+    const project = deserializeProject(JSON.parse(contents) as NotebookFile);
+    const activePage = project.pages.find((page) => page.id === preferredPageId) ?? project.pages[0];
+    set({
+      ...EMPTY_PROJECT,
+      view: "canvas",
+      projectName: project.name,
+      projectPath,
+      connection: project.connection,
+      // The cached structure is usable right away; refreshSchema() then
+      // reconciles it with the database as it is now.
+      dbSchema: project.dbSchema,
+      schema: flattenSchema(project.dbSchema),
+      dbStatus: project.connection ? "ok" : "none",
+      snippets: project.snippets,
+      pages: project.pages,
+      activePageId: activePage.id,
+      nodes: activePage.nodes,
+      edges: activePage.edges,
+    });
+    rememberProjectFileContents(contents);
+    markProjectSaved(get());
+    set({ isDirty: false });
   };
 
   return {
@@ -259,38 +303,41 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     openProjectByPath: async (projectPath) => {
       if (!(await confirmDiscardChanges(get()))) return;
       await closeDatabaseSession(get());
-      let project;
+      let contents;
       try {
-        const contents = await invoke<string>("load_notebook", { path: projectPath });
-        project = deserializeProject(JSON.parse(contents) as NotebookFile);
+        contents = await invoke<string>("load_notebook", { path: projectPath });
+        showProject(projectPath, contents);
       } catch (error) {
         set({ recentProjects: withoutRecentProject(get().recentProjects, projectPath) });
         get().notify("error", "Could not open the project.", String(error));
         return;
       }
-
-      const activePage = project.pages[0];
-      set({
-        ...EMPTY_PROJECT,
-        view: "canvas",
-        projectName: project.name,
-        projectPath,
-        connection: project.connection,
-        // The cached structure is usable right away; refreshSchema() then
-        // reconciles it with the database as it is now.
-        dbSchema: project.dbSchema,
-        schema: flattenSchema(project.dbSchema),
-        dbStatus: project.connection ? "ok" : "none",
-        snippets: project.snippets,
-        pages: project.pages,
-        activePageId: activePage.id,
-        nodes: activePage.nodes,
-        edges: activePage.edges,
-      });
-      markProjectSaved(get());
-      set({ isDirty: false });
       rememberCurrentProject();
       void get().refreshSchema();
+    },
+
+    checkProjectFileOnDisk: async () => {
+      const { projectPath } = get();
+      if (!projectPath || isCheckingProjectFile) return false;
+      isCheckingProjectFile = true;
+      try {
+        const changedContents = await readOutsideChange(projectPath);
+        if (changedContents === null) return false;
+        if (hasUnsavedChanges(get()) && !(await confirmReloadOverUnsavedChanges(get()))) {
+          // Keeping the open version: the next save replaces the outside one, as chosen.
+          rememberProjectFileContents(changedContents);
+          return false;
+        }
+        showProject(projectPath, changedContents, get().activePageId);
+        get().notify("info", `Reloaded "${get().projectName}": the file changed outside Graft.`);
+        void get().refreshSchema();
+        return true;
+      } catch (error) {
+        get().notify("error", "Could not reload the project changed on disk.", String(error));
+        return false;
+      } finally {
+        isCheckingProjectFile = false;
+      }
     },
 
     openProjectFromDialog: async () => {
@@ -302,6 +349,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       if (!(await confirmDiscardChanges(get()))) return;
       await closeDatabaseSession(get());
       stopTrackingProject();
+      forgetProjectFileContents();
       const emptyPage = singlePage({ nodes: [], edges: [] });
       set({
         ...EMPTY_PROJECT,
@@ -420,6 +468,8 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     saveProject: async () => {
       const { projectPath } = get();
       if (!projectPath) return;
+      // Never write over an outside change unseen: this asks first, or reloads.
+      if (await get().checkProjectFileOnDisk()) return;
       try {
         await writeProjectFile(get(), projectPath);
       } catch (error) {
