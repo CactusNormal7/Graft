@@ -126,6 +126,14 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
   confirmation. La **sauvegarde automatique** (active par défaut) enregistre
   le projet une seconde et demie après la dernière modification ; palette ⌘K →
   *Turn auto-save off* pour la couper.
+- **Fichier modifié hors de Graft** (un `git pull`, un autre éditeur) : quand la
+  fenêtre revient au premier plan, et avant chaque sauvegarde, Graft compare le
+  `.graft` sur le disque à celui qu'il a écrit. S'il a changé et que rien n'est
+  en attente, le projet est **rechargé** (sur la même page) avec une
+  notification. S'il reste des modifications non sauvegardées, Graft demande :
+  *Reload* les abandonne, sinon ta version est gardée et la prochaine
+  sauvegarde remplacera celle du disque. Une sauvegarde n'écrase donc jamais
+  sans prévenir un changement venu d'ailleurs.
 
 ### Les blocs SQL
 1. **Créer un bloc** : **+ Block** dans la barre (choix du type), **double-clic

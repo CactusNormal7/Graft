@@ -326,6 +326,8 @@ Graft/
 │   │   ├── notebookFormat.ts # (dé)sérialisation du `.graft`, migration des anciennes versions
 │   │   ├── projectSnapshot.ts# vues en lecture seule partagées (pages à jour, instantané du projet)
 │   │   ├── unsavedChanges.ts # empreinte « dirty », confirmation avant abandon
+│   │   ├── projectFileSync.ts # dernier contenu connu du .graft, détection d'un changement extérieur
+│   │   ├── useProjectFileWatch.ts # vérifie le .graft quand la fenêtre revient au premier plan
 │   │   ├── recentProjects.ts # projets récents (localStorage)
 │   │   ├── savedConnections.ts # connexions serveur réutilisables entre projets (localStorage)
 │   │   ├── sampleCanvas.ts   # canvas d'exemple proposé à la création (schéma → seed → rapport)
@@ -540,6 +542,19 @@ oui.
   un `subscribe` de `useGraftStore.ts` lance `saveProject` 1,5 s après que
   `isDirty` passe à vrai, délai relancé à chaque changement de `nodes`, si bien
   qu'un glisser ne déclenche qu'une écriture à la fin. Bascule dans la palette.
+- **Changement du fichier hors de Graft** (`store/projectFileSync.ts`) : le
+  texte exact du `.graft` lu ou écrit en dernier est gardé
+  (`rememberProjectFileContents`, appelé par `writeProjectFile` et
+  `showProject`). `checkProjectFileOnDisk` relit le fichier et compare : égal,
+  rien ; différent et projet propre, rechargement (`showProject`, page active
+  gardée si elle existe encore, session de base conservée) + notification ;
+  différent avec des modifications, `confirmDialog` — *Reload* recharge, sinon
+  le texte du disque devient la référence pour ne pas redemander, et la
+  prochaine sauvegarde l'écrase. Déclenché par l'événement `focus` de la
+  fenêtre (`useProjectFileWatch`, monté dans l'espace projet) et au début de
+  `saveProject` (qui n'écrit pas si le projet vient d'être rechargé). Comparer
+  le contenu plutôt qu'une date évite toute fausse alerte après nos propres
+  écritures. C'est l'étape (a) de la synchronisation prévue avec un serveur MCP.
 
 ### Projets récents
 Liste persistée dans **`localStorage`** (`graft.recentProjects`, max 12) :
@@ -1494,7 +1509,8 @@ Rien n'est implémenté à ce stade ; cette section fixe la direction.
 **Synchronisation avec l'app ouverte.** Si le serveur MCP modifie un `.graft`
 pendant que l'app l'affiche, les deux versions divergent (aujourd'hui la
 sauvegarde de l'app écraserait les changements de Claude). Étapes :
-(a) l'app **surveille** le fichier ouvert et propose de recharger / fusionne ;
+(a) l'app **surveille** le fichier ouvert et propose de recharger (fait :
+voir *Changement du fichier hors de Graft*) ;
 (b) plus tard, un **pont local** (socket localhost authentifié par jeton, exposé
 par l'app Tauri) auquel le serveur MCP parle quand l'app est ouverte, pour que
 les blocs créés par Claude apparaissent **en direct** sur le canvas.
