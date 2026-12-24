@@ -1,3 +1,6 @@
+import { useShallow } from "zustand/react/shallow";
+import { findDatabaseName } from "../domain/projectDatabases";
+import { activeConnection } from "../store/projectSnapshot";
 import { useGraftStore } from "../store/useGraftStore";
 import { ENGINE_LABEL, describeConnection, isServerConnection } from "../domain/connections";
 import { findSavedConnection } from "../store/savedConnections";
@@ -23,9 +26,14 @@ const COMPLETION_STATUS: Record<LanguageServerStatus, { label: string; title: st
   },
 };
 
-/** Bottom bar: connection state, an open transaction, and page counts. */
+/** Bottom bar: the explored database's state, open transactions, and page counts. */
 export function StatusBar() {
-  const connection = useGraftStore((s) => s.connection);
+  const connection = useGraftStore(activeConnection);
+  const hasSeveralDatabases = useGraftStore((s) => s.addedDatabases.length > 0);
+  const exploredName = useGraftStore((s) => findDatabaseName(s.addedDatabases, s.activeDatabaseId));
+  const transactionDatabaseNames = useGraftStore(
+    useShallow((s) => s.openTransactionDatabaseIds.map((id) => findDatabaseName(s.addedDatabases, id) ?? "?")),
+  );
   const dbStatus = useGraftStore((s) => s.dbStatus);
   const nodes = useGraftStore((s) => s.nodes);
   const links = useGraftStore((s) => s.edges);
@@ -47,6 +55,7 @@ export function StatusBar() {
       <span>{STATUS_TEXT[dbStatus]}</span>
       {connection && (
         <span className="text-muted">
+          {hasSeveralDatabases && <strong className="statusbar__connection-name">{exploredName}</strong>}
           {savedConnection?.name && <strong className="statusbar__connection-name">{savedConnection.name}</strong>}
           {describeConnection(connection)} · {ENGINE_LABEL[connection.engine]}
         </span>
@@ -60,6 +69,7 @@ export function StatusBar() {
         <span className="statusbar__transaction" title="A block began a transaction: its changes are not saved yet">
           <span className="status-dot status-dot--transaction" />
           Transaction open
+          {hasSeveralDatabases && transactionDatabaseNames.length > 0 && ` on ${transactionDatabaseNames.join(", ")}`}
           <button
             className="statusbar__action"
             disabled={isRunningBatch}

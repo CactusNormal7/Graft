@@ -30,7 +30,14 @@ import {
   Gauge,
 } from "lucide-react";
 import { useGraftStore, type SqlNode } from "../../store/useGraftStore";
-import { pagesWithActiveCommitted, sqlDialectOf } from "../../store/projectSnapshot";
+import {
+  connectionOfBlock,
+  dialectOfBlock,
+  isOnActiveDatabase,
+  pagesWithActiveCommitted,
+} from "../../store/projectSnapshot";
+import { BlockDatabaseChip } from "./BlockDatabaseChip";
+import type { DbSchema, EnumInfo } from "../../types";
 import { isInMultiSelection, isSqlNode } from "../../store/canvasModel";
 import { collectTags } from "../../domain/blockTags";
 import { activeBlockTag } from "../../store/activeBlockTag";
@@ -80,6 +87,10 @@ function secondsLabel(seconds: number): string {
   return seconds < SECONDS_PER_MINUTE ? `${seconds} s` : `${seconds / SECONDS_PER_MINUTE} min`;
 }
 
+const NO_SCHEMA: Record<string, string[]> = {};
+const NO_TABLES: DbSchema = [];
+const NO_ENUMS: EnumInfo[] = [];
+
 type MenuAnchor = { x: number; y: number; kind: "block" | "type" };
 
 function anchorBelow(event: React.MouseEvent): { x: number; y: number } {
@@ -89,15 +100,17 @@ function anchorBelow(event: React.MouseEvent): { x: number; y: number } {
 
 /** A SQL block: header (type, title, status, run), editor, and inline result. */
 export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
-  const schema = useGraftStore((s) => s.schema);
-  const schemaTables = useGraftStore((s) => s.dbSchema);
-  const enumTypes = useGraftStore((s) => s.dbEnums);
-  const knownTablesText = useGraftStore(knownTablesKey);
+  // The explorer's structure only describes the database it shows: on another one, it would mislead.
+  const isOnExploredDatabase = useGraftStore((s) => isOnActiveDatabase(s, data));
+  const schema = useGraftStore((s) => (isOnExploredDatabase ? s.schema : NO_SCHEMA));
+  const schemaTables = useGraftStore((s) => (isOnExploredDatabase ? s.dbSchema : NO_TABLES));
+  const enumTypes = useGraftStore((s) => (isOnExploredDatabase ? s.dbEnums : NO_ENUMS));
+  const knownTablesText = useGraftStore((s) => (isOnExploredDatabase ? knownTablesKey(s) : ""));
   const knownTables = useMemo(
     () => new Set(knownTablesText === "" ? [] : knownTablesText.split("\n")),
     [knownTablesText],
   );
-  const engine = useGraftStore(sqlDialectOf);
+  const engine = useGraftStore((s) => dialectOfBlock(s, data));
   const isRunningBatch = useGraftStore((s) => s.isRunningBatch);
   const autoRefreshSeconds = useGraftStore((s) => s.autoRefreshSeconds[id]);
   const hasLinksAfter = useGraftStore((s) =>
@@ -111,7 +124,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const parameterNames = useMemo(() => queryParameterNames(expandSnippets(data.sql, snippets)), [data.sql, snippets]);
   const { fitView } = useReactFlow();
   const activeTag = useGraftStore(activeBlockTag);
-  const currentMigrationTarget = useGraftStore((s) => migrationTarget(s.connection));
+  const currentMigrationTarget = useGraftStore((s) => migrationTarget(connectionOfBlock(s, data)));
   const isFilteredOut = activeTag !== null && !data.tags?.includes(activeTag);
 
   const goToTable = (tableName: string) => {
@@ -135,7 +148,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const isResultSeparate = data.emitToBlock === true;
   const isBusy = data.status === "running" || data.status === "queued";
   const resultView = normalizeResultView(data.resultView);
-  const hasPlan = usePlan(data.result) !== null;
+  const hasPlan = usePlan(data.result, data.databaseId) !== null;
   const hasInlineResult = !isResultSeparate && data.status === "success" && data.result !== null;
   const hasResultRows = (data.result?.rows.length ?? 0) > 0 || data.linkedResultId != null;
 
@@ -372,6 +385,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
             {data.title}
           </span>
         )}
+        <BlockDatabaseChip blockId={id} databaseId={data.databaseId} />
         {isMigration && <MigrationStateChip state={appliedState} application={data.appliedMigration} />}
         <StatusPill status={data.status} />
         {autoRefreshSeconds !== undefined && (
@@ -495,6 +509,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
                 chartConfig={data.chartConfig}
                 onChartConfigChange={handleChartConfig}
                 baseline={data.baseline}
+                databaseId={data.databaseId}
               />
             </div>
           )}

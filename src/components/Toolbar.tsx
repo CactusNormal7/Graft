@@ -25,11 +25,13 @@ import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
 import { useNewBlockPosition } from "../canvas/useNewBlockPosition";
 import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 import { shortcutLabel } from "./shortcuts";
+import { activeConnection } from "../store/projectSnapshot";
 
 const ICON_SIZE = 15;
 
 function DatabaseChip() {
-  const connection = useGraftStore((s) => s.connection);
+  // The pill tells the state of the database the explorer shows.
+  const connection = useGraftStore(activeConnection);
   const dbStatus = useGraftStore((s) => s.dbStatus);
   const openSettings = () => useGraftStore.getState().setProjectSettingsOpen(true);
   const isProblem = dbStatus === "missing" || dbStatus === "error";

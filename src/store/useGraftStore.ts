@@ -8,6 +8,7 @@ import type { GraftState } from "./graftState";
 import { createAutoRefreshSlice } from "./slices/autoRefreshSlice";
 import { createBlocksSlice } from "./slices/blocksSlice";
 import { createDataTransferSlice } from "./slices/dataTransferSlice";
+import { createDatabasesSlice } from "./slices/databasesSlice";
 import { createExecutionSlice } from "./slices/executionSlice";
 import { createHistorySlice } from "./slices/historySlice";
 import { createLinksSlice } from "./slices/linksSlice";
@@ -22,6 +23,7 @@ export type { AnyNode, GroupNode, LinkEdge, NoteNode, Page, ResultNode, SqlNode,
 export { hasUnsavedChanges } from "./unsavedChanges";
 
 export const useGraftStore = create<GraftState>()((...storeApi) => ({
+  ...createDatabasesSlice(...storeApi),
   ...createProjectSlice(...storeApi),
   ...createPagesSlice(...storeApi),
   ...createBlocksSlice(...storeApi),
@@ -57,7 +59,8 @@ useGraftStore.subscribe((state, previous) => {
     state.pages !== previous.pages ||
     state.snippets !== previous.snippets ||
     state.projectName !== previous.projectName ||
-    state.connection !== previous.connection;
+    state.connection !== previous.connection ||
+    state.addedDatabases !== previous.addedDatabases;
   if (!hasContentChanged || !isProjectTracked()) return;
   if (pendingDirtyCheck) clearTimeout(pendingDirtyCheck);
   pendingDirtyCheck = setTimeout(() => {

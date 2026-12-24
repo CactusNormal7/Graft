@@ -20,9 +20,9 @@ import { recordApplication } from "../../domain/migrationStatus";
 import type { MigrationSource } from "../../domain/migrationFiles";
 import { migrationRollback } from "../../domain/migrationRollback";
 import { showStatementResult } from "../../domain/resultSets";
-import { migrationTarget } from "../pendingMigrations";
+import { migrationTargetOfBlock } from "../pendingMigrations";
 import { ENGINE_LABEL } from "../../domain/connections";
-import { sqlDialectOf } from "../projectSnapshot";
+import { activeConnection, dialectOfBlock, sqlDialectOf } from "../projectSnapshot";
 import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
 import type { SliceCreator } from "../graftState";
 import {
@@ -57,6 +57,9 @@ import {
 
 type Position = { x: number; y: number };
 
+/** What a new SQL block starts with. */
+type NewBlockFields = Pick<SqlBlockData, "title" | "blockType" | "sql" | "databaseId">;
+
 export interface BlocksSlice {
   /** Nodes of the active page (see `pagesSlice`). */
   nodes: AnyNode[];
@@ -67,7 +70,8 @@ export interface BlocksSlice {
   /** Add a SQL block at `position` (or the next free grid spot); returns its id. */
   addBlock: (blockType: BlockType, position?: Position) => string;
   /** Add a block with prepared SQL (generated scripts, snippets…); returns its id. */
-  openSqlBlock: (fields: Pick<SqlBlockData, "title" | "blockType" | "sql">, position?: Position) => string;
+  /** A new block, on the explored database unless `fields` names one (`databaseId`, undefined: the main one). */
+  openSqlBlock: (fields: NewBlockFields, position?: Position) => string;
   /** `SELECT * FROM table LIMIT 100`, run immediately. */
   addSelectBlock: (table: string) => void;
   /** A SELECT, INSERT, UPDATE, DELETE or CREATE TABLE template for a schema
@@ -264,11 +268,15 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       },
     };
     const blocks: SqlNode[] = blockFields.map((fields, index) => ({
-      ...createSqlNode(zoneGridOffset(index, columns), fields),
+      ...createSqlNode(zoneGridOffset(index, columns), onActiveDatabase(fields)),
       parentId: zone.id,
     }));
     return { zone, blocks };
   };
+
+  /** New blocks run on the database the explorer shows, unless told otherwise. */
+  const onActiveDatabase = (fields: NewBlockFields): NewBlockFields =>
+    "databaseId" in fields ? fields : { ...fields, databaseId: get().activeDatabaseId ?? undefined };
 
   const addSqlNode = (node: SqlNode) => {
     set({ nodes: [...get().nodes, node], focusedBlockId: node.id });
@@ -288,15 +296,19 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
     addBlock: (blockType, position) => {
       const blockCount = get().nodes.filter(isSqlNode).length;
       return addSqlNode(
-        createSqlNode(placeNewNode(position, BLOCK_SIZE), {
-          title: `${capitalize(blockType)} ${blockCount + 1}`,
-          blockType,
-          sql: DEFAULT_SQL[blockType],
-        }),
+        createSqlNode(
+          placeNewNode(position, BLOCK_SIZE),
+          onActiveDatabase({
+            title: `${capitalize(blockType)} ${blockCount + 1}`,
+            blockType,
+            sql: DEFAULT_SQL[blockType],
+          }),
+        ),
       );
     },
 
-    openSqlBlock: (fields, position) => addSqlNode(createSqlNode(placeNewNode(position, BLOCK_SIZE), fields)),
+    openSqlBlock: (fields, position) =>
+      addSqlNode(createSqlNode(placeNewNode(position, BLOCK_SIZE), onActiveDatabase(fields))),
 
     addSelectBlock: (table) => {
       const id = get().openSqlBlock({
@@ -333,7 +345,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const block = get().nodes.find((node) => node.id === id);
       if (!block || !isSqlNode(block)) return;
       try {
-        const formatted = formatSqlText(block.data.sql, sqlDialectOf(get()));
+        const formatted = formatSqlText(block.data.sql, dialectOfBlock(get(), block.data));
         if (formatted === block.data.sql) return;
         // Through the editor, so Undo brings the original back; the editor reports the change.
         const isInEditor = replaceInEditor(id, formatted);
@@ -354,7 +366,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const block = get().nodes.find((node) => node.id === id);
       if (!block || !isSqlNode(block)) return;
       const appliedMigration = isApplied
-        ? recordApplication(block.data.sql, migrationTarget(get().connection), new Date())
+        ? recordApplication(block.data.sql, migrationTargetOfBlock(get(), block), new Date())
         : undefined;
       set({ nodes: patchNodeData(get().nodes, id, { appliedMigration }) });
     },
@@ -431,7 +443,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const nodes = get().nodes;
       const source = nodes.find((node) => node.id === id);
       if (!source || !isSqlNode(source)) return null;
-      const rollback = migrationRollback(source.data.title, source.data.sql, sqlDialectOf(get()));
+      const rollback = migrationRollback(source.data.title, source.data.sql, dialectOfBlock(get(), source.data));
       if (rollback.reversedCount === 0) {
         get().notify(
           "info",
@@ -443,7 +455,12 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const sourcePosition = absolutePosition(source, nodes);
       const besideSource = { x: sourcePosition.x + nodeSize(source).width + SIDE_BLOCK_GAP, y: sourcePosition.y };
       return get().openSqlBlock(
-        { title: `Rollback · ${source.data.title}`, blockType: "script", sql: rollback.sql },
+        {
+          title: `Rollback · ${source.data.title}`,
+          blockType: "script",
+          sql: rollback.sql,
+          databaseId: source.data.databaseId,
+        },
         findClearSpot(besideSource, BLOCK_SIZE, nodes),
       );
     },
@@ -452,7 +469,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const nodes = get().nodes;
       const source = nodes.find((node) => node.id === id);
       if (!source || !isSqlNode(source)) return null;
-      const dialect = sqlDialectOf(get());
+      const dialect = dialectOfBlock(get(), source.data);
       const refusal = isAnalyzed ? explainAnalyzeRefusal(source.data.sql, dialect) : null;
       if (refusal) {
         get().notify("info", "Can't measure this plan.", refusal);
@@ -465,6 +482,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
           title: `${isAnalyzed ? "Measured plan" : "Plan"} · ${source.data.title}`,
           blockType: "query",
           sql: explainStatement(source.data.sql, dialect, isAnalyzed),
+          databaseId: source.data.databaseId,
         },
         findClearSpot(besideSource, PLAN_BLOCK_SIZE, nodes),
       );
@@ -489,7 +507,12 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         const below = { x: block.position.x, y: block.position.y + (index + 1) * (height + SPLIT_BLOCK_GAP) };
         // Inside a zone, positions are relative to it: stacking is all that fits.
         const position = block.parentId ? below : findClearSpot(below, BLOCK_SIZE, [...get().nodes, ...newBlocks]);
-        const fields = { title: `${block.data.title} (${index + 2})`, blockType: block.data.blockType, sql };
+        const fields = {
+          title: `${block.data.title} (${index + 2})`,
+          blockType: block.data.blockType,
+          sql,
+          databaseId: block.data.databaseId,
+        };
         newBlocks.push({ ...createSqlNode(position, fields), parentId: block.parentId });
       }
       const chain = [block.id, ...newBlocks.map((newBlock) => newBlock.id)];
@@ -517,8 +540,14 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
 
     mergeSelectedBlocks: () => {
       const { nodes, edges } = get();
-      const selectedIds = new Set(nodes.filter((node) => node.selected && isSqlNode(node)).map((node) => node.id));
+      const selectedBlocks = nodes.filter((node): node is SqlNode => node.selected === true && isSqlNode(node));
+      const selectedIds = new Set(selectedBlocks.map((node) => node.id));
       if (selectedIds.size < 2) return;
+      const databaseIds = new Set(selectedBlocks.map((block) => block.data.databaseId ?? null));
+      if (databaseIds.size > 1) {
+        get().notify("info", "These blocks run on different databases: they can't be merged.");
+        return;
+      }
       const readingOrder = sqlBlocksInReadingOrder(nodes)
         .map((block) => block.id)
         .filter((blockId) => selectedIds.has(blockId));
@@ -685,7 +714,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
     },
 
     addDiagnosticsZone: (position) => {
-      const engine = get().connection?.engine;
+      const engine = activeConnection(get())?.engine;
       if (!engine) {
         get().notify("info", "Connect the project to a database first.");
         return null;

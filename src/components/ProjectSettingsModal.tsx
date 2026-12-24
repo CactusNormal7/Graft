@@ -1,21 +1,16 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Database, FolderOpen, RefreshCw, RotateCcw, Server, TriangleAlert } from "lucide-react";
-import { hasPassword } from "../database";
 import {
   ENGINE_LABEL,
-  blankServerConnection,
-  detachCredentialIfRetargeted,
   describeConnection,
-  findMissingServerField,
   isServerConnection,
   type DbConnection,
   type DbEngine,
-  type ServerConnection,
 } from "../domain/connections";
 import type { DbStatus } from "../store/slices/projectSlice";
 import { useGraftStore } from "../store/useGraftStore";
-import { SavedConnectionPicker } from "./SavedConnectionPicker";
-import { ServerConnectionForm } from "./ServerConnectionForm";
+import { ProjectDatabasesSection } from "./ProjectDatabasesSection";
+import { ServerConnectionEditor } from "./ServerConnectionEditor";
 import { Modal } from "./ui/Modal";
 
 const ENGINES = Object.keys(ENGINE_LABEL) as DbEngine[];
@@ -70,10 +65,11 @@ function ProjectSettingsDialog() {
       </label>
 
       <div className="field">
-        <span className="field__label">Database</span>
+        <span className="field__label">Main database</span>
         <ConnectionCard />
         <span className="field__hint">
-          Blocks share one session: a SET, a temporary table or an open transaction carries over to the next block.
+          Blocks share one session per database: a SET, a temporary table or an open transaction carries over to
+          the next block on it.
         </span>
         <div className="field__actions">
           <button className="button" onClick={() => void actions().resetDatabaseSession()}>
@@ -100,8 +96,16 @@ function ProjectSettingsDialog() {
       {engine === "sqlite" ? (
         <SqliteActions />
       ) : (
-        <ServerConnectionEditor key={engine} engine={engine} current={connection} />
+        <ServerConnectionEditor
+          key={engine}
+          engine={engine}
+          current={connection}
+          applyLabel="Use this connection"
+          onApply={(server, password) => actions().changeConnection(server, password)}
+        />
       )}
+
+      <ProjectDatabasesSection />
     </Modal>
   );
 }
@@ -117,9 +121,11 @@ function statusText(status: DbStatus, connection: DbConnection | null, tableCoun
 
 function ConnectionCard() {
   const connection = useGraftStore((s) => s.connection);
+  // The status describes the explored database: only meaningful here when it is this one.
+  const isExplored = useGraftStore((s) => s.activeDatabaseId === null);
   const dbStatus = useGraftStore((s) => s.dbStatus);
   const tableCount = useGraftStore((s) => s.dbSchema.length);
-  const hasProblem = dbStatus === "missing" || dbStatus === "error";
+  const hasProblem = isExplored && (dbStatus === "missing" || dbStatus === "error");
   const EngineIcon = isServerConnection(connection) ? Server : Database;
 
   return (
@@ -130,7 +136,7 @@ function ConnectionCard() {
         <div className="connection-card__path">
           {connection?.engine === "sqlite" ? connection.path : describeConnection(connection)}
         </div>
-        <div className="connection-card__status">{statusText(dbStatus, connection, tableCount)}</div>
+        {isExplored && <div className="connection-card__status">{statusText(dbStatus, connection, tableCount)}</div>}
       </div>
       <button
         className="icon-button"
@@ -151,65 +157,5 @@ function SqliteActions() {
         <FolderOpen size={14} /> Choose a SQLite file…
       </button>
     </div>
-  );
-}
-
-/** Edit the server connection; nothing changes until "Use this connection". */
-function ServerConnectionEditor({ engine, current }: { engine: DbEngine; current: DbConnection | null }) {
-  const [draft, setDraft] = useState<ServerConnection>(() =>
-    isServerConnection(current) && current.engine === engine
-      ? current
-      : blankServerConnection(engine as ServerConnection["engine"]),
-  );
-  const [password, setPassword] = useState("");
-  const [hasSavedPassword, setHasSavedPassword] = useState(false);
-  const [pickedConnection, setPickedConnection] = useState<ServerConnection | null>(null);
-  const [isApplying, setApplying] = useState(false);
-  const notify = useGraftStore((s) => s.notify);
-
-  useEffect(() => {
-    if (!draft.credentialId) {
-      setHasSavedPassword(false);
-      return;
-    }
-    hasPassword(draft.credentialId)
-      .then(setHasSavedPassword)
-      .catch((error) => notify("error", "Could not read the keychain.", String(error)));
-  }, [draft.credentialId, notify]);
-
-  const apply = async () => {
-    setApplying(true);
-    // An untouched password field keeps the saved password.
-    await useGraftStore.getState().changeConnection(draft, password || (hasSavedPassword ? null : ""));
-    setApplying(false);
-    setPassword("");
-  };
-
-  const pickSavedConnection = (connection: ServerConnection) => {
-    setDraft(connection);
-    setPickedConnection(connection);
-    setPassword("");
-  };
-
-  return (
-    <>
-      <SavedConnectionPicker current={draft} onPick={pickSavedConnection} engine={draft.engine} />
-      <ServerConnectionForm
-        connection={draft}
-        onChange={(edited) => setDraft(detachCredentialIfRetargeted(edited, pickedConnection))}
-        password={password}
-        onPasswordChange={setPassword}
-        hasSavedPassword={hasSavedPassword}
-      />
-      <div className="field__actions">
-        <button
-          className="button button--primary"
-          disabled={isApplying || findMissingServerField(draft) !== null}
-          onClick={() => void apply()}
-        >
-          {isApplying ? "Connecting…" : "Use this connection"}
-        </button>
-      </div>
-    </>
   );
 }

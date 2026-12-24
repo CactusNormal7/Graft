@@ -329,7 +329,7 @@ Graft/
 │   │   ├── graftState.ts     # type GraftState = union des slices
 │   │   ├── canvasModel.ts    # types de nœuds/liens React Flow, tailles, fabriques, helpers immuables
 │   │   ├── notebookFormat.ts # (dé)sérialisation du `.graft`, migration des anciennes versions
-│   │   ├── projectSnapshot.ts# vues en lecture seule partagées (pages à jour, instantané du projet)
+│   │   ├── projectSnapshot.ts# vues en lecture seule partagées (pages à jour, instantané du projet, base explorée / base d'un bloc, dialectes)
 │   │   ├── unsavedChanges.ts # empreinte « dirty », confirmation avant abandon
 │   │   ├── projectFileSync.ts # dernier contenu connu du .graft, détection d'un changement extérieur
 │   │   ├── useProjectFileWatch.ts # vérifie le .graft quand la fenêtre revient au premier plan
@@ -338,6 +338,7 @@ Graft/
 │   │   ├── sampleCanvas.ts   # canvas d'exemple proposé à la création (schéma → seed → rapport)
 │   │   └── slices/           # un slice par responsabilité
 │   │       ├── projectSlice.ts      # cycle de vie du projet, base de données, schéma, sauvegarde
+│   │       ├── databasesSlice.ts    # bases ajoutées au projet : ajout, renommage, retrait, base explorée, base d'un bloc
 │   │       ├── pagesSlice.ts        # pages (onglets) : ajout, renommage, duplication, suppression
 │   │       ├── blocksSlice.ts       # nœuds : blocs SQL, blocs résultat, zones
 │   │       ├── linksSlice.ts        # liens stockés (flow, result) : tracé, légende, inversion
@@ -359,7 +360,10 @@ Graft/
 │   │   ├── StatusBar.tsx     # état de la base, compteurs
 │   │   ├── CommandPalette.tsx       # ⌘K : commandes, recherche plein texte dans le SQL de tous les blocs (toutes pages), favoris
 │   │   ├── NewProjectModal.tsx      # création : nom, dossier, base nouvelle/existante, canvas d'exemple
-│   │   ├── ProjectSettingsModal.tsx # renommer, voir/changer la base, fermer le projet
+│   │   ├── ProjectSettingsModal.tsx # renommer, voir/changer la base principale, fermer le projet
+│   │   ├── ProjectDatabasesSection.tsx # réglages : autres bases du projet (liste, renommer, explorer, retirer, ajouter)
+│   │   ├── ServerConnectionEditor.tsx # formulaire de connexion serveur partagé (base principale, base ajoutée)
+│   │   ├── DatabaseSwitcher.tsx # sidebar : base montrée par l'explorateur (dès deux bases)
 │   │   ├── ReplaceInBlocksModal.tsx # chercher / remplacer dans le SQL de tous les blocs (pagesSlice.replaceInAllBlocks)
 │   │   ├── Toasts.tsx        # notifications non bloquantes (remplacent alert())
 │   │   ├── MenuCommandBridge.tsx # exécute les commandes de la barre de menus native
@@ -515,6 +519,37 @@ serveur PostgreSQL/MySQL). Le cycle de vie vit dans `projectSlice.ts` :
   restent possibles, le serveur peut revenir).
 - **Revenir** : `goHome()` garde le projet chargé ; l'accueil propose « Back to
   <projet> » (`resumeProject()`).
+
+### Plusieurs bases dans un projet
+Un projet a une **base principale** (`connection`) et peut en ajouter d'autres
+(`addedDatabases`, `domain/projectDatabases.ts`, `slices/databasesSlice.ts`),
+par exemple une base de reporting à côté de la base applicative.
+
+- **Base d'un bloc** : `data.databaseId` (absent : la principale), résolu par
+  `connectionOfBlock`. Un bloc dont la base a été retirée **ne bascule jamais**
+  sur une autre : il échoue avec un message tant qu'on ne lui en choisit pas
+  une (puce de base dans son en-tête, `setBlockDatabase`). Retirer une base
+  utilisée par des blocs demande confirmation et ferme sa session.
+- **Base explorée** (`activeDatabaseId`, null : la principale ; jamais
+  sauvegardée) : c'est elle que décrivent `dbSchema`, `dbRoutines`, `dbEnums`,
+  `dbSequences`, `schema` et `dbStatus`. `refreshSchema` introspecte
+  `activeConnection` ; en quittant la principale, son schéma est gardé dans
+  `mainDbSchema` pour le cache du fichier. Les nouveaux blocs (et le SQL
+  généré par l'explorateur, `sqlDialectOf`) visent la base explorée ; le SQL
+  dérivé d'un bloc (plan, brouillon de rollback, actions sur ses résultats) vise
+  la base de ce bloc, dans son dialecte (`dialectOfBlock`).
+- **Ce que le schéma exploré ne doit pas tromper** : un bloc d'une autre base
+  ne reçoit ni complétion par schéma, ni soulignement de table inconnue
+  (`isOnActiveDatabase`) ; les liens de dépendance ne relient que des blocs de
+  la même base (`deriveDependencyLinks`, clé `base + objet`) ; une fusion de
+  blocs de bases différentes est refusée.
+- **Exécution** : chaque bloc tourne dans la session de sa base (voir *Session
+  partagée*) ; une base SQLite non explorée est vérifiée (`path_exists`) avant
+  chaque exécution, pour ne jamais créer un fichier vide. Les migrations
+  enregistrent la base de leur bloc ; la confirmation « production » vaut pour
+  la base de chaque bloc. `refreshTransactionState` interroge toutes les bases
+  (`openTransactionDatabaseIds`) et *Commit* / *Rollback* terminent chacune des
+  transactions ouvertes.
 
 ### Modifications non sauvegardées
 Le projet est **« dirty »** quand ce qui serait écrit sur disque diffère de ce
@@ -820,7 +855,15 @@ lire ou écrire n'importe quel fichier du disque.
 
 ## Format de fichier `.graft`
 
-**Version 7 (actuelle)** — la base est décrite par `connection` (fichier SQLite
+**Version 8 (actuelle)** — un projet peut avoir **plusieurs bases** :
+`databases` liste celles ajoutées en plus de la base principale (`connection`),
+chacune `{ id, name, connection }`, sans mot de passe comme la principale ;
+absent quand il n'y en a pas, si bien qu'un projet à une base garde le même
+fichier qu'avant. Un bloc qui tourne sur une base ajoutée porte son
+`databaseId` dans `data` ; sans, il tourne sur la principale. Le cache
+`dbSchema` reste celui de la base principale, quelle que soit la base explorée.
+
+**Version 7** — la base est décrite par `connection` (fichier SQLite
 ou serveur PostgreSQL/MySQL, **sans mot de passe**), à la place de `dbType` +
 `dbPath`. Migration à la lecture : un ancien `dbPath` devient
 `{ engine: "sqlite", path }`. Les colonnes du schéma en cache gagnent
@@ -841,12 +884,15 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
 
 ```jsonc
 {
-  "version": 7,                            // 4 pages · 5 schéma+favoris · 6 liens typés · 7 connexion (rétro-compatible en lecture)
+  "version": 8,                            // 4 pages · 5 schéma+favoris · 6 liens typés · 7 connexion · 8 bases ajoutées (rétro-compatible en lecture)
   "name": "analytics",
   "connection": { "engine": "sqlite", "path": "/chemin/vers/base.sqlite" },
   // ou { "engine": "postgres", "host": "db", "port": 5432, "database": "app",
   //      "user": "me", "sslMode": "prefer", "credentialId": "graft-…" }
   // (jamais de mot de passe ; null si pas de base)
+  "databases": [                           // v8 : bases ajoutées ; absent si aucune
+    { "id": "database-...", "name": "Reporting", "connection": { "engine": "sqlite", "path": "/chemin/reporting.db" } }
+  ],
   "pages": [{ "id": "page-...", "name": "Page 1", "nodes": [
     {
       "id": "block-...",
@@ -856,6 +902,7 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
         "title": "Query 1",
         "blockType": "query",
         "sql": "SELECT 1;",
+        "databaseId": "database-...",      // v8 : base ajoutée où il tourne ; absent = base principale
         "status": "idle",                  // toujours réinitialisé à la sauvegarde
         "result": null,
         "error": null,
@@ -1585,6 +1632,7 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   qualifiées), avec les types énumérés, les vues matérialisées et les séquences.
   Les autres types (composites, domaines) ne sont pas listés.
 - Une session par base, exécutions sérialisées (une instruction à la fois).
+- Une base ajoutée ne se modifie pas : on la retire puis on l'ajoute de nouveau.
 - Chaque projet porte sa connexion ; les connexions qui ont fonctionné sont
   reproposées et peuvent être nommées (`savedConnections.ts`), mais leurs
   paramètres ne s'éditent pas encore dans un gestionnaire dédié.

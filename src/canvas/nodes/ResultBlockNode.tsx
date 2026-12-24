@@ -23,9 +23,13 @@ export function ResultBlockNode({ id, data, selected }: NodeProps<ResultNode>) {
     const source = s.nodes.find((node) => node.id === data.sourceId);
     return source && isSqlNode(source) ? source.data.baseline : undefined;
   });
+  const sourceDatabaseId = useGraftStore((s) => {
+    const source = s.nodes.find((node) => node.id === data.sourceId);
+    return source && isSqlNode(source) ? source.data.databaseId : undefined;
+  });
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const resultView = normalizeResultView(data.resultView);
-  const hasPlan = usePlan(data.result) !== null;
+  const hasPlan = usePlan(data.result, sourceDatabaseId) !== null;
   const resultScrollRef = useInnerScroll<HTMLDivElement>(selected === true);
   const hasRows = (data.result?.rows.length ?? 0) > 0;
 
@@ -140,6 +144,7 @@ export function ResultBlockNode({ id, data, selected }: NodeProps<ResultNode>) {
                 chartConfig={data.chartConfig}
                 onChartConfigChange={handleChartConfig}
                 baseline={sourceBaseline}
+                databaseId={sourceDatabaseId}
               />
             </div>
           )}

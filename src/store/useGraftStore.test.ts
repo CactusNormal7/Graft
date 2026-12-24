@@ -661,7 +661,7 @@ describe("database connections", () => {
 
     const saved = files.get("/p/prod.graft")!;
     expect(saved).not.toContain("s3cret");
-    expect(JSON.parse(saved)).toMatchObject({ version: 7, connection: { engine: "postgres", credentialId } });
+    expect(JSON.parse(saved)).toMatchObject({ version: 8, connection: { engine: "postgres", credentialId } });
 
     // The sample chain is written for the server's dialect.
     const seed = store.getState().nodes.find((node) => node.data.title === "Seed data");
@@ -1258,5 +1258,113 @@ describe("project file changed outside Graft", () => {
     expect(store.getState().projectName).toBe("pulled");
     expect(store.getState().nodes).toHaveLength(0);
     expect(JSON.parse(files.get("/p/a.graft")!).name).toBe("pulled");
+  });
+});
+
+describe("several databases in one project", () => {
+  const REPORTING_DATABASE = "/tmp/reporting.db";
+
+  beforeEach(() => {
+    existingDatabases.add(REPORTING_DATABASE);
+    introspectedTables = [{ name: "users", kind: "table", columns: [], foreign_keys: [] }];
+  });
+
+  async function addReportingDatabase() {
+    const id = await store.getState().addDatabase("Reporting", { engine: "sqlite", path: REPORTING_DATABASE }, null);
+    expect(id).not.toBeNull();
+    return id!;
+  }
+
+  it("runs a block on its own database, and new blocks on the explored one", async () => {
+    await store.getState().refreshSchema();
+    const mainBlockId = store.getState().addBlock("query");
+    const reportingId = await addReportingDatabase();
+    expect(store.getState().activeDatabaseId).toBe(reportingId);
+    const reportingBlockId = store.getState().addBlock("query");
+    expect(store.getState().nodes.find((node) => node.id === reportingBlockId)?.data.databaseId).toBe(reportingId);
+
+    await store.getState().runBlock(mainBlockId);
+    await store.getState().runBlock(reportingBlockId);
+    expect(executedOn).toEqual([
+      { engine: "sqlite", path: "/tmp/x.db" },
+      { engine: "sqlite", path: REPORTING_DATABASE },
+    ]);
+  });
+
+  it("saves the databases and the main schema, whichever is explored, and reopens them", async () => {
+    await store.getState().refreshSchema();
+    const reportingId = await addReportingDatabase();
+    const blockId = store.getState().addBlock("query");
+    await store.getState().saveProject();
+
+    const saved = JSON.parse(files.get("/p/a.graft")!);
+    expect(saved.databases).toEqual([
+      { id: reportingId, name: "Reporting", connection: { engine: "sqlite", path: REPORTING_DATABASE } },
+    ]);
+    expect(saved.dbSchema.map((table: { name: string }) => table.name)).toEqual(["users"]);
+
+    confirmDialog.mockResolvedValue(true);
+    await store.getState().openProjectByPath("/p/b.graft");
+    await store.getState().openProjectByPath("/p/a.graft");
+    expect(store.getState().addedDatabases.map((database) => database.name)).toEqual(["Reporting"]);
+    expect(store.getState().activeDatabaseId).toBeNull();
+    expect(store.getState().nodes.find((node) => node.id === blockId)?.data.databaseId).toBe(reportingId);
+  });
+
+  it("never runs a block of a removed database on another one", async () => {
+    const reportingId = await addReportingDatabase();
+    const blockId = store.getState().addBlock("query");
+    confirmDialog.mockResolvedValueOnce(true);
+    await store.getState().removeDatabase(reportingId);
+    expect(confirmDialog).toHaveBeenCalledOnce();
+    expect(store.getState().activeDatabaseId).toBeNull();
+
+    expect(await store.getState().runBlock(blockId)).toBe(false);
+    expect(executedSql).toEqual([]);
+    expect(store.getState().nodes[0].data.error).toMatch(/removed from the project/);
+
+    store.getState().setBlockDatabase(blockId, null);
+    expect(await store.getState().runBlock(blockId)).toBe(true);
+  });
+
+  it("keeps the database when its removal is refused", async () => {
+    const reportingId = await addReportingDatabase();
+    store.getState().addBlock("query");
+    await store.getState().removeDatabase(reportingId);
+    expect(store.getState().addedDatabases).toHaveLength(1);
+  });
+
+  it("refuses to run on a SQLite file that vanished, even when not explored", async () => {
+    await addReportingDatabase();
+    const blockId = store.getState().addBlock("query");
+    await store.getState().exploreDatabase(null);
+    existingDatabases.delete(REPORTING_DATABASE);
+
+    expect(await store.getState().runBlock(blockId)).toBe(false);
+    expect(executedSql).toEqual([]);
+  });
+
+  it("does not merge blocks of different databases", async () => {
+    store.getState().addBlock("query");
+    await addReportingDatabase();
+    store.getState().addBlock("query");
+    store.setState({ nodes: store.getState().nodes.map((node) => ({ ...node, selected: true })) });
+    store.getState().mergeSelectedBlocks();
+    expect(store.getState().nodes).toHaveLength(2);
+  });
+
+  it("reports and ends open transactions on every database", async () => {
+    await addReportingDatabase();
+    isInTransaction = true;
+    await store.getState().refreshTransactionState();
+    expect(store.getState().openTransactionDatabaseIds).toHaveLength(2);
+
+    await store.getState().endTransaction("commit");
+    expect(executedSql).toEqual(["COMMIT", "COMMIT"]);
+    expect(executedOn).toEqual([
+      { engine: "sqlite", path: "/tmp/x.db" },
+      { engine: "sqlite", path: REPORTING_DATABASE },
+    ]);
+    isInTransaction = false;
   });
 });

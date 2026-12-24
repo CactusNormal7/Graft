@@ -1,5 +1,6 @@
 // Core domain types for Graft.
 import type { DbConnection, DbEngine } from "./domain/connections";
+import type { ProjectDatabase } from "./domain/projectDatabases";
 import type { SqlErrorRange } from "./domain/sqlErrorLocation";
 import type { RunRecord } from "./domain/runHistory";
 import type { MigrationApplication } from "./domain/migrationStatus";
@@ -103,6 +104,8 @@ export interface SqlBlockData {
   baseline?: QueryResult;
   /** Migration blocks: when and where it last ran in full without error. */
   appliedMigration?: MigrationApplication;
+  /** The added project database it runs on (see domain/projectDatabases); absent: the main one. */
+  databaseId?: string;
   /** Values typed for the SQL's `:name` parameters (see domain/queryParameters), by name. */
   parameterValues?: Record<string, ParameterValue>;
   /** Normalized labels (see domain/blockTags) for the sidebar filter and the palette. */
@@ -344,12 +347,15 @@ export interface NotebookFile {
    *  3 → group (container) nodes + `parentId`. 4 → multiple pages.
    *  5 → cached db schema + snippets. 6 → typed links (`kind`, `label`).
    *  7 → `connection` (SQLite file or PostgreSQL/MySQL server) replaces
-   *  `dbType` + `dbPath`. Loader tolerates all versions (v1–v3 = a single
+   *  `dbType` + `dbPath`. 8 → `databases` added besides the main one, and a
+   *  block's `databaseId`. Loader tolerates all versions (v1–v3 = a single
    *  implicit page). */
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
   name: string;
   /** v7+: the project's database, without its password. */
   connection?: DbConnection | null;
+  /** v8+: other databases blocks can run on, without their passwords. */
+  databases?: ProjectDatabase[];
   /** v1–v6: always "sqlite" in practice. */
   dbType?: DbEngine;
   /** v1–v6: SQLite file of the project. */

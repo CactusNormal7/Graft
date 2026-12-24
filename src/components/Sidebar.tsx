@@ -48,6 +48,7 @@ import { TABLE_STATEMENT_LABEL, type TableStatement } from "../domain/tableSql";
 import { rowEstimateLabel } from "../domain/tableHover";
 import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
 import { useOpenSchemaDump } from "./useOpenSchemaDump";
+import { DatabaseSwitcher } from "./DatabaseSwitcher";
 import { createEnumSql } from "../domain/schemaDump";
 import {
   columnChangeRefusal,
@@ -541,6 +542,7 @@ export function Sidebar() {
 
   return (
     <aside className="sidebar">
+      <DatabaseSwitcher />
       <div className="sidebar__search">
         <Search size={ICON_SIZE} />
         <input

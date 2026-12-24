@@ -530,3 +530,28 @@
   background: var(--error-dim);
   color: var(--error-text);
 }
+
+/* Which database the explorer shows, above its filter, once a project has several. */
+.database-switcher {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 10px 0;
+  padding: 0 10px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.database-switcher:hover { border-color: var(--border-2); }
+
+.database-switcher__name {
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

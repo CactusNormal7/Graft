@@ -43,6 +43,18 @@ describe("deriveDependencyLinks", () => {
     ]);
   });
 
+  it("only links blocks of the same database", () => {
+    const links = deriveDependencyLinks(
+      [
+        { id: "create-main", sql: "CREATE TABLE users (id int);" },
+        { id: "create-reporting", sql: "CREATE TABLE users (id int);", databaseId: "reporting" },
+        { id: "read-reporting", sql: "SELECT * FROM users;", databaseId: "reporting" },
+      ],
+      [{ id: "table-main", table: "users" }],
+    );
+    expect(links.map((link) => `${link.source}->${link.target}`)).toEqual(["create-reporting->read-reporting"]);
+  });
+
   it("never links a block to itself", () => {
     expect(deriveDependencyLinks([{ id: "a", sql: "CREATE TABLE t (x INT); ALTER TABLE t ADD y INT;" }])).toEqual([]);
   });
