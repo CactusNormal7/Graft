@@ -484,6 +484,30 @@ pub async fn introspect_schema(connection: ConnectionConfig) -> Result<DatabaseS
     }
 }
 
+/// Run `sql` without letting it change the database: SQLite opens the file
+/// read-only; PostgreSQL and MySQL run one statement in a read-only
+/// transaction on a fresh connection, then roll back. For tools that act on
+/// someone's behalf (the MCP server), never for the blocks.
+pub async fn run_read_only(
+    connection: &ConnectionConfig,
+    sql: &str,
+    max_rows: usize,
+) -> Result<QueryResult, String> {
+    match connection {
+        ConnectionConfig::Sqlite { path } => sqlite::run_read_only(path, sql, max_rows)
+            .await
+            .map_err(|error| error.to_string()),
+        ConnectionConfig::Postgres(server) => {
+            let password = server.resolve_password(None)?;
+            postgres::run_read_only(server, password.as_deref(), sql, max_rows).await
+        }
+        ConnectionConfig::Mysql(server) => {
+            let password = server.resolve_password(None)?;
+            mysql::run_read_only(server, password.as_deref(), sql, max_rows).await
+        }
+    }
+}
+
 /// Check that a connection works, before it is saved. `password` is the one
 /// typed in the form; when absent, the keychain entry is used.
 /// Answers with the server version on success.
@@ -656,5 +680,142 @@ mod tests {
             Some("typed")
         );
         assert_eq!(server.resolve_password(None).unwrap(), None);
+    }
+
+    /// What every engine must refuse in read-only mode; each one would leave a
+    /// trace in `graft_read_only` if it went through.
+    const WRITE_ATTEMPTS: [&str; 4] = [
+        "INSERT INTO graft_read_only VALUES (2)",
+        "DELETE FROM graft_read_only",
+        "CREATE TABLE graft_read_only_new (n INT)",
+        "COMMIT; DELETE FROM graft_read_only",
+    ];
+
+    #[tokio::test]
+    async fn sqlite_read_only_reads_and_never_writes() {
+        let dir = std::env::temp_dir().join(format!("graft-read-only-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db").to_string_lossy().into_owned();
+        let mut setup = sqlite::connect(&path).await.unwrap();
+        sqlite::run_on(
+            &mut setup,
+            "CREATE TABLE graft_read_only (n INT); INSERT INTO graft_read_only VALUES (1)",
+            10,
+        )
+        .await
+        .unwrap();
+
+        for attempt in WRITE_ATTEMPTS {
+            assert!(
+                sqlite::run_read_only(&path, attempt, 10).await.is_err(),
+                "{attempt}"
+            );
+        }
+        let counted = sqlite::run_read_only(&path, "SELECT count(*) FROM graft_read_only", 10)
+            .await
+            .unwrap();
+        assert_eq!(counted.rows[0][0], serde_json::Value::from(1));
+
+        let missing = dir.join("missing.db").to_string_lossy().into_owned();
+        assert!(sqlite::run_read_only(&missing, "SELECT 1", 10)
+            .await
+            .is_err());
+        assert!(
+            !std::path::Path::new(&missing).exists(),
+            "no empty database is created"
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn postgres_read_only_reads_and_never_writes() {
+        let Some((server, password)) = test_support::server_from_env("GRAFT_TEST_POSTGRES") else {
+            return;
+        };
+        let mut setup = postgres::connect(&server, Some(&password)).await.unwrap();
+        postgres::run_on(
+            &mut setup,
+            "DROP TABLE IF EXISTS graft_read_only, graft_read_only_new; \
+             CREATE TABLE graft_read_only (n INT); INSERT INTO graft_read_only VALUES (1)",
+            10,
+        )
+        .await
+        .unwrap();
+
+        for attempt in WRITE_ATTEMPTS {
+            assert!(
+                postgres::run_read_only(&server, Some(&password), attempt, 10)
+                    .await
+                    .is_err(),
+                "{attempt}"
+            );
+        }
+        let counted = postgres::run_read_only(
+            &server,
+            Some(&password),
+            "SELECT count(*) AS n FROM graft_read_only",
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(counted.rows[0][0], serde_json::Value::from(1));
+        let tables = postgres::run_read_only(
+            &server,
+            Some(&password),
+            "SELECT count(*) FROM pg_tables WHERE tablename = 'graft_read_only_new'",
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(tables.rows[0][0], serde_json::Value::from(0));
+        postgres::run_on(&mut setup, "DROP TABLE graft_read_only", 10)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn mysql_read_only_reads_and_never_writes() {
+        let Some((server, password)) = test_support::server_from_env("GRAFT_TEST_MYSQL") else {
+            return;
+        };
+        let mut setup = mysql::connect(&server, Some(&password)).await.unwrap();
+        for statement in [
+            "DROP TABLE IF EXISTS graft_read_only, graft_read_only_new",
+            "CREATE TABLE graft_read_only (n INT)",
+            "INSERT INTO graft_read_only VALUES (1)",
+        ] {
+            mysql::run_on(&mut setup, statement, 10).await.unwrap();
+        }
+
+        for attempt in WRITE_ATTEMPTS {
+            assert!(
+                mysql::run_read_only(&server, Some(&password), attempt, 10)
+                    .await
+                    .is_err(),
+                "{attempt}"
+            );
+        }
+        let counted = mysql::run_read_only(
+            &server,
+            Some(&password),
+            "SELECT count(*) FROM graft_read_only",
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(counted.rows[0][0], serde_json::Value::from(1));
+        let tables = mysql::run_read_only(
+            &server,
+            Some(&password),
+            "SELECT count(*) FROM information_schema.tables \
+             WHERE table_schema = DATABASE() AND table_name = 'graft_read_only_new'",
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(tables.rows[0][0], serde_json::Value::from(0));
+        mysql::run_on(&mut setup, "DROP TABLE graft_read_only", 10)
+            .await
+            .unwrap();
     }
 }

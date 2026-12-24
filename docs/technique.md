@@ -386,14 +386,18 @@ Graft/
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
 │       └── results/          # ResultTable, CellValueModal (visionneuse de valeur), RowRecordModal (ligne en fiche), JsonTreeView, ChartView, PlanView/usePlan, useInnerScroll, clipboard
 └── src-tauri/                # backend Rust (Tauri)
-    ├── Cargo.toml            # deps Rust (tauri, sqlx, libsqlite3-sys, tokio, keyring, plugins)
+    ├── Cargo.toml            # deps Rust (tauri, sqlx, libsqlite3-sys, tokio, keyring, rmcp, plugins)
     ├── tauri.conf.json       # config app (fenêtre, bundle, identifier)
     ├── capabilities/default.json  # permissions du webview : `core:default` uniquement
     └── src/
         ├── main.rs           # appelle graft_lib::run()
+        ├── bin/graft-mcp.rs  # serveur MCP pour Claude (stdio) : graft_lib::mcp::serve_stdio(projets)
+        ├── mcp/
+        │   ├── mod.rs        # tools MCP en lecture seule (projets, schéma, blocs, run_query)
+        │   └── project.rs    # lecture des .graft (toutes versions) côté Rust + tests
         ├── lib.rs            # Builder Tauri, commandes, garde fermeture/quit si non sauvegardé
         ├── db/
-        │   ├── mod.rs        # ConnectionConfig, commandes execute_sql / execute_parameterized_sql / introspect_schema / test_connection
+        │   ├── mod.rs        # ConnectionConfig, commandes execute_sql / execute_parameterized_sql / introspect_schema / test_connection, run_read_only (MCP) + tests
         │   ├── session.rs    # session partagée par les blocs (SET, transactions, tables temporaires) + tests
         │   ├── ssh_tunnel.rs # tunnels SSH par le client OpenSSH du système (ssh -N -L), un par bastion et serveur
         │   ├── test_support.rs # lecture des serveurs de test (GRAFT_TEST_POSTGRES / GRAFT_TEST_MYSQL)
@@ -1521,13 +1525,40 @@ remplacés par des faux via `vi.mock`). Fixtures de schéma : `src/test/schema.t
 
 > Si `cargo` est introuvable dans une nouvelle session : `source "$HOME/.cargo/env"`.
 
-## Intégration Claude — MCP / connecteur personnalisé (à faire)
+## Intégration Claude — MCP / connecteur personnalisé
 
-**Besoin acté :** Graft devra s'intégrer à **Claude** pour que l'assistant puisse
+**Besoin acté :** Graft doit s'intégrer à **Claude** pour que l'assistant puisse
 travailler *dans* un projet Graft — lire le schéma, lire/écrire des blocs,
 exécuter des requêtes, proposer des migrations — depuis Claude Desktop, Claude
 Code ou claude.ai. Le véhicule standard est le **Model Context Protocol (MCP)**.
-Rien n'est implémenté à ce stade ; cette section fixe la direction.
+
+**Fait (première étape) : `graft-mcp`, serveur MCP local en lecture seule.**
+- Binaire `src-tauri/src/bin/graft-mcp.rs` dans le même crate que l'app
+  (`default-run = "graft"` garde l'app comme binaire par défaut), logique dans
+  `src-tauri/src/mcp/` : `project.rs` lit les `.graft` (toutes versions : `dbPath`
+  d'avant la v7, canvas plat d'avant la v4, `databases` de la v8) et
+  `mod.rs` expose les tools avec le SDK officiel **`rmcp`** (transport stdio
+  seulement, sans les fonctionnalités par défaut). Choix assumé : un `bin` dans
+  le crate plutôt que l'extraction d'un `graft-core` en workspace, pour
+  réutiliser `db` sans refonte ; le binaire embarque donc les dépendances de
+  l'app (Tauri compris). L'extraction reste à faire si sa taille gêne.
+- **Périmètre** : seuls les projets passés en argument
+  (`graft-mcp a.graft b.graft`) sont lisibles ; relus sur disque à chaque appel.
+- **Tools** : `list_projects` (bases avec moteur et emplacement, jamais de mot
+  de passe), `get_schema(project, database?)` (même introspection que l'app),
+  `list_blocks(project)`, `read_block(project, block_id)`,
+  `run_query(project, sql, database?)` (200 lignes au plus). Une base se
+  désigne par son nom (`Main` par défaut).
+- **Lecture seule garantie par la base** (`db::run_read_only`) : SQLite ouvert
+  en `read_only` (et jamais créé s'il manque) ; PostgreSQL : nouvelle connexion,
+  l'instruction est d'abord préparée (`describe`, qui refuse plusieurs
+  instructions, donc pas de `COMMIT; DELETE …`), puis `BEGIN READ ONLY`,
+  `SELECT 1` (le mode ne peut plus changer), l'instruction, `ROLLBACK` ;
+  MySQL : préparation, `SET SESSION TRANSACTION READ ONLY` (même le commit
+  implicite d'un DDL retombe dans une transaction en lecture seule),
+  `START TRANSACTION READ ONLY`, l'instruction, `ROLLBACK`. Testé sur les trois
+  moteurs (INSERT, DELETE, CREATE TABLE, `COMMIT; DELETE` refusés).
+- Mots de passe lus dans le trousseau, comme l'app ; jamais dans une réponse.
 
 **Deux formes, à phaser :**
 
@@ -1579,10 +1610,10 @@ les blocs créés par Claude apparaissent **en direct** sur le canvas.
 - Jamais d'identifiants (mots de passe Postgres/MySQL) dans les réponses ; les
   secrets vivent dans le trousseau de l'OS.
 
-**Phasage proposé :** extraction de `graft-core` → serveur MCP stdio
-(SQLite, lecture seule + édition de blocs) → surveillance de fichier dans l'app
-→ écritures opt-in → support Postgres/MySQL (v0.3) → pont live → connecteur
-distant si une brique cloud voit le jour.
+**Phasage :** serveur MCP stdio en lecture seule, trois moteurs (fait) →
+surveillance de fichier dans l'app (faite) → édition de blocs → écritures
+opt-in → binaire livré en sidecar + « Installer dans Claude Desktop » → pont
+live → connecteur distant si une brique cloud voit le jour.
 
 > Distinct de l'autre direction possible — **Claude dans Graft** (panneau
 > assistant appelant l'API Claude depuis l'app) — qui peut venir en complément

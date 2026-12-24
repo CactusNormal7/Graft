@@ -89,6 +89,37 @@ pub(super) async fn run_on(
     Ok(collector.finish())
 }
 
+/// Run one statement in a read-only transaction on a fresh connection, then
+/// roll back. Preparing it first (Parse) refuses several statements, so a
+/// `COMMIT; DELETE …` can't step out of the transaction; the `SELECT 1` run
+/// inside it first makes its read-only mode final. The statement itself then
+/// goes through the simple protocol, for text results like a block's.
+pub(super) async fn run_read_only(
+    server: &ServerConnection,
+    password: Option<&str>,
+    sql: &str,
+    max_rows: usize,
+) -> Result<QueryResult, String> {
+    let mut connection = connect(server, password).await?;
+    let outcome = run_read_only_on(&mut connection, sql, max_rows).await;
+    // The answer is already read, and the server ends the transaction with the connection.
+    let _ = connection.close().await;
+    outcome.map_err(|error| error.to_string())
+}
+
+async fn run_read_only_on(
+    connection: &mut PgConnection,
+    sql: &str,
+    max_rows: usize,
+) -> Result<QueryResult, sqlx::Error> {
+    connection.describe(sql).await?;
+    connection.execute("BEGIN READ ONLY").await?;
+    connection.execute("SELECT 1").await?;
+    let result = run_on(connection, sql, max_rows).await;
+    connection.execute("ROLLBACK").await?;
+    result
+}
+
 /// Run one statement with `:name` parameters. The values are bound into
 /// session settings with a prepared `set_config` (never spliced into SQL),
 /// then the statement reads them back through the simple query protocol, so
