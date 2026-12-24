@@ -376,6 +376,7 @@ async fn read_schema(db_path: &str) -> Result<DatabaseSchema, sqlx::Error> {
         let foreign_keys = table_foreign_keys(&mut conn, &name).await?;
         let indexes = table_indexes(&mut conn, &name).await?;
         schema.push(TableInfo {
+            materialized: false,
             estimated_rows: None,
             definition,
             // SQLite keeps CHECK constraints only inside the CREATE TABLE text.
@@ -395,6 +396,7 @@ async fn read_schema(db_path: &str) -> Result<DatabaseSchema, sqlx::Error> {
         tables: schema,
         routines: Vec::new(),
         enums: Vec::new(),
+        sequences: Vec::new(),
     })
 }
 

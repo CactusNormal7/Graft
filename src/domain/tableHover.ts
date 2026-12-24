@@ -77,7 +77,7 @@ export function summarizeTable(table: TableInfo): TableSummary {
     isPrimaryKey: column.pk,
     references: referenceOf.get(column.name) ?? null,
   }));
-  const kind = table.kind === "view" ? "view" : "table";
+  const kind = table.materialized ? "materialized view" : table.kind === "view" ? "view" : "table";
   const rowEstimate = rowEstimateLabel(table);
   return {
     title: `${table.name} · ${kind}, ${table.columns.length} column(s)${rowEstimate ? `, ${rowEstimate}` : ""}`,

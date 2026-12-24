@@ -440,6 +440,18 @@ affiche toute la sidebar.
 - **Types** (PostgreSQL) : les types énumérés (`CREATE TYPE … AS ENUM`) et
   leurs valeurs, dans l'ordre déclaré. Double-clic : leur `CREATE TYPE` dans un
   nouveau bloc. Le *Schéma en SQL* les crée avant les tables.
+- **Vues matérialisées** (PostgreSQL) : listées avec les tables et vues, avec
+  leur propre icône. Clic droit → **Refresh** ouvre un `REFRESH MATERIALIZED
+  VIEW` dans un bloc script, à exécuter quand vous le décidez ; *Drop* génère
+  bien un `DROP MATERIALIZED VIEW`.
+- **Séquences** (PostgreSQL) : chaque séquence avec son type, son pas s'il
+  n'est pas 1, et la colonne qu'elle alimente (`serial`, `identity`).
+  Double-clic : `last_value` et `is_called` dans un bloc. Clic droit → pour une
+  séquence liée à une colonne, **Resync with its column** prépare un `setval`
+  juste après la plus grande valeur de la colonne (le remède classique après un
+  import qui a fourni les identifiants) ; pour une séquence libre, **Restart…**
+  prépare un `ALTER SEQUENCE … RESTART` à compléter. Rien n'est exécuté sans
+  vous.
 - **Routines** (PostgreSQL, MySQL) : les fonctions et procédures de la base,
   avec leurs arguments. **Double-clic sur une routine ou un trigger** ouvre sa
   définition (`CREATE …`) dans un nouveau bloc, prête à être modifiée puis

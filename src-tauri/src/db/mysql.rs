@@ -199,6 +199,7 @@ pub async fn introspect(
         tables,
         routines,
         enums: Vec::new(),
+        sequences: Vec::new(),
     })
 }
 
@@ -481,6 +482,7 @@ async fn read_tables(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>,
     Ok(tables
         .into_iter()
         .map(|(name, kind, estimated_rows, definition)| TableInfo {
+            materialized: false,
             estimated_rows,
             definition,
             checks: checks_by_table.remove(&name).unwrap_or_default(),
