@@ -307,7 +307,7 @@ Graft/
 │   │   ├── sqlErrorLocation.ts # où une erreur SQL se situe dans le bloc (position PG, messages SQLite/MySQL)
 │   │   ├── schemaTree.ts     # regroupement des tables par schéma pour la sidebar
 │   │   ├── runHistory.ts     # historique des exécutions d'un bloc (20 dernières, session seulement)
-│   │   ├── textSearch.ts     # recherche par mots (palette) et extrait autour de la correspondance
+│   │   ├── textSearch.ts     # recherche par mots (palette), titres d'abord, et extrait autour de la correspondance
 │   │   ├── unknownTables.ts  # tables nommées par un bloc mais inconnues (soulignées à la frappe)
 │   │   ├── tableHover.ts     # infobulle au survol d'une table (colonnes, types, clés)
 │   │   ├── textReplace.ts    # chercher / remplacer du texte littéral (casse, mots entiers)
@@ -1342,6 +1342,9 @@ vient d'apparaître. `goToNode` sélectionne et centre ; le zoom courant est gar
 s'il est lisible (0,75 au moins) et que le bloc tient à l'écran, sinon il
 revient entre 0,5 et 1. Durée : 250 ms (150 ms pour un pas de zoom), 0 avec
 `prefers-reduced-motion`.
+- `newNodePosition` donne la place d'un nœud créé par une commande : le milieu
+  du **canvas**, pas de la fenêtre. Le store sélectionne ce qu'il vient
+  d'ajouter (`addSelected`), pour que `F` le retrouve.
 - `canvasFlight` retient la **destination** de l'animation en cours : cinq clics
   rapides sur *Zoom in* font cinq pas, et une page quittée en plein déplacement
   est mémorisée là où elle allait.
@@ -1362,6 +1365,23 @@ revient entre 0,5 et 1. Durée : 250 ms (150 ms pour un pas de zoom), 0 avec
 - Les accélérateurs de zoom viennent du menu natif. `MenuCommandBridge` ne les
   écoute côté web que hors de Tauri (`isTauri()`), pour `npm run dev` : ils ne
   peuvent donc pas s'exécuter deux fois dans l'app.
+
+**Fluidité du canvas** — sélectionner ou glisser un bloc change `nodes` à chaque
+fois : seul ce bloc doit se rendre. Trois conditions, à garder :
+- les props d'objet et de fonction de `<CodeMirror>` ont une identité stable
+  (`BASIC_SETUP`, `handleChange`, `extensions` en `useMemo`). Sinon
+  `@uiw/react-codemirror` reconfigure l'éditeur à chaque rendu et injecte une
+  feuille de style de plus : 130 ms par image sur 40 blocs. Les callbacks
+  récents passent par des refs, jamais par une fermeture capturée ;
+- les handlers de **nœud** donnés à `<ReactFlow>` (`onNodeContextMenu`…) sont
+  stables, sinon React Flow rend tous ses nœuds ; les composants de
+  `NODE_TYPES` sont en `memo` ;
+- un nœud qui ne change pas garde son objet dans le store (`selectOnly`,
+  `patchNodeData`).
+
+**Rappel des gestes (`NavigationHints`)** — le conteneur prend la place laissée
+par les onglets (`flex: 1 1 0`, largeur minimale = forme compacte) et ses
+`@container` montrent plus de gestes selon cette place, pas selon la fenêtre.
 
 **Résultat de référence (`resultDiff.ts`)** — `setResultBaseline(id, true)`
 copie le résultat affiché (`displayedResult`, celui du bloc résultat s'il y en

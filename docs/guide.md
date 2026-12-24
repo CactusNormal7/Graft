@@ -98,7 +98,8 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
   projet), **puce de la base** (fichier ou `utilisateur@hôte:port/base` ; vert =
   connectée, orange = fichier introuvable ou serveur injoignable),
   **+ Block** (menu des types), **Zone**, **Run all**, bascule des
-  **dépendances détectées**, **Import**, recherche (⌘K), **Save**, zoom.
+  **dépendances détectées**, **Import**, recherche (⌘K), **Save**, zoom. Dans
+  une fenêtre étroite, *Zone*, *Note* et *Run all* ne gardent que leur icône.
 - **Page vide** : une carte rappelle les gestes de base (double-clic, clic
   droit, glisser un lien, `?`), propose un bloc *Query*, *Migration* ou
   *Procedure*, et, quand une base est liée, de **partir de la base** : diagramme
@@ -588,7 +589,9 @@ all, sauvegarde, réglages, afficher les dépendances…), **blocs** de toutes
 les pages (pour s'y rendre) et **favoris** (pour insérer leur référence). La
 recherche porte sur le titre **et tout le SQL** de chaque bloc : tape
 `orders total` pour retrouver le bloc qui utilise ces deux mots, où qu'ils
-soient dans le script, ou `#perf` pour les blocs portant ce tag. Le résultat montre le passage qui correspond et la page
+soient dans le script, ou `#perf` pour les blocs portant ce tag. Les titres qui
+correspondent passent en premier : `Block 13` puis ↵ ouvre ce bloc, même si
+d'autres citent 13 dans leur SQL. Le résultat montre le passage qui correspond et la page
 du bloc ; le choisir ouvre la page et centre le bloc. ↑/↓ pour naviguer, ↵
 pour valider, Échap pour fermer.
 
@@ -702,18 +705,22 @@ d'exécuter.
 
 ### Navigation sur le canvas
 Les gestes principaux sont rappelés en bas du canvas, à droite des onglets de
-pages (`?` ouvre la fiche complète).
+pages (`?` ouvre la fiche complète). Les onglets passent d'abord : s'ils prennent
+de la place, le rappel se réduit à l'essentiel (se déplacer, zoomer, recentrer).
+Quand tous les onglets ne tiennent pas, la molette les fait défiler ; l'onglet
+actif et **+** restent visibles.
 
 - **Déplacer la vue** : **molette** ou **deux doigts au trackpad** (Maj pour
   aller de côté), glisser le fond, **Espace + glisser** ou **clic milieu +
   glisser**. Les deux derniers marchent aussi en partant d'un bloc. Pendant la
   saisie dans un éditeur, Espace écrit une espace : utilise le clic milieu.
 - **Zoomer** : **⌘/Ctrl + molette** ou **pincement**, sous le pointeur ; les
-  boutons de la barre du haut et ⌘= / ⌘- zooment sur le centre.
+  boutons de la barre du haut et ⌘= / ⌘- zooment sur le centre. De 5 % à 200 %.
 - **Recentrer un bloc** : **`F`** sur le canvas, **⌘J / Ctrl+J** même pendant la
   saisie, ou le bouton viseur de la barre du haut. Le bloc sélectionné revient
   au centre à une taille lisible ; sans sélection, c'est le dernier bloc
-  utilisé, sinon le plus proche. Plusieurs blocs sélectionnés sont cadrés
+  utilisé, sinon le plus proche. Un bloc, une note ou une zone que tu viens
+  d'ajouter est sélectionné, donc c'est lui que `F` retrouve. Plusieurs blocs sélectionnés sont cadrés
   ensemble.
 - **Aller à un autre bloc** : la palette (⌘K, toutes pages confondues), la liste
   *Blocks* de la sidebar, un clic sur la **minimap** ou ⌥↑ / ⌥↓. Le bloc est
@@ -722,7 +729,8 @@ pages (`?` ouvre la fiche complète).
   apparaît en haut du canvas.
 - **Pages** : chaque page garde sa position et son zoom tant que le projet est
   ouvert (rien n'est écrit dans le `.graft`). Une page ouverte pour la première
-  fois s'affiche en entier.
+  fois s'affiche en entier, comme avec *Fit to screen* (dans la limite de 5 % :
+  environ 9 000 px de large dans une fenêtre de 800 px, sidebar ouverte).
 - **Défiler dans un bloc** (éditeur, résultats, note) : **sélectionne d'abord le
   bloc**. La molette fait alors défiler son contenu s'il dépasse, sinon elle
   déplace le canvas. Un geste commencé reste sur sa cible : arrivé au bout du
