@@ -1503,7 +1503,7 @@ lien d'exécution vers une table).
   une colonne par niveau de clés étrangères (une table est un niveau à droite des
   tables qu'elle référence ; un cycle est coupé là où il est rencontré).
   `usePageViewport` la cadre en entier, comme toute page ouverte pour la première fois.
-- `blocksSlice.addTableNode(table, position)` pose une table sur la page
+- `blocksSlice.addTableNode(table)` pose une table sur la page
   courante (une seule fois par page) depuis la sidebar.
 - Liens dérivés, jamais enregistrés (`useCanvasLinks.ts`) : `reference` entre
   deux tables, de la table qui porte la clé vers la table référencée
