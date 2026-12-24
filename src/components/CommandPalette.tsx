@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useOpenSchemaDump } from "./useOpenSchemaDump";
 import { useCanvasNavigation } from "../canvas/useCanvasNavigation";
 import { useCompareSchema } from "./useCompareSchema";
@@ -398,18 +398,15 @@ function usePaletteEntries(): PaletteEntry[] {
 /** ⌘K / Ctrl+K: run a command, jump to a block, or use a favorite. */
 export function CommandPalette() {
   const isOpen = useGraftStore((s) => s.isPaletteOpen);
+  return isOpen ? <OpenPalette /> : null;
+}
+
+/** Mounted for each opening: it starts empty, whatever was searched before. */
+function OpenPalette() {
   const setPaletteOpen = useGraftStore((s) => s.setPaletteOpen);
   const entries = usePaletteEntries();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => useGraftStore.getState().paletteInitialQuery);
   const [activeIndex, setActiveIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    setQuery(useGraftStore.getState().paletteInitialQuery);
-    setActiveIndex(0);
-    inputRef.current?.focus();
-  }, [isOpen]);
 
   const words = useMemo(() => searchWords(query), [query]);
   const matches = useMemo(
@@ -429,8 +426,6 @@ export function CommandPalette() {
     return entry.context ? `${entry.context} · ${detail ?? ""}` : detail;
   };
 
-  if (!isOpen) return null;
-
   const choose = (entry: PaletteEntry) => {
     setPaletteOpen(false);
     entry.run();
@@ -442,7 +437,7 @@ export function CommandPalette() {
         <div className="palette__search">
           <Command size={15} />
           <input
-            ref={inputRef}
+            autoFocus
             placeholder="Type a command, or search every block and note…"
             value={query}
             onChange={(event) => {
