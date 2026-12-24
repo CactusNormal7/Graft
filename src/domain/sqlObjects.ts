@@ -1,112 +1,401 @@
 /**
- * Lightweight static analysis of a block's SQL: which database objects it
- * creates, and which ones it reads or modifies.
+ * Static analysis of a block's SQL: which database objects it creates, and
+ * which ones it reads, modifies or calls. Used to draw dependency links
+ * between blocks; it never decides anything that touches the database.
  *
- * This is deliberately not a parser. It strips comments and string literals,
- * then looks for the handful of keyword patterns that name an object
- * (`CREATE TABLE x`, `FROM x`, `JOIN x`, `INSERT INTO x`, `REFERENCES x`…).
- * It is good enough to draw dependency links between blocks; it never decides
- * anything that touches the database.
+ * It reads the tokens of `sqlLexer` clause by clause rather than building a
+ * full syntax tree: every dialect of the three engines goes through, and a
+ * statement it does not understand only yields fewer names, never an error.
+ * Parentheses are walked as nested scopes, so it knows a subquery's `FROM`
+ * (tables) from `EXTRACT(year FROM d)` (a column); CTE names are scoped to
+ * their statement; routine bodies in dollar quotes are read as code.
+ *
+ * Names are compared on their last segment, lowercase: `public.users`,
+ * `"Users"` and `users` are the same object to the links.
  *
  * Pure module: no React, no store, no Tauri.
  */
+import { tokenizeSql, type SqlToken } from "./sqlLexer";
 
 export interface SqlObjects {
-  /** Objects created by the SQL (tables, views, indexes, triggers, routines). */
+  /** Objects created by the SQL (tables, views, indexes, triggers, routines,
+   *  sequences, types), in order of appearance. */
   creates: string[];
   /** Objects the SQL reads or modifies, excluding the ones it creates itself. */
   uses: string[];
   /** Routines the SQL may call (`name(…)`, `CALL name`), excluding the ones
-   *  it creates. Built-ins (`count`…) and keywords before a parenthesis are
-   *  in there too: only the names some block creates end up mattering. */
+   *  it creates. Built-ins (`count`…) and type modifiers (`varchar(…)`) are in
+   *  there too: only the names some block creates end up mattering. */
   calls: string[];
-}
-
-/** An identifier, optionally schema-qualified, in any of the usual quotings. */
-const IDENTIFIER = String.raw`(?:"[^"]+"|\x60[^\x60]+\x60|\[[^\]]+\]|[A-Za-z_][\w$]*)(?:\s*\.\s*(?:"[^"]+"|\x60[^\x60]+\x60|\[[^\]]+\]|[A-Za-z_][\w$]*))*`;
-
-const CREATE_PATTERN = new RegExp(
-  String.raw`\bcreate\s+(?:or\s+replace\s+)?(?:temp(?:orary)?\s+)?(?:unique\s+)?(?:materialized\s+)?` +
-    String.raw`(?:table|view|index|trigger|procedure|function)\s+(?:if\s+not\s+exists\s+)?(${IDENTIFIER})`,
-  "gi",
-);
-
-const USE_PATTERN = new RegExp(
-  String.raw`\b(?:from|join|into|update|references|alter\s+table|drop\s+(?:table|view)(?:\s+if\s+exists)?|truncate(?:\s+table)?)\s+(?:only\s+)?(${IDENTIFIER})`,
-  "gi",
-);
-
-/** `CREATE INDEX … ON table` / `CREATE TRIGGER … ON table`: the `ON` target. */
-const INDEX_OR_TRIGGER_TARGET = new RegExp(
-  String.raw`\bcreate\s+(?:unique\s+)?(?:index|trigger)\b[^;]*?\bon\s+(${IDENTIFIER})`,
-  "gi",
-);
-
-/** `name(…)` or `CALL name`: a routine call (or a column list, harmlessly). */
-const ROUTINE_CALL = new RegExp(String.raw`(?:\bcall\s+(${IDENTIFIER})|(${IDENTIFIER})\s*\()`, "gi");
-
-/** `FROM a, b c, d` — the extra tables of a comma-separated FROM list. */
-const FROM_LIST = new RegExp(
-  String.raw`\bfrom\s+(${IDENTIFIER}(?:\s+(?:as\s+)?[A-Za-z_]\w*)?(?:\s*,\s*${IDENTIFIER}(?:\s+(?:as\s+)?[A-Za-z_]\w*)?)+)`,
-  "gi",
-);
-
-/** Words that can follow FROM/INTO/UPDATE without being a table name. */
-const NOT_AN_OBJECT = new Set([
-  "select",
-  "values",
-  "set",
-  "where",
-  "lateral",
-  "unnest",
-  "json_each",
-  "json_tree",
-  "generate_series",
-  "dual",
-]);
-
-/** Remove comments and the content of string literals, keeping offsets sane. */
-export function stripCommentsAndStrings(sql: string): string {
-  return sql
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/--[^\n]*/g, " ")
-    .replace(/'(?:[^']|'')*'/g, "''");
 }
 
 /** Canonical form used to match names across blocks: unquoted, last segment
  *  (schema prefix dropped), lowercase. */
 export function normalizeObjectName(rawName: string): string {
   const lastSegment = rawName.split(".").pop() ?? rawName;
-  return lastSegment.trim().replace(/^["`[]|["`\]]$/g, "").toLowerCase();
-}
-
-function collectNames(sql: string, pattern: RegExp): string[] {
-  return [...sql.matchAll(pattern)].map((match) => normalizeObjectName(match[1]));
-}
-
-function collectRoutineCalls(sql: string): string[] {
-  return [...sql.matchAll(ROUTINE_CALL)].map((match) => normalizeObjectName(match[1] ?? match[2]));
-}
-
-function collectFromListNames(sql: string): string[] {
-  return [...sql.matchAll(FROM_LIST)].flatMap((match) =>
-    match[1].split(",").map((entry) => normalizeObjectName(entry.trim().split(/\s+/)[0])),
-  );
-}
-
-function unique(names: string[]): string[] {
-  return [...new Set(names.filter((name) => name && !NOT_AN_OBJECT.has(name)))];
+  return lastSegment
+    .trim()
+    .replace(/^["`[]|["`\]]$/g, "")
+    .toLowerCase();
 }
 
 export function analyzeSqlObjects(sql: string): SqlObjects {
-  const code = stripCommentsAndStrings(sql);
-  const creates = unique(collectNames(code, CREATE_PATTERN));
+  const analysis = new SqlAnalysis(tokenizeSql(sql));
+  analysis.run();
+  const creates = unique(analysis.creates);
   const createdHere = new Set(creates);
-  const uses = unique([
-    ...collectNames(code, USE_PATTERN),
-    ...collectNames(code, INDEX_OR_TRIGGER_TARGET),
-    ...collectFromListNames(code),
-  ]).filter((name) => !createdHere.has(name));
-  const calls = unique(collectRoutineCalls(code)).filter((name) => !createdHere.has(name));
-  return { creates, uses, calls };
+  return {
+    creates,
+    uses: unique(analysis.uses).filter((name) => !createdHere.has(name)),
+    calls: unique(analysis.calls).filter((name) => !createdHere.has(name)),
+  };
+}
+
+function unique(names: string[]): string[] {
+  return [...new Set(names.filter((name) => name !== ""))];
+}
+
+/** A set of words, written as one space-separated list. */
+function wordSet(words: string): Set<string> {
+  return new Set(words.split(" "));
+}
+
+/** Words that are never an object name, an alias or a routine. */
+const RESERVED_WORDS = wordSet(
+  "all and any as asc between by case cross default desc distinct do else end except exists fetch for " +
+    "force from full group having ignore in inner intersect into is join lateral left like limit natural " +
+    "not null offset on only or order outer partition qualify returning right select set straight_join " +
+    "tablesample then union use using values when where window with",
+);
+
+/** Names a `FROM` can reach that are not objects of the database. */
+const NOT_AN_OBJECT = new Set(["dual"]);
+
+/** Object kinds after `CREATE`, `ALTER` or `DROP`; a two-word kind is
+ *  recognized by its first word (`MATERIALIZED VIEW`). */
+const OBJECT_KINDS = wordSet("table view materialized index trigger procedure function sequence type event");
+/** What may stand between `DROP` / `TRUNCATE` and the first name. */
+const DROPPED_OBJECT_PREFIX = [...OBJECT_KINDS, "if", "exists", "only", "concurrently"];
+/** What may stand between `INTO` and the table (or PL/pgSQL variable). */
+const INTO_MODIFIERS = ["only", "strict", "temp", "temporary", "unlogged", "table"];
+/** At most this many modifiers between `CREATE` and the object kind
+ *  (`CREATE OR REPLACE TEMPORARY RECURSIVE VIEW`, MySQL `DEFINER = …`). */
+const MAX_CREATE_MODIFIERS = 12;
+
+/** Words before `UPDATE` that make it a trigger event or a lock clause
+ *  (`BEFORE UPDATE ON t`, `FOR UPDATE`, `ON CONFLICT DO UPDATE`), not a
+ *  statement on a table. */
+const NOT_A_STATEMENT_BEFORE_UPDATE = new Set(["for", "key", "do", "on", "before", "after", "or", "of"]);
+/** Words opening a query inside parentheses: a `FROM` there names tables. */
+const QUERY_VERBS = new Set(["select", "delete"]);
+/** Sequence functions name their sequence in a string: `nextval('seq')`. */
+const SEQUENCE_FUNCTIONS = new Set(["nextval", "currval", "setval", "lastval"]);
+
+interface QualifiedName {
+  /** The last segment, normalized. */
+  name: string;
+  /** Index of the first token after the name. */
+  next: number;
+}
+
+/** Where in the SQL a token sits: the whole text, or inside parentheses. */
+interface Scope {
+  isTopLevel: boolean;
+  hasQuery: boolean;
+}
+
+class SqlAnalysis {
+  readonly creates: string[] = [];
+  readonly uses: string[] = [];
+  readonly calls: string[] = [];
+  private readonly closingParenthesis: number[];
+  /** Uses of the statement being read, kept until its CTE names are known. */
+  private statementUses: string[] = [];
+  private statementCteNames = new Set<string>();
+
+  constructor(private readonly tokens: readonly SqlToken[]) {
+    this.closingParenthesis = matchParentheses(tokens);
+  }
+
+  run(): void {
+    this.walk(0, this.tokens.length, { isTopLevel: true, hasQuery: false });
+    this.endStatement();
+  }
+
+  /** Reads tokens `[start, end)`, one clause at a time. */
+  private walk(start: number, end: number, scope: Scope): void {
+    let index = start;
+    while (index < end) index = this.readAt(index, end, scope);
+  }
+
+  /** Reads what starts at `index` and returns where the next read starts. */
+  private readAt(index: number, end: number, scope: Scope): number {
+    const token = this.tokens[index];
+    if (isPunctuation(token, "(")) {
+      const closing = Math.min(this.closingParenthesis[index], end);
+      this.walk(index + 1, closing, { isTopLevel: false, hasQuery: false });
+      return closing + 1;
+    }
+    if (isPunctuation(token, ";")) {
+      if (scope.isTopLevel) this.endStatement();
+      return index + 1;
+    }
+    if (token.kind === "word") return this.readKeyword(index, end, scope);
+    if (token.kind === "quotedIdentifier") return this.readExpressionName(index);
+    return index + 1;
+  }
+
+  private readKeyword(index: number, end: number, scope: Scope): number {
+    const word = this.tokens[index].value;
+    if (QUERY_VERBS.has(word)) scope.hasQuery = true;
+    switch (word) {
+      case "create":
+        return this.readCreate(index + 1, end);
+      case "alter":
+        return this.readAlter(index + 1, end);
+      case "drop":
+      case "truncate":
+        return this.readNameList(this.skipWords(index + 1, DROPPED_OBJECT_PREFIX));
+      case "refresh":
+        return this.readUse(this.skipWords(index + 1, ["materialized", "view", "concurrently"]));
+      case "from":
+        return this.readFrom(index, scope);
+      case "join":
+        return this.readTableReference(index + 1);
+      case "into":
+        return this.readUse(this.skipWords(index + 1, INTO_MODIFIERS));
+      case "references":
+      case "copy":
+        return this.readUse(this.skipWords(index + 1, ["only"]));
+      case "lock":
+        return this.readUse(this.skipWords(index + 1, ["table", "tables", "only"]));
+      case "update":
+        return this.readUpdate(index);
+      case "call":
+        return this.readCall(index + 1);
+      case "as":
+        this.noteCteName(index);
+        return index + 1;
+      default:
+        return RESERVED_WORDS.has(word) ? index + 1 : this.readExpressionName(index);
+    }
+  }
+
+  /** `CREATE [modifiers] kind [IF NOT EXISTS] name`, then the `ON table` of
+   *  an index or a trigger. */
+  private readCreate(start: number, end: number): number {
+    const kindIndex = this.findObjectKind(start, end);
+    if (kindIndex === -1) return start;
+    const kind = this.tokens[kindIndex].value;
+    let index = this.skipWords(kindIndex + 1, ["view", "concurrently", "if", "not", "exists"]);
+    if (!this.isWordAt(index, "on")) {
+      const created = this.readQualifiedName(index);
+      if (!created) return index;
+      this.creates.push(created.name);
+      index = created.next;
+    }
+    if (kind !== "index" && kind !== "trigger") return index;
+    const onIndex = this.findWord(index, end, "on");
+    return onIndex === -1 ? index : this.readUse(this.skipWords(onIndex + 1, ["only"]));
+  }
+
+  private findObjectKind(start: number, end: number): number {
+    const limit = Math.min(end, start + MAX_CREATE_MODIFIERS);
+    for (let index = start; index < limit; index += 1) {
+      const token = this.tokens[index];
+      if (isPunctuation(token, ";") || isPunctuation(token, "(")) return -1;
+      if (token.kind === "word" && OBJECT_KINDS.has(token.value)) return index;
+    }
+    return -1;
+  }
+
+  /** `ALTER kind [IF EXISTS] [ONLY] name`; `RENAME TO other` creates `other`. */
+  private readAlter(start: number, end: number): number {
+    if (!this.isObjectKindAt(start)) return start;
+    const index = this.skipWords(start + 1, ["view", "if", "exists", "only"]);
+    const altered = this.readQualifiedName(index);
+    if (!altered) return index;
+    this.statementUses.push(altered.name);
+    const renameIndex = this.findWord(altered.next, end, "rename");
+    if (renameIndex !== -1 && this.isWordAt(renameIndex + 1, "to")) {
+      const renamed = this.readQualifiedName(renameIndex + 2);
+      if (renamed) this.creates.push(renamed.name);
+    }
+    return altered.next;
+  }
+
+  /** `FROM a x, b AS y, (subquery) z` — unless it is the `FROM` of
+   *  `EXTRACT(… FROM …)` or `IS DISTINCT FROM`. */
+  private readFrom(index: number, scope: Scope): number {
+    const isTableList = (scope.isTopLevel || scope.hasQuery) && !this.isWordAt(index - 1, "distinct");
+    if (!isTableList) return index + 1;
+    let next = this.readTableReference(index + 1);
+    while (isPunctuation(this.tokens[next], ",")) next = this.readTableReference(next + 1);
+    return next;
+  }
+
+  /** One table of a `FROM` or a `JOIN`, with its alias. A subquery is walked;
+   *  a table function (`generate_series(…)`) counts as a call. */
+  private readTableReference(start: number): number {
+    const index = this.skipWords(start, ["only", "lateral"]);
+    const token = this.tokens[index];
+    if (!token) return index;
+    if (isPunctuation(token, "(")) {
+      const closing = this.closingParenthesis[index];
+      this.walk(index + 1, closing, { isTopLevel: false, hasQuery: false });
+      return this.skipAlias(closing + 1);
+    }
+    const table = this.readQualifiedName(index);
+    if (!table) return index;
+    if (isPunctuation(this.tokens[table.next], "(")) {
+      this.calls.push(table.name);
+      return table.next;
+    }
+    if (!NOT_AN_OBJECT.has(table.name)) this.statementUses.push(table.name);
+    const afterInheritanceStar = isPunctuation(this.tokens[table.next], "*") ? table.next + 1 : table.next;
+    return this.skipAlias(afterInheritanceStar);
+  }
+
+  /** `[AS] alias [(column, …)]`. */
+  private skipAlias(start: number): number {
+    const index = this.skipWords(start, ["as"]);
+    if (!this.isNameStartAt(index)) return start;
+    const afterAlias = index + 1;
+    const hasColumnAliases = isPunctuation(this.tokens[afterAlias], "(");
+    return hasColumnAliases ? this.closingParenthesis[afterAlias] + 1 : afterAlias;
+  }
+
+  private readUpdate(index: number): number {
+    const previous = this.tokens[index - 1];
+    const isLockOrTriggerEvent = previous?.kind === "word" && NOT_A_STATEMENT_BEFORE_UPDATE.has(previous.value);
+    if (isLockOrTriggerEvent) return index + 1;
+    return this.readUse(this.skipWords(index + 1, ["only", "low_priority", "ignore"]));
+  }
+
+  private readCall(index: number): number {
+    const routine = this.readQualifiedName(index);
+    if (!routine) return index;
+    this.calls.push(routine.name);
+    return routine.next;
+  }
+
+  /** `name AS (`, right after `WITH`, `RECURSIVE` or `,`: a CTE, which the
+   *  statement then reads like a table that no block creates. */
+  private noteCteName(asIndex: number): void {
+    if (!this.opensCteBody(asIndex + 1)) return;
+    let nameIndex = asIndex - 1;
+    if (isPunctuation(this.tokens[nameIndex], ")")) nameIndex = this.openingParenthesisOf(nameIndex) - 1;
+    const name = this.tokens[nameIndex];
+    const before = this.tokens[nameIndex - 1];
+    if (!name || !isIdentifier(name) || !before) return;
+    const isAfterWithOrComma =
+      isPunctuation(before, ",") ||
+      (before.kind === "word" && (before.value === "with" || before.value === "recursive"));
+    if (isAfterWithOrComma) this.statementCteNames.add(name.value.toLowerCase());
+  }
+
+  /** `(`, `MATERIALIZED (` or `NOT MATERIALIZED (`. */
+  private opensCteBody(index: number): boolean {
+    const afterHints = this.skipWords(index, ["not", "materialized"]);
+    return isPunctuation(this.tokens[afterHints], "(");
+  }
+
+  /** A name met in an expression: a call when `(` follows; `nextval('seq')`
+   *  also names its sequence. Columns and aliases are skipped. */
+  private readExpressionName(index: number): number {
+    const reference = this.readQualifiedName(index);
+    if (!reference) return index + 1;
+    if (!isPunctuation(this.tokens[reference.next], "(")) return reference.next;
+    this.calls.push(reference.name);
+    const argument = this.tokens[reference.next + 1];
+    if (SEQUENCE_FUNCTIONS.has(reference.name) && argument?.kind === "string") {
+      this.statementUses.push(normalizeObjectName(argument.value));
+    }
+    return reference.next;
+  }
+
+  /** `name, name, …` (DROP, TRUNCATE). */
+  private readNameList(start: number): number {
+    let index = this.readUse(start);
+    while (isPunctuation(this.tokens[index], ",")) index = this.readUse(index + 1);
+    return index;
+  }
+
+  private readUse(index: number): number {
+    const used = this.readQualifiedName(index);
+    if (!used) return index;
+    this.statementUses.push(used.name);
+    return used.next;
+  }
+
+  /** `a`, `a.b`, `"A"."b"`…: the name starting at `index`, if any. */
+  private readQualifiedName(index: number): QualifiedName | null {
+    if (!this.isNameStartAt(index)) return null;
+    let last = index;
+    while (isPunctuation(this.tokens[last + 1], ".") && this.tokens[last + 2] && isIdentifier(this.tokens[last + 2])) {
+      last += 2;
+    }
+    return { name: this.tokens[last].value.toLowerCase(), next: last + 1 };
+  }
+
+  private endStatement(): void {
+    for (const name of this.statementUses) {
+      if (!this.statementCteNames.has(name)) this.uses.push(name);
+    }
+    this.statementUses = [];
+    this.statementCteNames = new Set();
+  }
+
+  private skipWords(start: number, words: readonly string[]): number {
+    let index = start;
+    while (this.tokens[index]?.kind === "word" && words.includes(this.tokens[index].value)) index += 1;
+    return index;
+  }
+
+  /** The first `word` in `[start, end)` before the statement ends. */
+  private findWord(start: number, end: number, word: string): number {
+    for (let index = start; index < end; index += 1) {
+      if (isPunctuation(this.tokens[index], ";")) return -1;
+      if (this.isWordAt(index, word)) return index;
+    }
+    return -1;
+  }
+
+  private isWordAt(index: number, word: string): boolean {
+    const token = this.tokens[index];
+    return token?.kind === "word" && token.value === word;
+  }
+
+  private isObjectKindAt(index: number): boolean {
+    const token = this.tokens[index];
+    return token?.kind === "word" && OBJECT_KINDS.has(token.value);
+  }
+
+  private isNameStartAt(index: number): boolean {
+    const token = this.tokens[index];
+    return token !== undefined && isIdentifier(token) && !(token.kind === "word" && RESERVED_WORDS.has(token.value));
+  }
+
+  private openingParenthesisOf(closingIndex: number): number {
+    return this.closingParenthesis.findIndex((closing, index) => closing === closingIndex && index < closingIndex);
+  }
+}
+
+function isPunctuation(token: SqlToken | undefined, character: string): boolean {
+  return token?.kind === "punctuation" && token.value === character;
+}
+
+function isIdentifier(token: SqlToken): boolean {
+  return token.kind === "word" || token.kind === "quotedIdentifier";
+}
+
+/** For each `(`, the index of its `)` (the token count when unclosed). */
+function matchParentheses(tokens: readonly SqlToken[]): number[] {
+  const closing = new Array<number>(tokens.length).fill(tokens.length);
+  const openIndexes: number[] = [];
+  tokens.forEach((token, index) => {
+    if (isPunctuation(token, "(")) openIndexes.push(index);
+    if (isPunctuation(token, ")") && openIndexes.length > 0) closing[openIndexes.pop()!] = index;
+  });
+  return closing;
 }

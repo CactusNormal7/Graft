@@ -279,7 +279,8 @@ Graft/
 │   ├── domain/               # logique PURE (ni React, ni store, ni Tauri), testée
 │   │   ├── connections.ts    # description d'une connexion (SQLite / PostgreSQL / MySQL), libellés, validation
 │   │   ├── links.ts          # types de liens, validation (boucle, doublon), ordre d'exécution, amont/aval
-│   │   ├── sqlObjects.ts     # analyse légère du SQL : objets créés / utilisés
+│   │   ├── sqlLexer.ts       # lexer SQL tolérant (commentaires imbriqués, chaînes E'', identifiants "" ` [], dollar quotes) + tests
+│   │   ├── sqlObjects.ts     # analyse du SQL par clauses sur les jetons : objets créés / utilisés / appelés + tests
 │   │   ├── dependencies.ts   # liens « dépendance » déduits (B utilise une table ou appelle une routine créée par A)
 │   │   ├── snippets.ts       # favoris : expansion {{nom}} + normalisation des noms
 │   │   ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject
@@ -650,19 +651,32 @@ passent en `queued`, le lien en cours s'anime, et **la chaîne s'arrête à la
 première erreur** (les suivants repassent `idle`, un toast le dit). Raccourci
 éditeur : **⇧⌘↵ / Shift+Ctrl+Entrée**.
 
-**Dépendances détectées** (`sqlObjects.ts`, `dependencies.ts`) : une analyse
-légère (commentaires et chaînes retirés, puis motifs `CREATE TABLE/VIEW/INDEX/
-TRIGGER…`, `FROM`, `JOIN`, `INTO`, `UPDATE`, `REFERENCES`, `ALTER/DROP TABLE`,
-listes `FROM a, b`) relie le bloc qui **crée** un objet aux blocs qui
+**Dépendances détectées** (`sqlLexer.ts`, `sqlObjects.ts`, `dependencies.ts`) :
+le SQL est découpé en **jetons** par un lexer qui lit comme les moteurs
+(commentaires `/* */` imbriqués, chaînes `''` et `E'\''`, identifiants `"…"`,
+`` `…` ``, `[…]`, corps `$tag$ … $tag$` lus comme du code), puis analysé
+**clause par clause** : `CREATE` (tables, vues, vues matérialisées, index,
+triggers, routines, séquences, types ; le `ON table` d'un index ou trigger),
+`ALTER … RENAME TO` (crée le nouveau nom), `FROM`/`JOIN` (listes, alias,
+sous-requêtes, fonctions de table comptées comme appels), `INTO`, `UPDATE`
+(pas `FOR UPDATE`, `DO UPDATE`, `BEFORE UPDATE ON`), `REFERENCES`, `DROP`,
+`TRUNCATE`, `REFRESH`, `COPY`, `LOCK`, `nextval('seq')`. Les parenthèses sont
+des portées : un `FROM` n'y nomme des tables qu'après un `SELECT`/`DELETE`
+(donc pas `EXTRACT(year FROM d)`), et les noms de CTE valent pour leur seule
+instruction. Choix assumé : pas d'arbre syntaxique complet ni de bibliothèque
+de parsing (elles refusent du SQL valide des dialectes, comme le parseur de
+sql-language-server) ; une instruction non comprise donne moins de noms,
+jamais une erreur. Cette analyse relie le bloc qui **crée** un objet aux blocs qui
 l'**utilisent** ; une fonction ou procédure créée sur la page est aussi reliée
 aux blocs qui l'**appellent** (`nom(…)`, `CALL nom`, `EXECUTE FUNCTION nom` —
 champ `calls`, à part de `uses` car il contient aussi les fonctions natives,
 sans effet tant qu'aucun bloc ne crée ce nom). Ces liens ne sont **jamais sauvegardés** : ils sont recalculés
 (mémoïsés sur le SQL, pas sur les positions) par `useDependencyLinks`, et masqués
 quand un lien `flow` relie déjà les deux blocs dans le même sens. Affichage
-basculable (toolbar, menu du canvas, palette ; préférence mémorisée). Ce n'est
-pas un parseur : l'analyse sert à **montrer**, jamais à décider d'une action sur
-la base.
+basculable (toolbar, menu du canvas, palette ; préférence mémorisée).
+L'analyse sert à **montrer**, jamais à décider d'une action sur la base.
+`unknownTables.ts` (soulignement des tables inconnues) garde ses propres motifs
+pour l'instant.
 
 
 ### Éditeur SQL & autocomplétion
@@ -1514,7 +1528,7 @@ clés générées). Vérifiés sur PostgreSQL 16 et MariaDB 10.11.
 **Tests frontend (Vitest)** — fichiers `*.test.ts` à côté du code testé,
 environnement `node`, config reprise de `vite.config.ts`. Couvrent les modules
 purs (`orm.ts`, `rowSql.ts`, `resultShape.ts`, `snippets.ts`, `sqlFormat.ts` avec
-ses trois dialectes, `links.ts`, `sqlObjects.ts`, `paths.ts`, `connections.ts`,
+ses trois dialectes, `links.ts`, `sqlLexer.ts`, `sqlObjects.ts`, `paths.ts`, `connections.ts`,
 `savedConnections.ts`) et le store
 (`useGraftStore.test.ts` : modifications non sauvegardées, liens et chaînes,
 connexions serveur et trousseau, avec `@tauri-apps/api/core` et `src/native.ts`
