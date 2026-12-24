@@ -1,7 +1,9 @@
 mod bridge;
+mod claude_desktop;
 mod credentials;
 mod db;
 mod dialogs;
+pub mod known_projects;
 pub mod mcp;
 mod menu;
 mod notebook;
@@ -104,6 +106,7 @@ pub fn run() {
             dialogs::confirm_dialog,
             set_unsaved_changes,
             menu::set_project_commands_enabled,
+            claude_desktop::install_in_claude_desktop,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

@@ -10,7 +10,7 @@ import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
 import { useOpenSchemaDump } from "./useOpenSchemaDump";
 import { useNewBlockPosition } from "../canvas/useNewBlockPosition";
 import { useGraftStore, type GraftState } from "../store/useGraftStore";
-import { setProjectCommandsEnabled } from "../native";
+import { installInClaudeDesktop, setProjectCommandsEnabled } from "../native";
 
 const MENU_COMMAND_EVENT = "menu-command";
 const ZOOM_DURATION_MS = 150;
@@ -22,6 +22,16 @@ const isCanvasShown = (state: GraftState) => state.view === "canvas" && state.pr
 
 /** Commands that only make sense while a project's canvas is shown. */
 const CANVAS_ONLY_PREFIXES = ["view.", "block.", "edit."];
+
+async function addGraftToClaudeDesktop() {
+  const { notify } = useGraftStore.getState();
+  try {
+    const configFile = await installInClaudeDesktop();
+    notify("success", "Graft is in Claude Desktop: restart it to see your projects.", configFile);
+  } catch (error) {
+    notify("error", "Could not add Graft to Claude Desktop.", String(error));
+  }
+}
 
 export function MenuCommandBridge() {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
@@ -71,6 +81,7 @@ export function MenuCommandBridge() {
     "block.reset_session": () => void store().resetDatabaseSession(),
     "block.cancel_query": () => void store().cancelRunningQuery(),
     "help.keyboard_shortcuts": () => store().setShortcutsOpen(true),
+    "help.install_claude_desktop": () => void addGraftToClaudeDesktop(),
   };
 
   useEffect(() => {

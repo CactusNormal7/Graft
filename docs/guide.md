@@ -746,13 +746,23 @@ requêtes en **lecture seule** (toute écriture est refusée par la base
 elle-même), et **écrire des blocs** que tu relis et exécutes toi-même dans
 Graft. L'app n'a pas besoin d'être ouverte.
 
-Le construire (depuis `src-tauri/`) :
+Le plus simple : **Help ▸ Install in Claude Desktop…**, puis redémarrer
+Claude Desktop. Claude voit alors les projets que tu as ouverts dans Graft
+(et seulement ceux-là). L'ancienne configuration de Claude Desktop est gardée
+à côté (`claude_desktop_config.json.bak`).
+
+Pour Claude Code, ou pour limiter Claude à certains projets, le construire
+(depuis `src-tauri/`) :
 
 ```bash
 cargo build --release --bin graft-mcp   # → target/release/graft-mcp
 ```
 
-Puis le déclarer avec les projets qu'il peut lire, et seulement ceux-là :
+(L'installeur de Graft le contient déjà : `pnpm tauri:build` le compile et
+l'embarque.)
+
+Puis le déclarer avec les projets qu'il peut lire, et seulement ceux-là
+(sans projet en argument, ce sont ceux ouverts dans Graft) :
 
 ```bash
 # Claude Code
@@ -785,7 +795,7 @@ trousseau.
 ## 5. Construire un binaire distribuable
 
 ```bash
-pnpm tauri build
+pnpm tauri:build   # compile aussi graft-mcp (serveur MCP pour Claude) et l'embarque
 ```
 
 Génère l'exécutable/installeur dans `src-tauri/target/release/` (et le bundle

@@ -1,13 +1,16 @@
 //! `graft-mcp`: lets Claude (Desktop, Code) work in Graft projects over the
 //! Model Context Protocol, on stdio. It works without the app open, straight
-//! on the `.graft` files it is given and their databases.
+//! on the `.graft` files it is given (or the projects opened in Graft) and
+//! their databases.
 //!
 //! Guardrails:
 //! - the databases are only read: every query, block run and plan goes
 //!   through `db::run_read_only`, where the database itself refuses writes;
 //! - Claude may create and edit blocks, saved to the project file, but
 //!   nothing it writes is run: the user reviews and runs blocks in the app;
-//! - only the projects named on the command line are reachable;
+//! - only the projects named on the command line are reachable, or, with no
+//!   argument, the projects opened in Graft (`known_projects`): never a path
+//!   the client sends;
 //! - passwords stay in the OS keychain, never in an answer.
 
 mod blocks;
@@ -18,6 +21,8 @@ mod resources;
 mod sql_text;
 
 use std::path::PathBuf;
+
+use crate::known_projects::KnownProjects;
 
 use rmcp::handler::server::router::{prompt::PromptRouter, tool::ToolRouter};
 use rmcp::handler::server::wrapper::Parameters;
@@ -52,16 +57,18 @@ shown on the canvas, and the user reviews and runs it in Graft.";
 
 #[derive(Clone)]
 pub struct GraftServer {
-    projects: Vec<PathBuf>,
+    projects: ProjectScope,
     tool_router: ToolRouter<Self>,
     prompt_router: PromptRouter<Self>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
-struct ProjectArgs {
+struct ListBlocksArgs {
     /// Project name or path, as list_projects gives it.
     project: String,
+    /// Only the blocks of this page (its name); every page when left out.
+    page: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -167,7 +174,7 @@ struct BlockSummary<'a> {
 
 #[tool_router]
 impl GraftServer {
-    pub fn new(projects: Vec<PathBuf>) -> Self {
+    pub fn new(projects: ProjectScope) -> Self {
         Self {
             projects,
             tool_router: Self::tool_router(),
@@ -179,6 +186,7 @@ impl GraftServer {
     fn list_projects(&self) -> Result<String, String> {
         let summaries: Vec<ProjectSummary> = self
             .projects
+            .paths()?
             .iter()
             .map(|path| Project::load(path).map(|project| summarize(&project)))
             .collect::<Result<_, _>>()?;
@@ -203,11 +211,17 @@ impl GraftServer {
     #[tool(
         description = "List a project's SQL blocks: id, page, title, type and the database each runs on."
     )]
-    fn list_blocks(&self, Parameters(args): Parameters<ProjectArgs>) -> Result<String, String> {
+    fn list_blocks(&self, Parameters(args): Parameters<ListBlocksArgs>) -> Result<String, String> {
         let project = self.find_project(&args.project)?;
+        let is_wanted_page = |page: &str| {
+            args.page
+                .as_deref()
+                .is_none_or(|wanted| wanted.eq_ignore_ascii_case(page))
+        };
         let summaries: Vec<BlockSummary> = project
             .blocks
             .iter()
+            .filter(|block| is_wanted_page(&block.page))
             .map(|block| BlockSummary {
                 id: &block.id,
                 page: &block.page,
@@ -360,7 +374,11 @@ impl ServerHandler for GraftServer {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
         let mut listed = Vec::new();
-        for path in &self.projects {
+        let paths = self
+            .projects
+            .paths()
+            .map_err(|error| ErrorData::internal_error(error, None))?;
+        for path in &paths {
             let project =
                 Project::load(path).map_err(|error| ErrorData::internal_error(error, None))?;
             listed.push(
@@ -429,15 +447,12 @@ impl ServerHandler for GraftServer {
 impl GraftServer {
     /// The project named `wanted` (its name or its path), among those this server was given.
     fn find_project(&self, wanted: &str) -> Result<Project, String> {
-        if let Some(path) = self
-            .projects
-            .iter()
-            .find(|path| path.to_string_lossy() == wanted)
-        {
+        let paths = self.projects.paths()?;
+        if let Some(path) = paths.iter().find(|path| path.to_string_lossy() == wanted) {
             return Project::load(path);
         }
         let mut matches = Vec::new();
-        for path in &self.projects {
+        for path in &paths {
             let project = Project::load(path)?;
             if project.name.eq_ignore_ascii_case(wanted) {
                 matches.push(project);
@@ -534,8 +549,27 @@ fn to_json(value: &impl Serialize) -> Result<String, String> {
     serde_json::to_string(value).map_err(|error| error.to_string())
 }
 
-/// Serve the projects at `projects` on stdin/stdout until the client leaves.
-pub async fn serve_stdio(projects: Vec<PathBuf>) -> Result<(), String> {
+/// The projects the server may reach.
+#[derive(Clone)]
+pub enum ProjectScope {
+    /// Exactly these files, named on the command line.
+    Given(Vec<PathBuf>),
+    /// The projects opened in Graft, listed in this file. It is read again
+    /// at each call, so a project opened in the meantime is there.
+    OpenedInGraft(PathBuf),
+}
+
+impl ProjectScope {
+    fn paths(&self) -> Result<Vec<PathBuf>, String> {
+        match self {
+            ProjectScope::Given(paths) => Ok(paths.clone()),
+            ProjectScope::OpenedInGraft(file) => Ok(KnownProjects::load(file)?.existing()),
+        }
+    }
+}
+
+/// Serve the projects of `projects` on stdin/stdout until the client leaves.
+pub async fn serve_stdio(projects: ProjectScope) -> Result<(), String> {
     let service = GraftServer::new(projects)
         .serve(rmcp::transport::stdio())
         .await

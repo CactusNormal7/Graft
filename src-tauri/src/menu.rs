@@ -92,6 +92,11 @@ const SCHEMA_DUMP: Command = command("block.schema_dump", "Open Schema as SQL", 
 const RESET_SESSION: Command = command("block.reset_session", "Reset Database Session", None);
 const CANCEL_QUERY: Command = command("block.cancel_query", "Cancel Running Query", None);
 const KEYBOARD_SHORTCUTS: Command = command("help.keyboard_shortcuts", "Keyboard Shortcuts", None);
+const INSTALL_IN_CLAUDE_DESKTOP: Command = command(
+    "help.install_claude_desktop",
+    "Install in Claude Desktop…",
+    None,
+);
 const RUN_ALL: Command = command("block.run_all", "Run All Blocks", Some("CmdOrCtrl+Shift+R"));
 const RUN_PENDING_MIGRATIONS: Command = command(
     "block.run_pending_migrations",
@@ -101,7 +106,12 @@ const RUN_PENDING_MIGRATIONS: Command = command(
 
 /// Commands that work without an open project; every other Graft item acts
 /// on the canvas and is greyed out on the home screen.
-const ALWAYS_AVAILABLE: [&str; 3] = [NEW_PROJECT.id, OPEN_PROJECT.id, KEYBOARD_SHORTCUTS.id];
+const ALWAYS_AVAILABLE: [&str; 4] = [
+    NEW_PROJECT.id,
+    OPEN_PROJECT.id,
+    KEYBOARD_SHORTCUTS.id,
+    INSTALL_IN_CLAUDE_DESKTOP.id,
+];
 
 /// Grey out (or enable again) the items that need an open project. System
 /// items (copy, minimize, quit…) are never touched.
@@ -219,6 +229,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 
     let help_menu = SubmenuBuilder::new(app, "Help")
         .item(&item(app, &KEYBOARD_SHORTCUTS)?)
+        .separator()
+        .item(&item(app, &INSTALL_IN_CLAUDE_DESKTOP)?)
         .build()?;
 
     let mut menu_bar = MenuBuilder::new(app);

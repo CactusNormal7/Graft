@@ -394,6 +394,8 @@ Graft/
         ├── main.rs           # appelle graft_lib::run()
         ├── bin/graft-mcp.rs  # serveur MCP pour Claude (stdio) : graft_lib::mcp::serve_stdio(projets)
         ├── bridge.rs         # pont en direct app ↔ graft-mcp (127.0.0.1 + jeton, bridge.json)
+        ├── known_projects.rs # projets ouverts dans Graft (projects.json), servis par graft-mcp sans argument
+        ├── claude_desktop.rs # « Install in Claude Desktop… » : entrée graft dans claude_desktop_config.json
         ├── mcp/
         │   ├── mod.rs        # tools MCP (projets, schéma, blocs, requêtes en lecture seule, édition de blocs)
         │   ├── project.rs    # lecture des .graft (toutes versions) côté Rust + tests
@@ -1500,8 +1502,8 @@ Un nœud `group` (`GroupNode.tsx`, data `GroupBlockData { title, color }`) est u
 **Prérequis :** Node + pnpm, Rust stable (+ prérequis Tauri de l'OS).
 
 **Cibles de build :**
-- **macOS** : builder depuis un Mac (`pnpm tauri build` → `.app` + `.dmg`).
-- **Windows** : builder depuis Windows natif (`pnpm tauri build` → `.exe` +
+- **macOS** : builder depuis un Mac (`pnpm tauri:build` → `.app` + `.dmg`).
+- **Windows** : builder depuis Windows natif (`pnpm tauri:build` → `.exe` +
   installeur MSI). **Pas depuis WSL** — WSL produit un binaire Linux qui
   s'affichera à travers WSLg avec des décors GTK, pas la vraie chrome
   Windows.
@@ -1525,7 +1527,7 @@ Un nœud `group` (`GroupNode.tsx`, data `GroupBlockData { title, color }`) est u
 ```bash
 pnpm install        # deps frontend
 pnpm tauri dev      # lance l'app desktop (Vite + compile Rust + ouvre la fenêtre)
-pnpm tauri build    # build un binaire distribuable
+pnpm tauri:build    # build un binaire distribuable (avec le sidecar graft-mcp)
 pnpm build          # type-check (tsc) + build frontend seul
 cargo check         # (dans src-tauri/) vérifie le backend Rust
 pnpm test           # tests frontend (Vitest, une passe)
@@ -1584,10 +1586,24 @@ peut écrire des blocs, jamais les exécuter.**
   réutiliser `db` sans refonte ; le binaire embarque donc les dépendances de
   l'app (Tauri compris). L'extraction reste à faire si sa taille gêne.
 - **Périmètre** : seuls les projets passés en argument
-  (`graft-mcp a.graft b.graft`) sont lisibles ; relus sur disque à chaque appel.
+  (`graft-mcp a.graft b.graft`) sont lisibles ; sans argument, les projets
+  ouverts dans Graft (`src-tauri/src/known_projects.rs` :
+  `<données utilisateur>/Graft/projects.json`, complété par `load_notebook` et
+  `save_notebook`, relu à chaque appel, fichiers supprimés ignorés). Jamais un
+  chemin envoyé par le client. Projets relus sur disque à chaque appel.
+- **Livré avec l'app** : `scripts/build-sidecars.mjs [triple]` compile
+  `graft-mcp` en release et le copie en `src-tauri/binaries/graft-mcp-<triple>`
+  (ignoré par Git) ; `src-tauri/tauri.bundle.conf.json` le déclare en
+  `externalBin`, ajouté seulement au bundle (`pnpm tauri:build`, workflow
+  *Release*) pour que `cargo build` / la CI n'en dépendent pas. Tauri
+  l'installe à côté de l'exécutable. **Help ▸ Install in Claude Desktop…**
+  (`claude_desktop.rs`) y ajoute l'entrée `graft` (commande = ce binaire,
+  sans argument) dans `claude_desktop_config.json` (`dirs::config_dir()/Claude`),
+  en gardant le reste du fichier, avec une copie `.json.bak` de l'ancien ; un
+  fichier qui n'est pas un objet JSON est refusé, pas écrasé.
 - **Tools** : `list_projects` (bases avec moteur et emplacement, jamais de mot
   de passe), `get_schema(project, database?)` (même introspection que l'app),
-  `list_blocks(project)`, `read_block(project, block_id)`,
+  `list_blocks(project, page?)`, `read_block(project, block_id)`,
   `run_query(project, sql, database?)` (200 lignes au plus),
   `run_block(project, block_id)` (sur la base du bloc, favoris développés ; un
   bloc à paramètres `:nom` est refusé : leurs valeurs ne vivent que dans
@@ -1681,8 +1697,8 @@ voir *Pont en direct* ci-dessus).
 
 **Phasage :** serveur MCP stdio en lecture seule, trois moteurs (fait) →
 surveillance de fichier dans l'app (faite) → édition de blocs (faite) → pont
-live (fait) → binaire livré en sidecar + « Installer dans Claude Desktop » →
-écritures opt-in → connecteur distant si une brique cloud voit le jour.
+live (fait) → binaire livré en sidecar + « Installer dans Claude Desktop »
+(fait) → écritures opt-in → connecteur distant si une brique cloud voit le jour.
 
 > Distinct de l'autre direction possible — **Claude dans Graft** (panneau
 > assistant appelant l'API Claude depuis l'app) — qui peut venir en complément

@@ -45,6 +45,10 @@ jobs:
         with:
           workspaces: src-tauri
 
+      # Claude's MCP server, bundled next to the app (tauri.bundle.conf.json).
+      - name: Build the graft-mcp sidecar
+        run: node scripts/build-sidecars.mjs ${{ matrix.rust-targets }}
+
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -54,4 +58,4 @@ jobs:
           releaseBody: Installers for macOS (Apple silicon and Intel) and Windows. Not code-signed yet.
           releaseDraft: true
           prerelease: true
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} --config src-tauri/tauri.bundle.conf.json

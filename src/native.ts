@@ -44,6 +44,9 @@ export const confirmDialog = (title: string, message: string, okLabel: string) =
 export const setUnsavedChanges = (dirty: boolean) =>
   invoke<void>("set_unsaved_changes", { dirty });
 
+/** Add Graft's MCP server to Claude Desktop's configuration; resolves to the config file written. */
+export const installInClaudeDesktop = () => invoke<string>("install_in_claude_desktop");
+
 /** Grey out the menu bar items that need an open project, or enable them. */
 export const setProjectCommandsEnabled = (enabled: boolean) =>
   invoke<void>("set_project_commands_enabled", { enabled });
