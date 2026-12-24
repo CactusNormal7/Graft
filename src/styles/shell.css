@@ -400,19 +400,26 @@
 
 .page-tabs__list {
   display: flex;
-  flex: 1;
+  flex: 0 1 auto;
   align-items: center;
   gap: 4px;
   min-width: 0;
   overflow-x: auto;
+  scrollbar-width: none;
 }
 
+/* The pages come first: the hints take the room they leave, whatever the window
+   or the number of pages, and never less than their compact form. */
 .navigation-hints {
   display: flex;
-  flex: none;
+  flex: 1 1 0;
   align-items: center;
+  justify-content: flex-end;
   gap: 14px;
+  min-width: 330px;
   padding-left: 14px;
+  overflow: hidden;
+  container-type: inline-size;
   color: var(--text-2);
   font-size: var(--text-sm);
   white-space: nowrap;
@@ -443,15 +450,26 @@
   background: var(--panel-3);
 }
 
-/* The pages come first in a narrow window: "?" still leads to every shortcut. */
-@media (max-width: 1000px) {
-  .navigation-hints__item:nth-of-type(n + 4) {
-    display: none;
+.navigation-hints__other-key,
+.navigation-hints__item.is-secondary {
+  display: none;
+}
+
+@container (min-width: 410px) {
+  .navigation-hints__other-key {
+    display: inline;
+  }
+}
+
+@container (min-width: 640px) {
+  .navigation-hints__item.is-secondary {
+    display: inline-flex;
   }
 }
 
 .page-tabs__tab,
 .page-tabs__input {
+  flex: none;
   height: 26px;
   padding: 0 12px;
   border: 1px solid transparent;
