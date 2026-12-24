@@ -92,6 +92,38 @@ pub(super) async fn run_on(
     Ok(collector.finish())
 }
 
+/// Run one statement read-only on a fresh connection: the session and its
+/// transaction are both read-only, so even a DDL statement's implicit commit
+/// lands in a read-only transaction. Preparing it first refuses several
+/// statements; it then runs through the text protocol, like a block.
+pub(super) async fn run_read_only(
+    server: &ServerConnection,
+    password: Option<&str>,
+    sql: &str,
+    max_rows: usize,
+) -> Result<QueryResult, String> {
+    let mut connection = connect(server, password).await?;
+    let outcome = run_read_only_on(&mut connection, sql, max_rows).await;
+    // The answer is already read, and the server ends the transaction with the connection.
+    let _ = connection.close().await;
+    outcome.map_err(|error| error.to_string())
+}
+
+async fn run_read_only_on(
+    connection: &mut MySqlConnection,
+    sql: &str,
+    max_rows: usize,
+) -> Result<QueryResult, sqlx::Error> {
+    connection.describe(sql).await?;
+    connection
+        .execute("SET SESSION TRANSACTION READ ONLY")
+        .await?;
+    connection.execute("START TRANSACTION READ ONLY").await?;
+    let result = run_on(connection, sql, max_rows).await;
+    connection.execute("ROLLBACK").await?;
+    result
+}
+
 /// Run one statement with `:name` parameters as a server-side prepared
 /// statement driven from SQL: the statement and the values are bound into user
 /// variables with prepared `SET`s (never spliced into SQL), then `PREPARE` and

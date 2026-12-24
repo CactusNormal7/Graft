@@ -30,6 +30,25 @@ pub(super) async fn connect(db_path: &str) -> Result<SqliteConnection, sqlx::Err
         .await
 }
 
+/// Run `sql` on a connection opened read-only: SQLite itself refuses any
+/// write, whatever the statements, and a missing file is an error rather than
+/// a new empty database.
+pub(super) async fn run_read_only(
+    db_path: &str,
+    sql: &str,
+    max_rows: usize,
+) -> Result<QueryResult, sqlx::Error> {
+    let mut connection = SqliteConnectOptions::new()
+        .filename(db_path)
+        .read_only(true)
+        .connect()
+        .await?;
+    let outcome = run_on(&mut connection, sql, max_rows).await;
+    // The answer is already read: closing politely changes nothing for it.
+    let _ = connection.close().await;
+    outcome
+}
+
 /// Interrupts the statement running on one SQLite connection. SQLite has no
 /// server to ask, but `sqlite3_interrupt` may be called from another thread.
 #[derive(Clone, Copy)]
