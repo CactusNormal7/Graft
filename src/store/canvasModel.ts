@@ -3,9 +3,11 @@
  * sizes, and the small immutable helpers every store slice shares.
  */
 import type { Edge, Node } from "@xyflow/react";
+import type { Rectangle } from "../domain/canvasViewport";
 import type { LinkData, LinkKind } from "../domain/links";
 import type { RunCondition } from "../domain/runConditions";
 import { makeLinkId } from "../domain/links";
+import { estimatedTableHeight } from "../domain/schemaDiagram";
 import type {
   BlockType,
   GroupBlockData,
@@ -13,6 +15,7 @@ import type {
   QueryResult,
   ResultBlockData,
   SqlBlockData,
+  TableInfo,
   TableNodeData,
 } from "../types";
 
@@ -45,6 +48,8 @@ export const BLOCK_SIZE = { width: 520, height: 300 } as const;
 export const RESULT_BLOCK_SIZE = { width: 640, height: 360 } as const;
 export const GROUP_SIZE = { width: 480, height: 340 } as const;
 export const NOTE_SIZE = { width: 280, height: 180 } as const;
+/** A collapsed block shows its header only (see `.block-header`), borders included. */
+const COLLAPSED_BLOCK_HEIGHT = 44;
 
 /** A note opened with a written text (a report): wider, and tall enough for
  *  its lines up to a cap, past which it scrolls. A rough estimate from the
@@ -148,6 +153,15 @@ export function patchNodeData(
   );
 }
 
+/** `id` selected and nothing else; nodes already right keep their identity,
+ *  so they do not render again. */
+export function selectOnly(nodes: AnyNode[], id: string): AnyNode[] {
+  return nodes.map((node) => {
+    const isSelected = node.id === id;
+    return (node.selected ?? false) === isSelected ? node : { ...node, selected: isSelected };
+  });
+}
+
 /** React Flow requires a parent to precede its children; it also makes
  *  groups render behind blocks. */
 export function sortGroupsFirst(nodes: AnyNode[]): AnyNode[] {
@@ -230,6 +244,25 @@ export function nodeSize(node: AnyNode): Size {
   };
 }
 
+/** Height of a node that takes the height of its content, before it is drawn. */
+function naturalHeight(node: AnyNode, tables: TableInfo[]): number | undefined {
+  if (isSqlNode(node) && node.data.collapsed) return COLLAPSED_BLOCK_HEIGHT;
+  if (!isTableNode(node)) return undefined;
+  const table = tables.find((candidate) => candidate.name === node.data.table);
+  return table && estimatedTableHeight(table);
+}
+
+/** Where a node is drawn on the canvas, known even before its first render. */
+export function nodeArea(node: AnyNode, nodes: AnyNode[], tables: TableInfo[]): Rectangle {
+  const { width, height } = nodeSize(node);
+  const isHeightKnown = node.height !== undefined || node.measured?.height !== undefined;
+  return {
+    ...absolutePosition(node, nodes),
+    width,
+    height: isHeightKnown ? height : (naturalHeight(node, tables) ?? height),
+  };
+}
+
 /** Slide `desired` down past every block its rectangle would cover, so a block
  *  opened beside another lands in the first clear spot of that column. */
 export function findClearSpot(desired: { x: number; y: number }, size: Size, nodes: AnyNode[]) {
@@ -247,8 +280,6 @@ export function findClearSpot(desired: { x: number; y: number }, size: Size, nod
   }
   return candidate;
 }
-
-type Rectangle = { x: number; y: number } & Size;
 
 function rectanglesOverlap(a: Rectangle, b: Rectangle): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;

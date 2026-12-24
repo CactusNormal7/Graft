@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BLOCK_SIZE, NOTE_SIZE, adjacentSqlBlock, createSqlNode, findClearSpot, noteSizeForText } from "./canvasModel";
+import { BLOCK_SIZE, NOTE_SIZE, adjacentSqlBlock, createSqlNode, findClearSpot, nodeArea, noteSizeForText, type GroupNode } from "./canvasModel";
 
 const blockAt = (x: number, y: number) => createSqlNode({ x, y }, { title: "b", blockType: "query", sql: "" });
 
@@ -30,6 +30,29 @@ describe("adjacentSqlBlock", () => {
     expect(adjacentSqlBlock(nodes, null, "next")).toBe(topLeft);
     expect(adjacentSqlBlock(nodes, null, "previous")).toBe(below);
     expect(adjacentSqlBlock(nodes, below.id, "next")).toBeUndefined();
+  });
+});
+
+describe("nodeArea", () => {
+  const zone: GroupNode = {
+    id: "zone",
+    type: "group",
+    position: { x: 1000, y: 200 },
+    width: 480,
+    height: 340,
+    data: { title: "Zone", color: "#6ea8fe", width: 480, height: 340 },
+  };
+
+  it("places a block of a zone from the canvas origin", () => {
+    const block = { ...blockAt(20, 60), parentId: zone.id };
+    expect(nodeArea(block, [zone, block], [])).toEqual({ x: 1020, y: 260, ...BLOCK_SIZE });
+  });
+
+  it("knows a collapsed block is header-sized before it is drawn", () => {
+    const block = blockAt(0, 0);
+    const collapsed = { ...block, height: undefined, data: { ...block.data, collapsed: true, height: undefined } };
+    expect(nodeArea(collapsed, [collapsed], []).height).toBe(44);
+    expect(nodeArea({ ...collapsed, measured: { width: 520, height: 46 } }, [collapsed], []).height).toBe(46);
   });
 });
 

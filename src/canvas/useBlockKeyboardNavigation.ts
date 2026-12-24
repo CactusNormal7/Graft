@@ -1,52 +1,62 @@
 import { useEffect } from "react";
-import { useReactFlow } from "@xyflow/react";
 import { focusEditor } from "../components/editorRegistry";
 import { adjacentSqlBlock, isSqlNode, type ReadingDirection } from "../store/canvasModel";
 import { useGraftStore } from "../store/useGraftStore";
-import { isCanvasKeyTarget } from "./canvasKeyTarget";
+import { isCanvasKeyTarget, isNavigationKeyTarget } from "./canvasKeyTarget";
+import { useCanvasNavigation } from "./useCanvasNavigation";
 
 const DIRECTION_BY_KEY: Record<string, ReadingDirection> = { ArrowDown: "next", ArrowUp: "previous" };
-const BLOCK_REVEAL = { duration: 250, maxZoom: 1.1, padding: 0.4 };
+const RECENTRE_KEY = "f";
+
+function selectedBlockId(): string | null {
+  const selected = useGraftStore.getState().nodes.filter((node) => node.selected && isSqlNode(node));
+  return selected.length === 1 ? selected[0].id : null;
+}
 
 /**
  * Notebook-style keyboard moves on the canvas, once the caret has left the
- * editors (Escape in an editor selects its block): Alt+↓ / Alt+↑ select the
- * next / previous block in reading order and bring it into view, Enter puts
- * the caret back in the selected block.
+ * editors (Escape in an editor selects its block): Alt+↓ / Alt+↑ go to the
+ * next / previous block in reading order, F brings the selection back to the
+ * centre, Enter puts the caret back in the selected block.
  */
 export function useBlockKeyboardNavigation() {
-  const { fitView } = useReactFlow();
+  const { goToNode, recentre, showIfOutOfView } = useCanvasNavigation();
 
   useEffect(() => {
-    const selectedBlockId = () => {
-      const selected = useGraftStore.getState().nodes.filter((node) => node.selected && isSqlNode(node));
-      return selected.length === 1 ? selected[0].id : null;
+    const goToAdjacentBlock = (direction: ReadingDirection) => {
+      const { nodes, focusedBlockId } = useGraftStore.getState();
+      const target = adjacentSqlBlock(nodes, selectedBlockId() ?? focusedBlockId, direction);
+      if (target) goToNode(target.id);
     };
-    const currentBlockId = () => selectedBlockId() ?? useGraftStore.getState().focusedBlockId;
 
-    const goToBlock = (direction: ReadingDirection) => {
-      const state = useGraftStore.getState();
-      const target = adjacentSqlBlock(state.nodes, currentBlockId(), direction);
-      if (!target) return;
-      state.selectOnlyBlock(target.id);
-      void fitView({ nodes: [{ id: target.id }], ...BLOCK_REVEAL });
+    /** The move a key press asks for, or null when it asks for none. */
+    const moveFor = (event: KeyboardEvent): (() => void) | null => {
+      if (event.metaKey || event.ctrlKey) return null;
+      const direction = DIRECTION_BY_KEY[event.key];
+      if (event.altKey) {
+        return direction && isNavigationKeyTarget(event.target) ? () => goToAdjacentBlock(direction) : null;
+      }
+      if (event.key.toLowerCase() === RECENTRE_KEY && !event.shiftKey) {
+        return isNavigationKeyTarget(event.target) ? recentre : null;
+      }
+      const blockId = selectedBlockId();
+      if (event.key !== "Enter" || !blockId || !isCanvasKeyTarget(event.target)) return null;
+      return () => {
+        focusEditor(blockId);
+        showIfOutOfView(blockId);
+      };
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!isCanvasKeyTarget(event.target)) return;
-      const direction = DIRECTION_BY_KEY[event.key];
-      const isNavigation = direction !== undefined && event.altKey && !event.metaKey && !event.ctrlKey;
-      const blockId = selectedBlockId();
-      const isEdit = event.key === "Enter" && !event.altKey && blockId !== null;
-      if (!isNavigation && !isEdit) return;
+      const move = moveFor(event);
+      if (!move) return;
       // Captured before React Flow, which would otherwise nudge the selected node.
       event.preventDefault();
       event.stopPropagation();
-      if (isNavigation) goToBlock(direction);
-      else if (blockId) focusEditor(blockId);
+      move();
     };
 
     window.addEventListener("keydown", handleKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
-  }, [fitView]);
+  }, [goToNode, recentre, showIfOutOfView]);
 }

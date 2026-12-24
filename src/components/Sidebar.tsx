@@ -1,5 +1,4 @@
 import { useMemo, useState, type MouseEvent, type ReactNode } from "react";
-import { useReactFlow } from "@xyflow/react";
 import {
   ChevronDown,
   ChevronRight,
@@ -35,7 +34,7 @@ import {
   nameWithinSchema,
   type SchemaGroup,
 } from "../domain/schemaTree";
-import { useGraftStore, type SqlNode } from "../store/useGraftStore";
+import { useGraftStore } from "../store/useGraftStore";
 import { isSqlNode } from "../store/canvasModel";
 import { collectTags } from "../domain/blockTags";
 import { activeBlockTag } from "../store/activeBlockTag";
@@ -46,8 +45,7 @@ import { insertIntoEditor } from "./editorRegistry";
 import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 import { TABLE_STATEMENT_LABEL, type TableStatement } from "../domain/tableSql";
 import { rowEstimateLabel } from "../domain/tableHover";
-import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
-import { useOpenSchemaDump } from "./useOpenSchemaDump";
+import { useCanvasNavigation } from "../canvas/useCanvasNavigation";
 import { DatabaseSwitcher } from "./DatabaseSwitcher";
 import { createEnumSql } from "../domain/schemaDump";
 import {
@@ -98,28 +96,13 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
   const foreignKeyColumns = new Set(table.foreign_keys.map((key) => key.column));
   const isView = table.kind === "view";
   const Icon = table.materialized ? Camera : isView ? Eye : Table2;
-  const { fitView, screenToFlowPosition } = useReactFlow();
 
   const { menuPosition, openMenu, closeMenu } = useRowMenu();
-
-  // A new node is measured on the next frame.
-  const revealNode = (nodeId: string) =>
-    requestAnimationFrame(() => void fitView({ nodes: [{ id: nodeId }], duration: 300, maxZoom: 1.1, padding: 0.6 }));
-
-  const drawOnCanvas = () => {
-    const viewportCentre = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
-    revealNode(useGraftStore.getState().addTableNode(table.name, viewportCentre));
-  };
-
-  const openStatement = (statement: TableStatement) => {
-    const blockId = useGraftStore.getState().addTableStatementBlock(table.name, statement);
-    if (blockId) revealNode(blockId);
-  };
+  const drawOnCanvas = () => void useGraftStore.getState().addTableNode(table.name);
 
   /** Open a schema change as a migration block, for the user to review and run. */
   const openSchemaChange = (change: SchemaChange | null) => {
-    if (!change) return;
-    revealNode(useGraftStore.getState().openSqlBlock({ ...change, blockType: "migration" }));
+    if (change) useGraftStore.getState().openSqlBlock({ ...change, blockType: "migration" });
   };
   const dialect = () => sqlDialectOf(useGraftStore.getState());
 
@@ -167,9 +150,7 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
             icon: <RefreshCw size={ICON_SIZE} />,
             hint: "Recomputes its stored rows; opens the REFRESH in a block to run",
             onClick: () =>
-              revealNode(
-                useGraftStore.getState().openSqlBlock({ ...refreshMaterializedViewSql(table), blockType: "script" }),
-              ),
+              useGraftStore.getState().openSqlBlock({ ...refreshMaterializedViewSql(table), blockType: "script" }),
           },
         ]
       : []),
@@ -177,7 +158,7 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
     ...templates.map((statement) => ({
       label: `New ${TABLE_STATEMENT_LABEL[statement]} block`,
       icon: <FileCode2 size={ICON_SIZE} />,
-      onClick: () => openStatement(statement),
+      onClick: () => useGraftStore.getState().addTableStatementBlock(table.name, statement),
     })),
     { separator: true },
     {
@@ -486,14 +467,12 @@ export function Sidebar() {
   const focusedBlockId = useGraftStore((s) => s.focusedBlockId);
   const nodes = useGraftStore((s) => s.nodes);
   const actions = useGraftStore.getState;
-  const { fitView } = useReactFlow();
+  const { goToNode } = useCanvasNavigation();
 
   const [query, setQuery] = useState("");
   const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({});
   const [openSchemas, setOpenSchemas] = useState<Record<string, boolean>>({});
   const blocks = useMemo(() => nodes.filter(isSqlNode), [nodes]);
-  const openSchemaDiagram = useOpenSchemaDiagram();
-  const openSchemaDump = useOpenSchemaDump();
   const activeTag = useGraftStore(activeBlockTag);
   const pageTags = useMemo(() => collectTags(blocks.map((block) => block.data)), [blocks]);
   const visibleBlocks = activeTag ? blocks.filter((block) => block.data.tags?.includes(activeTag)) : blocks;
@@ -530,11 +509,6 @@ export function Sidebar() {
     expandedTables[table.name] ??
     (normalizedQuery !== "" && table.columns.some((column) => column.name.toLowerCase().includes(normalizedQuery)));
 
-  const focusBlock = (block: SqlNode) => {
-    actions().setFocusedBlock(block.id);
-    void fitView({ nodes: [{ id: block.id }], duration: 300, maxZoom: 1.1, padding: 0.4 });
-  };
-
   const removeSnippet = async (id: string, name: string) => {
     const isConfirmed = await confirmDialog("Remove favorite", `Remove the favorite {{${name}}}?`, "Remove");
     if (isConfirmed) actions().deleteSnippet(id);
@@ -562,7 +536,7 @@ export function Sidebar() {
                 className="icon-button icon-button--xs"
                 title="Draw every table and its foreign keys on a new page"
                 disabled={dbSchema.length === 0}
-                onClick={openSchemaDiagram}
+                onClick={() => actions().openSchemaDiagram()}
               >
                 <Network size={12} />
               </button>
@@ -570,7 +544,7 @@ export function Sidebar() {
                 className="icon-button icon-button--xs"
                 title="Open the whole schema as SQL in a new block"
                 disabled={dbSchema.length === 0}
-                onClick={openSchemaDump}
+                onClick={() => actions().addSchemaDumpBlock()}
               >
                 <FileCode2 size={12} />
               </button>
@@ -698,7 +672,7 @@ export function Sidebar() {
               key={block.id}
               className={`sidebar-item${focusedBlockId === block.id ? " is-active" : ""}`}
               title="Show on the canvas"
-              onClick={() => focusBlock(block)}
+              onClick={() => goToNode(block.id)}
             >
               <span className={`type-dot type-dot--${block.data.blockType}`} />
               <span className="sidebar-item__name">{block.data.title}</span>

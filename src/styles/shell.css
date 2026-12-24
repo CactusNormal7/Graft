@@ -41,13 +41,27 @@
   min-width: 0;
 }
 
+/* The names give way, cut by an ellipsis; never the commands, icons or dots. */
+.toolbar__group :is(svg, .icon-button, .unsaved-dot, .db-chip__dot) {
+  flex-shrink: 0;
+}
+
 .toolbar__group--end {
   justify-content: flex-end;
+  min-width: max-content;
+}
+
+/* Icons alone, named by their tooltip, when the labels no longer fit. */
+@media (max-width: 960px) {
+  .toolbar__label {
+    display: none;
+  }
 }
 
 .toolbar__project {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
   max-width: 220px;
   height: 30px;
   padding: 0 10px;
@@ -55,6 +69,9 @@
   border-radius: var(--radius-md);
   background: transparent;
   font-weight: var(--weight-semibold);
+}
+
+.toolbar__project-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -75,7 +92,11 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 220px;
+  /* Takes what the project's name leaves, and at least its first letters and
+     its dot: its tooltip tells the rest. */
+  flex: 1 0 88px;
+  min-width: 0;
+  max-width: max-content;
   height: 26px;
   padding: 0 10px;
   border: 1px solid var(--border);
@@ -91,6 +112,7 @@
 }
 
 .db-chip__name {
+  max-width: 168px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -396,11 +418,80 @@
   padding: 0 10px;
   border-top: 1px solid var(--border);
   background: var(--panel);
+}
+
+.page-tabs__list {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
   overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* The pages come first: the hints take the room they leave, whatever the window
+   or the number of pages, and never less than their compact form. */
+.navigation-hints {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  min-width: 330px;
+  padding-left: 14px;
+  overflow: hidden;
+  container-type: inline-size;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.navigation-hints__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.navigation-hints kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: inherit;
+}
+
+.navigation-hints__all {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.navigation-hints__all:hover kbd {
+  background: var(--panel-3);
+}
+
+.navigation-hints__other-key,
+.navigation-hints__item.is-secondary {
+  display: none;
+}
+
+@container (min-width: 410px) {
+  .navigation-hints__other-key {
+    display: inline;
+  }
+}
+
+@container (min-width: 640px) {
+  .navigation-hints__item.is-secondary {
+    display: inline-flex;
+  }
 }
 
 .page-tabs__tab,
 .page-tabs__input {
+  flex: none;
   height: 26px;
   padding: 0 12px;
   border: 1px solid transparent;
@@ -432,6 +523,7 @@
 
 .page-tabs__add {
   display: inline-grid;
+  flex: none;
   place-items: center;
   width: 26px;
   height: 26px;

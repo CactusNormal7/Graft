@@ -70,6 +70,7 @@ const REPLACE_IN_BLOCKS: Command = command(
 const ZOOM_IN: Command = command("view.zoom_in", "Zoom In", Some("CmdOrCtrl+="));
 const ZOOM_OUT: Command = command("view.zoom_out", "Zoom Out", Some("CmdOrCtrl+-"));
 const FIT_TO_SCREEN: Command = command("view.fit_to_screen", "Fit to Screen", Some("CmdOrCtrl+0"));
+const CENTER_BLOCK: Command = command("view.center_block", "Center Block", Some("CmdOrCtrl+J"));
 const TOGGLE_SIDEBAR: Command = command(
     "view.toggle_sidebar",
     "Show / Hide Sidebar",
@@ -200,6 +201,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .item(&item(app, &ZOOM_IN)?)
         .item(&item(app, &ZOOM_OUT)?)
         .item(&item(app, &FIT_TO_SCREEN)?)
+        .item(&item(app, &CENTER_BLOCK)?)
         .separator()
         .item(&item(app, &TOGGLE_SIDEBAR)?)
         .item(&item(app, &TOGGLE_DEPENDENCIES)?)

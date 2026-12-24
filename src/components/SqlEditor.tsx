@@ -36,6 +36,21 @@ import { useReadyLanguageClient } from "../lsp/useSqlLanguageServer";
 
 const CODEMIRROR_DIALECT = { sqlite: SQLite, postgres: PostgreSQL, mysql: MySQL } as const;
 
+/** One object for good: `@uiw/react-codemirror` compares this prop by identity,
+ *  and a new one makes it reconfigure the whole editor. */
+const BASIC_SETUP = {
+  lineNumbers: true,
+  foldGutter: false,
+  highlightActiveLine: true,
+  highlightActiveLineGutter: true,
+  highlightSelectionMatches: true,
+  indentOnInput: false,
+  // We provide our own autocompletion config below.
+  autocompletion: false,
+  bracketMatching: false,
+  closeBrackets: false,
+};
+
 interface SqlEditorProps {
   blockId: string;
   value: string;
@@ -61,9 +76,24 @@ interface SqlEditorProps {
   onFocus?: () => void;
   /** Escape: the caret leaves the editor, so the canvas keys apply again. */
   onLeave?: () => void;
-  /** Mod+click on a name: show where that table is defined. Answers whether
-   *  it found somewhere to go. */
-  onGoToTable?: (name: string) => boolean;
+  /** Mod+click on a name: the jump to where that table is defined, or null
+   *  when there is nowhere to go. */
+  tableJump?: TableJump;
+}
+
+type TableJump = (name: string) => (() => void) | null;
+
+/** The jump a Mod+click on a table name asks for, or null when it asks for none. */
+function jumpAt(event: MouseEvent, view: EditorView, tableJump: TableJump | undefined): (() => void) | null {
+  if (!(event.metaKey || event.ctrlKey) || !tableJump) return null;
+  // The canvas may have zoomed since the editor last measured itself, which it
+  // does not notice: without this, `posAtCoords` answers for the former scale.
+  view.requestMeasure();
+  const position = view.posAtCoords({ x: event.clientX, y: event.clientY });
+  if (position === null) return null;
+  const line = view.state.doc.lineAt(position);
+  const word = wordAt(line.text, position - line.from);
+  return word && tableJump(word.text);
 }
 
 /**
@@ -87,9 +117,12 @@ export function SqlEditor({
   onFormat,
   onFocus,
   onLeave,
-  onGoToTable,
+  tableJump,
 }: SqlEditorProps) {
-  // Keep callbacks current without rebuilding the editor extensions.
+  // Keep callbacks current without rebuilding the editor extensions: that
+  // injects a new style sheet per editor, enough to freeze a page of blocks.
+  const changeRef = useRef(onChange);
+  changeRef.current = onChange;
   const runRef = useRef(onRun);
   runRef.current = onRun;
   const runChainRef = useRef(onRunChain);
@@ -100,8 +133,10 @@ export function SqlEditor({
   focusRef.current = onFocus;
   const leaveRef = useRef(onLeave);
   leaveRef.current = onLeave;
-  const goToTableRef = useRef(onGoToTable);
-  goToTableRef.current = onGoToTable;
+  const tableJumpRef = useRef(tableJump);
+  tableJumpRef.current = tableJump;
+
+  const handleChange = useCallback((sql: string) => changeRef.current(sql), []);
 
   // The EditorView is created asynchronously by @uiw/react-codemirror (after a
   // re-render), so it can't be read from a ref in a mount effect — register it
@@ -207,13 +242,19 @@ export function SqlEditor({
           return false;
         },
         mousedown: (event, view) => {
-          if (!(event.metaKey || event.ctrlKey) || !goToTableRef.current) return false;
-          const position = view.posAtCoords({ x: event.clientX, y: event.clientY });
-          if (position === null) return false;
-          const line = view.state.doc.lineAt(position);
-          const word = wordAt(line.text, position - line.from);
-          if (!word || !goToTableRef.current(word.text)) return false;
+          if (!jumpAt(event, view, tableJumpRef.current)) return false;
+          // No second caret on the way out.
           event.preventDefault();
+          return true;
+        },
+        // Once the button is up: a view moving under a pressed button would
+        // turn the end of the click into a click on something else.
+        click: (event, view) => {
+          const jump = jumpAt(event, view, tableJumpRef.current);
+          if (!jump) return false;
+          // React Flow would add the block left behind to the selection.
+          event.stopPropagation();
+          jump();
           return true;
         },
       }),
@@ -304,20 +345,9 @@ export function SqlEditor({
       className="nodrag block-editor__cm"
       value={value}
       theme="dark"
-      basicSetup={{
-        lineNumbers: true,
-        foldGutter: false,
-        highlightActiveLine: true,
-        highlightActiveLineGutter: true,
-        highlightSelectionMatches: true,
-        indentOnInput: false,
-        // We provide our own autocompletion config above.
-        autocompletion: false,
-        bracketMatching: false,
-        closeBrackets: false,
-      }}
+      basicSetup={BASIC_SETUP}
       extensions={extensions}
-      onChange={onChange}
+      onChange={handleChange}
       onCreateEditor={handleCreateEditor}
     />
   );

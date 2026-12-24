@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -44,18 +44,29 @@ import { shortcutLabel } from "../components/shortcuts";
 import { ARRANGEMENT_LABEL, type Arrangement } from "../domain/nodeArrangement";
 import { useBlockKeyboardNavigation } from "./useBlockKeyboardNavigation";
 import { useCanvasEditShortcuts } from "./useCanvasEditShortcuts";
+import { registerCanvasView } from "./canvasView";
+import { useCanvasNavigation } from "./useCanvasNavigation";
+import { useHandTool } from "./useHandTool";
+import { usePageViewport } from "./usePageViewport";
+import { usePinchGesture } from "./usePinchGesture";
+import { useWheelRouting } from "./useWheelRouting";
+import { BackToBlocks } from "./BackToBlocks";
+import { MAX_ZOOM, MIN_ZOOM } from "../domain/canvasViewport";
 
+/** Memoized: adding a block re-renders React Flow's list, not every block in it. */
 const NODE_TYPES = {
-  sqlBlock: SqlBlockNode,
-  resultBlock: ResultBlockNode,
-  group: GroupNode,
-  note: NoteNode,
-  table: TableNode,
+  sqlBlock: memo(SqlBlockNode),
+  resultBlock: memo(ResultBlockNode),
+  group: memo(GroupNode),
+  note: memo(NoteNode),
+  table: memo(TableNode),
 };
 const EDGE_TYPES = { link: LinkEdge };
 const DELETE_KEYS = ["Backspace", "Delete"];
 const MENU_ICON_SIZE = 14;
 const MINIMAP_SIZE = { width: 160, height: 110 };
+/** The view follows the fingers on a trackpad: one pixel of wheel, one pixel of canvas. */
+const PAN_SPEED = 1;
 /** Distance within which a dragged link snaps to a block. */
 const CONNECTION_SNAP_RADIUS = 40;
 /** New block created by dropping a link on empty canvas: centred under the pointer. */
@@ -76,9 +87,16 @@ export function GraftCanvas() {
   const storedLinks = useGraftStore((s) => s.edges);
   const showDependencyLinks = useGraftStore((s) => s.showDependencyLinks);
   const actions = useGraftStore.getState;
-  const { getIntersectingNodes, getInternalNode, screenToFlowPosition, fitView } = useReactFlow();
+  const { getIntersectingNodes, getInternalNode, screenToFlowPosition } = useReactFlow();
+  const { centreOnPoint, fitPage, goToNode, newNodePosition, revealNodes } = useCanvasNavigation();
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const isHandActive = useHandTool(canvasRef);
   useBlockKeyboardNavigation();
   useCanvasEditShortcuts();
+  usePageViewport();
+  usePinchGesture(canvasRef);
+  useWheelRouting(canvasRef);
+  useEffect(() => registerCanvasView({ newNodePosition, revealNodes }), [newNodePosition, revealNodes]);
 
   const dependencyLinks = useDependencyLinks(storedLinks, showDependencyLinks);
   const foreignKeyLinks = useForeignKeyLinks();
@@ -164,30 +182,41 @@ export function GraftCanvas() {
     [actions, getIntersectingNodes, getInternalNode],
   );
 
-  const openSelectionMenu = (event: React.MouseEvent) => {
-    event.preventDefault();
-    const arrangements = Object.keys(ARRANGEMENT_LABEL) as Arrangement[];
-    const selectedSqlBlockCount = actions().nodes.filter((node) => node.selected && isSqlNode(node)).length;
-    setMenu({
-      x: event.clientX,
-      y: event.clientY,
-      actions: [
-        ...arrangements.map((arrangement) => ({
-          label: ARRANGEMENT_LABEL[arrangement],
-          icon: ARRANGEMENT_ICON[arrangement],
-          onClick: () => actions().arrangeSelectedNodes(arrangement),
-        })),
-        { separator: true },
-        {
-          label: "Merge into one block",
-          icon: <Merge size={MENU_ICON_SIZE} />,
-          hint: "One script in run order; links to other blocks are kept",
-          disabled: selectedSqlBlockCount < 2,
-          onClick: () => actions().mergeSelectedBlocks(),
-        },
-      ],
-    });
-  };
+  const openSelectionMenu = useCallback(
+    (event: React.MouseEvent) => {
+      event.preventDefault();
+      const arrangements = Object.keys(ARRANGEMENT_LABEL) as Arrangement[];
+      const selectedSqlBlockCount = actions().nodes.filter((node) => node.selected && isSqlNode(node)).length;
+      setMenu({
+        x: event.clientX,
+        y: event.clientY,
+        actions: [
+          ...arrangements.map((arrangement) => ({
+            label: ARRANGEMENT_LABEL[arrangement],
+            icon: ARRANGEMENT_ICON[arrangement],
+            onClick: () => actions().arrangeSelectedNodes(arrangement),
+          })),
+          { separator: true },
+          {
+            label: "Merge into one block",
+            icon: <Merge size={MENU_ICON_SIZE} />,
+            hint: "One script in run order; links to other blocks are kept",
+            disabled: selectedSqlBlockCount < 2,
+            onClick: () => actions().mergeSelectedBlocks(),
+          },
+        ],
+      });
+    },
+    [actions],
+  );
+
+  // Stable, like every node handler: a new one re-renders all the blocks.
+  const openNodeMenu = useCallback(
+    (event: React.MouseEvent, node: AnyNode) => {
+      if (isInMultiSelection(actions().nodes, node.id)) openSelectionMenu(event);
+    },
+    [actions, openSelectionMenu],
+  );
 
   const openPaneMenu = (event: React.MouseEvent | MouseEvent) => {
     event.preventDefault();
@@ -218,7 +247,7 @@ export function GraftCanvas() {
           isChecked: actions().showDependencyLinks,
           onClick: () => actions().toggleDependencyLinks(),
         },
-        { label: "Fit to screen", icon: <Maximize size={MENU_ICON_SIZE} />, onClick: () => void fitView({ duration: 250 }) },
+        { label: "Fit to screen", icon: <Maximize size={MENU_ICON_SIZE} />, onClick: fitPage },
       ],
     });
   };
@@ -296,7 +325,7 @@ export function GraftCanvas() {
   };
 
   return (
-    <div className="canvas">
+    <div ref={canvasRef} className={`canvas${isHandActive ? " is-hand-active" : ""}`}>
       <LinkMarkers />
       <ReactFlow<AnyNode, LinkEdgeType>
         nodes={nodes}
@@ -315,21 +344,20 @@ export function GraftCanvas() {
         onNodeDragStop={handleNodeDragStop}
         onPaneContextMenu={openPaneMenu}
         onSelectionContextMenu={openSelectionMenu}
-        onNodeContextMenu={(event, node) => {
-          if (isInMultiSelection(actions().nodes, node.id)) openSelectionMenu(event);
-        }}
+        onNodeContextMenu={openNodeMenu}
         onEdgeContextMenu={openLinkMenu}
         onDoubleClick={(event) => {
           // Only a double-click on the empty background, not inside a block.
           if ((event.target as HTMLElement).classList.contains("react-flow__pane")) addBlockAtPointer(event);
         }}
         zoomOnDoubleClick={false}
-        fitView
-        fitViewOptions={{ maxZoom: 1 }}
-        minZoom={0.15}
-        maxZoom={2}
+        minZoom={MIN_ZOOM}
+        maxZoom={MAX_ZOOM}
         // Trackpad feel: two-finger scroll pans, pinch zooms.
         panOnScroll
+        panOnScrollSpeed={PAN_SPEED}
+        // `useHandTool` owns Space: it also pans from a block.
+        panActivationKeyCode={null}
         zoomOnScroll={false}
         zoomOnPinch
         // Zones stay behind blocks even when selected.
@@ -338,10 +366,22 @@ export function GraftCanvas() {
         proOptions={{ hideAttribution: true }}
       >
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} className="canvas-background" />
-        <MiniMap pannable zoomable className="canvas-minimap" nodeBorderRadius={8} style={MINIMAP_SIZE} />
+        <MiniMap
+          pannable
+          zoomable
+          className="canvas-minimap"
+          nodeBorderRadius={8}
+          nodeClassName={(node) => (node.selected ? "is-selected" : "")}
+          style={MINIMAP_SIZE}
+          onClick={(_event, point) => centreOnPoint(point)}
+          onNodeClick={(event, node) => {
+            event.stopPropagation();
+            goToNode(node.id);
+          }}
+        />
       </ReactFlow>
 
-      {nodes.length === 0 && <EmptyCanvas />}
+      {nodes.length === 0 ? <EmptyCanvas /> : <BackToBlocks />}
       {menu && <ContextMenu x={menu.x} y={menu.y} actions={menu.actions} onClose={() => setMenu(null)} />}
     </div>
   );

@@ -98,7 +98,8 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
   projet), **puce de la base** (fichier ou `utilisateur@hôte:port/base` ; vert =
   connectée, orange = fichier introuvable ou serveur injoignable),
   **+ Block** (menu des types), **Zone**, **Run all**, bascule des
-  **dépendances détectées**, **Import**, recherche (⌘K), **Save**, zoom.
+  **dépendances détectées**, **Import**, recherche (⌘K), **Save**, zoom. Dans
+  une fenêtre étroite, *Zone*, *Note* et *Run all* ne gardent que leur icône.
 - **Page vide** : une carte rappelle les gestes de base (double-clic, clic
   droit, glisser un lien, `?`), propose un bloc *Query*, *Migration* ou
   *Procedure*, et, quand une base est liée, de **partir de la base** : diagramme
@@ -444,7 +445,7 @@ depuis l'explorateur (*Open definition*).
 Dans la palette, **Compare schema with …** compare le schéma de la base du
 projet avec celui d'une autre base du **même moteur** : une connexion
 enregistrée (PostgreSQL, MySQL) ou, pour SQLite, *Compare schema with a SQLite
-file…*. Les écarts sont écrits dans une **note** posée au centre de la vue :
+file…*. Les écarts sont écrits dans une **note** posée au milieu de la vue :
 tables présentes d'un seul côté, et par table les colonnes, index et triggers
 d'un seul côté, ou les colonnes dont le type ou le `NOT NULL` diffère (« integer
 there, numeric here »). Si les deux schémas sont identiques, un message le dit.
@@ -572,7 +573,7 @@ de la fenêtre sur Windows. Sur l'écran d'accueil, seuls *New Project…* et
   Migrations Folder…, Export Page as SQL… / as Markdown… / as HTML…, Export Migrations as
   Files…, Project Settings…, Close Project (et Quit sous Windows).
 - **Edit** : Annuler, Couper, Copier, Coller (macOS) la palette de commandes et *Replace in All Blocks…*.
-- **View** : zoom, ajuster à l'écran, afficher / masquer la sidebar et les
+- **View** : zoom, ajuster à l'écran, recentrer le bloc, afficher / masquer la sidebar et les
   dépendances détectées.
 - **Block** : nouveau bloc requête, nouvelle zone, nouvelle note, diagramme du schéma, schéma en SQL, exécuter tous les blocs,
   exécuter les migrations en attente,
@@ -588,7 +589,9 @@ all, sauvegarde, réglages, afficher les dépendances…), **blocs** de toutes
 les pages (pour s'y rendre) et **favoris** (pour insérer leur référence). La
 recherche porte sur le titre **et tout le SQL** de chaque bloc : tape
 `orders total` pour retrouver le bloc qui utilise ces deux mots, où qu'ils
-soient dans le script, ou `#perf` pour les blocs portant ce tag. Le résultat montre le passage qui correspond et la page
+soient dans le script, ou `#perf` pour les blocs portant ce tag. Les titres qui
+correspondent passent en premier : `Block 13` puis ↵ ouvre ce bloc, même si
+d'autres citent 13 dans leur SQL. Le résultat montre le passage qui correspond et la page
 du bloc ; le choisir ouvre la page et centre le bloc. ↑/↓ pour naviguer, ↵
 pour valider, Échap pour fermer.
 
@@ -701,13 +704,40 @@ mapping choisi, les colonnes ignorées et les FK manquantes : vérifie-les avant
 d'exécuter.
 
 ### Navigation sur le canvas
-- **Déplacer la vue** : glisser le fond, ou **deux doigts au trackpad**.
-- **Zoom** : **pincement** (trackpad), molette, ou les boutons de la barre du
-  haut (dont *Fit to screen*).
-- **Scroll dans un bloc** (éditeur ou résultats) : **sélectionne d'abord le
-  bloc** (clic), sinon le geste déplace le canvas. Survoler un bloc n'empêche
-  donc jamais de se déplacer ni de zoomer.
-- **Minimap** : en bas à droite (cliquable).
+Les gestes principaux sont rappelés en bas du canvas, à droite des onglets de
+pages (`?` ouvre la fiche complète). Les onglets passent d'abord : s'ils prennent
+de la place, le rappel se réduit à l'essentiel (se déplacer, zoomer, recentrer).
+Quand tous les onglets ne tiennent pas, la molette les fait défiler ; l'onglet
+actif et **+** restent visibles.
+
+- **Déplacer la vue** : **molette** ou **deux doigts au trackpad** (Maj pour
+  aller de côté), glisser le fond, **Espace + glisser** ou **clic milieu +
+  glisser**. Les deux derniers marchent aussi en partant d'un bloc. Pendant la
+  saisie dans un éditeur, Espace écrit une espace : utilise le clic milieu.
+- **Zoomer** : **⌘/Ctrl + molette** ou **pincement**, sous le pointeur ; les
+  boutons de la barre du haut et ⌘= / ⌘- zooment sur le centre. De 5 % à 200 %.
+- **Recentrer un bloc** : **`F`** sur le canvas, **⌘J / Ctrl+J** même pendant la
+  saisie, ou le bouton viseur de la barre du haut. Le bloc sélectionné revient
+  au centre à une taille lisible ; sans sélection, c'est le dernier bloc
+  utilisé, sinon le plus proche. Un bloc, une note ou une zone que tu viens
+  d'ajouter est sélectionné, donc c'est lui que `F` retrouve. Plusieurs blocs
+  sélectionnés sont cadrés ensemble.
+- **Créer** : un bloc, une note, une zone, une table ou un import arrive au milieu
+  de la vue, ou juste sous les blocs qui s'y trouvent. La vue ne bouge que si le
+  nouvel élément n'est pas entièrement visible : elle le suit aussitôt.
+- **Aller à un autre bloc** : la palette (⌘K, toutes pages confondues), la liste
+  *Blocks* de la sidebar, un clic sur la **minimap** ou ⌥↑ / ⌥↓. Le bloc est
+  sélectionné et arrive toujours au centre.
+- **Perdu ?** Quand aucun bloc n'est visible, un bouton ***Back to blocks***
+  apparaît en haut du canvas.
+- **Pages** : chaque page garde sa position et son zoom tant que le projet est
+  ouvert (rien n'est écrit dans le `.graft`). Une page ouverte pour la première
+  fois s'affiche en entier, comme avec *Fit to screen* (dans la limite de 5 % :
+  environ 9 000 px de large dans une fenêtre de 800 px, sidebar ouverte).
+- **Défiler dans un bloc** (éditeur, résultats, note) : **sélectionne d'abord le
+  bloc**. La molette fait alors défiler son contenu s'il dépasse, sinon elle
+  déplace le canvas. Un geste commencé reste sur sa cible : arrivé au bout du
+  contenu, il faut relâcher la molette un instant pour déplacer le canvas.
 
 ### Raccourcis
 La touche **`?`** sur le canvas (hors éditeur), *Help → Keyboard Shortcuts* ou
@@ -730,8 +760,10 @@ plateforme.
 | Réglages du projet | ⌘, | Ctrl+, |
 | Palette de commandes | ⌘K | Ctrl+K |
 | Remplacer dans tous les blocs | ⇧⌘H | Shift+Ctrl+H |
-| Nouveau bloc requête (au centre) | ⇧⌘N | Shift+Ctrl+N |
+| Nouveau bloc requête (au milieu de la vue) | ⇧⌘N | Shift+Ctrl+N |
 | Zoom avant / arrière / ajuster | ⌘= / ⌘- / ⌘0 | Ctrl+= / Ctrl+- / Ctrl+0 |
+| Recentrer le bloc sélectionné (hors éditeur) | F | F |
+| Recentrer le bloc, même pendant la saisie | ⌘J | Ctrl+J |
 | Afficher / masquer la sidebar | ⌘B | Ctrl+B |
 | Supprimer la sélection (bloc, lien, zone) | Suppr / ⌫ | Suppr / Backspace |
 | Annuler / rétablir une modification du canvas (hors éditeur) | ⌘Z / ⇧⌘Z | Ctrl+Z / Ctrl+Shift+Z ou Ctrl+Y |

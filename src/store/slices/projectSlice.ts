@@ -134,7 +134,6 @@ export interface ProjectSlice {
   compareSchemaWith: (
     other: DbConnection,
     otherLabel: string,
-    position?: { x: number; y: number },
   ) => Promise<string | null>;
 }
 
@@ -159,6 +158,7 @@ const EMPTY_PROJECT = {
   nodes: [],
   edges: [],
   focusedBlockId: null,
+  pageViewports: {},
 };
 
 function singlePage(page: Omit<Page, "id" | "name">): Page {
@@ -232,8 +232,10 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
   const showProject = (projectPath: string, contents: string, preferredPageId?: string) => {
     const project = deserializeProject(JSON.parse(contents) as NotebookFile);
     const activePage = project.pages.find((page) => page.id === preferredPageId) ?? project.pages[0];
+    const isReload = projectPath === get().projectPath;
     set({
       ...EMPTY_PROJECT,
+      pageViewports: isReload ? get().pageViewports : {},
       view: "canvas",
       projectName: project.name,
       projectPath,
@@ -493,7 +495,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       }
     },
 
-    compareSchemaWith: async (other, otherLabel, position) => {
+    compareSchemaWith: async (other, otherLabel) => {
       const connection = activeConnection(get());
       if (!connection) {
         get().notify("info", "Link a database to this project first.");
@@ -517,7 +519,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
         return null;
       }
       get().notify("info", `The schema differs from ${otherLabel}: the differences are in a note.`);
-      return get().addNote(position, report);
+      return get().addNote(undefined, report);
     },
 
     saveProject: async () => {

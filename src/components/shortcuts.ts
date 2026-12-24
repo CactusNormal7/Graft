@@ -1,7 +1,7 @@
 /** Keyboard shortcut labels in the host platform's notation (⌘ on macOS). */
 const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.userAgent);
 
-const MAC_SYMBOLS: Record<string, string> = { Mod: "⌘", Shift: "⇧", Alt: "⌥", Enter: "↵" };
+const MAC_SYMBOLS: Record<string, string> = { Mod: "⌘", Shift: "⇧", Alt: "⌥", Enter: "↵", Space: "Space " };
 const PC_NAMES: Record<string, string> = { Mod: "Ctrl", Enter: "Enter" };
 
 /** `"Shift+Mod+Enter"` → `"⇧⌘↵"` on macOS, `"Shift+Ctrl+Enter"` elsewhere. */

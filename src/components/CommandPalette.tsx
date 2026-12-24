@@ -1,8 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useReactFlow } from "@xyflow/react";
-import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
-import { useOpenSchemaDump } from "./useOpenSchemaDump";
-import { useCompareSchema } from "./useCompareSchema";
+import { useMemo, useState, type ReactNode } from "react";
+import { useCanvasNavigation } from "../canvas/useCanvasNavigation";
+import { compareWithSqliteFile } from "./compareWithSqliteFile";
 import { comparableSavedConnections, savedConnectionLabel } from "../store/savedConnections";
 import {
   AlignStartVertical,
@@ -38,7 +36,7 @@ import {
 import { useGraftStore } from "../store/useGraftStore";
 import { isNoteNode, isSqlNode } from "../store/canvasModel";
 import { pagesWithActiveCommitted } from "../store/projectSnapshot";
-import { containsAllWords, excerptAround, searchWords } from "../domain/textSearch";
+import { bestTitlesFirst, containsAllWords, excerptAround, searchWords } from "../domain/textSearch";
 import { tagsSearchText } from "../domain/blockTags";
 import { ARRANGEMENT_LABEL, type Arrangement } from "../domain/nodeArrangement";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
@@ -63,7 +61,6 @@ interface PaletteEntry {
 }
 
 const MAX_SQL_PREVIEW = 70;
-const PAGE_SWITCH_SETTLE_MS = 60;
 const ICON_SIZE = 14;
 
 function firstLine(text: string): string {
@@ -85,10 +82,7 @@ function usePaletteEntries(): PaletteEntry[] {
   const canUndoCanvas = useGraftStore((s) => s.canUndoCanvas);
   const canRedoCanvas = useGraftStore((s) => s.canRedoCanvas);
   const isAutoSaveEnabled = useGraftStore((s) => s.isAutoSaveEnabled);
-  const { fitView } = useReactFlow();
-  const openSchemaDiagram = useOpenSchemaDiagram();
-  const openSchemaDump = useOpenSchemaDump();
-  const { compareWith, compareWithSqliteFile } = useCompareSchema();
+  const { goToNode } = useCanvasNavigation();
   const connection = useGraftStore(activeConnection);
   const addedDatabases = useGraftStore((s) => s.addedDatabases);
   const mainConnection = useGraftStore((s) => s.connection);
@@ -115,10 +109,7 @@ function usePaletteEntries(): PaletteEntry[] {
         label: "New diagnostics zone",
         detail: "running queries, locks, sizes, unused indexes",
         icon: <Stethoscope size={ICON_SIZE} />,
-        run: () => {
-          const zoneId = actions().addDiagnosticsZone();
-          if (zoneId) void fitView({ nodes: [{ id: zoneId }], duration: 300, maxZoom: 1 });
-        },
+        run: () => void actions().addDiagnosticsZone(),
       },
       {
         id: "schema-diagram",
@@ -126,7 +117,7 @@ function usePaletteEntries(): PaletteEntry[] {
         label: "Draw schema diagram",
         detail: "every table and its foreign keys, on a new page",
         icon: <Network size={ICON_SIZE} />,
-        run: openSchemaDiagram,
+        run: () => actions().openSchemaDiagram(),
       },
       {
         id: "schema-dump",
@@ -134,7 +125,7 @@ function usePaletteEntries(): PaletteEntry[] {
         label: "Open schema as SQL",
         detail: "every table and view, rebuilt in one script block",
         icon: <FileCode2 size={ICON_SIZE} />,
-        run: openSchemaDump,
+        run: () => void actions().addSchemaDumpBlock(),
       },
       ...comparableSavedConnections(savedConnections, connection).map((saved) => ({
         id: `compare-schema-${saved.id}`,
@@ -142,7 +133,7 @@ function usePaletteEntries(): PaletteEntry[] {
         label: `Compare schema with ${savedConnectionLabel(saved)}`,
         detail: "differences listed in a note",
         icon: <GitCompare size={ICON_SIZE} />,
-        run: () => void compareWith(saved.connection, savedConnectionLabel(saved)),
+        run: () => void actions().compareSchemaWith(saved.connection, savedConnectionLabel(saved)),
       })),
       ...(connection?.engine === "sqlite"
         ? [
@@ -353,18 +344,6 @@ function usePaletteEntries(): PaletteEntry[] {
           }))
         : [];
 
-    // Picking a block or a note on another page opens that page first.
-    const showOnPage = (pageId: string, nodeId: string, onShown?: () => void) => {
-      const show = () => {
-        onShown?.();
-        void fitView({ nodes: [{ id: nodeId }], duration: 300, maxZoom: 1.1, padding: 0.4 });
-      };
-      if (pageId === actions().activePageId) return show();
-      actions().switchPage(pageId);
-      // React Flow measures the page's nodes on the next frames.
-      window.setTimeout(show, PAGE_SWITCH_SETTLE_MS);
-    };
-
     const hasSeveralPages = pages.length > 1;
     const committedPages = pagesWithActiveCommitted(actions());
     const blocks: PaletteEntry[] = committedPages.flatMap((page) =>
@@ -377,7 +356,7 @@ function usePaletteEntries(): PaletteEntry[] {
         searchText: block.data.sql,
         tags: tagsSearchText(block.data.tags),
         icon: <span className={`type-dot type-dot--${block.data.blockType}`} />,
-        run: () => showOnPage(page.id, block.id, () => actions().setFocusedBlock(block.id)),
+        run: () => goToNode(block.id, page.id),
       })),
     );
 
@@ -392,7 +371,7 @@ function usePaletteEntries(): PaletteEntry[] {
           context: hasSeveralPages ? page.name : undefined,
           searchText: note.data.text,
           icon: <StickyNote size={ICON_SIZE} />,
-          run: () => showOnPage(page.id, note.id),
+          run: () => goToNode(note.id, page.id),
         })),
     );
 
@@ -407,33 +386,33 @@ function usePaletteEntries(): PaletteEntry[] {
     }));
 
     return [...transactionCommands, ...historyCommands, ...databaseCommands, ...arrangementCommands, ...commands, ...blocks, ...notes, ...favorites];
-  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, canUndoCanvas, canRedoCanvas, isAutoSaveEnabled, fitView, openSchemaDiagram, openSchemaDump, compareWith, compareWithSqliteFile, connection, mainConnection, addedDatabases, activeDatabaseId, savedConnections, actions]);
+  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, canUndoCanvas, canRedoCanvas, isAutoSaveEnabled, goToNode, connection, mainConnection, addedDatabases, activeDatabaseId, savedConnections, actions]);
 }
 
 /** ⌘K / Ctrl+K: run a command, jump to a block, or use a favorite. */
 export function CommandPalette() {
   const isOpen = useGraftStore((s) => s.isPaletteOpen);
+  return isOpen ? <OpenPalette /> : null;
+}
+
+/** Mounted for each opening: it starts empty, whatever was searched before. */
+function OpenPalette() {
   const setPaletteOpen = useGraftStore((s) => s.setPaletteOpen);
   const entries = usePaletteEntries();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => useGraftStore.getState().paletteInitialQuery);
   const [activeIndex, setActiveIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    setQuery(useGraftStore.getState().paletteInitialQuery);
-    setActiveIndex(0);
-    inputRef.current?.focus();
-  }, [isOpen]);
 
   const words = useMemo(() => searchWords(query), [query]);
   const matches = useMemo(
     () =>
-      entries.filter((entry) =>
-        containsAllWords(
-          `${entry.label} ${entry.tags ?? ""} ${entry.context ?? ""} ${entry.detail ?? ""} ${entry.searchText ?? ""} ${entry.section}`,
-          words,
+      bestTitlesFirst(
+        entries.filter((entry) =>
+          containsAllWords(
+            `${entry.label} ${entry.tags ?? ""} ${entry.context ?? ""} ${entry.detail ?? ""} ${entry.searchText ?? ""} ${entry.section}`,
+            words,
+          ),
         ),
+        words,
       ),
     [entries, words],
   );
@@ -443,8 +422,6 @@ export function CommandPalette() {
     const detail = excerpt ?? entry.detail;
     return entry.context ? `${entry.context} · ${detail ?? ""}` : detail;
   };
-
-  if (!isOpen) return null;
 
   const choose = (entry: PaletteEntry) => {
     setPaletteOpen(false);
@@ -457,7 +434,7 @@ export function CommandPalette() {
         <div className="palette__search">
           <Command size={15} />
           <input
-            ref={inputRef}
+            autoFocus
             placeholder="Type a command, or search every block and note…"
             value={query}
             onChange={(event) => {

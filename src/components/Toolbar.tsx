@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { useReactFlow, useStore } from "@xyflow/react";
+import { useStore } from "@xyflow/react";
 import {
   Boxes,
   ChevronDown,
+  Crosshair,
   Database,
   FileInput,
   House,
@@ -22,7 +23,7 @@ import {
 import { useGraftStore } from "../store/useGraftStore";
 import { ENGINE_LABEL, describeConnection, isServerConnection } from "../domain/connections";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
-import { useNewBlockPosition } from "../canvas/useNewBlockPosition";
+import { useCanvasNavigation } from "../canvas/useCanvasNavigation";
 import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 import { shortcutLabel } from "./shortcuts";
 import { activeConnection } from "../store/projectSnapshot";
@@ -64,8 +65,8 @@ export function Toolbar() {
   const showDependencyLinks = useGraftStore((s) => s.showDependencyLinks);
   const actions = useGraftStore.getState;
 
-  const { zoomIn, zoomOut, fitView } = useReactFlow();
-  const viewportCentre = useNewBlockPosition();
+  const { fitPage, recentre, zoomIn, zoomOut } = useCanvasNavigation();
+  const isCanvasEmpty = useGraftStore((s) => s.nodes.length === 0);
   const zoom = useStore((s) => s.transform[2]);
   const [blockMenu, setBlockMenu] = useState<{ x: number; y: number } | null>(null);
 
@@ -73,17 +74,14 @@ export function Toolbar() {
     ...BLOCK_TYPES.map((blockType) => ({
       label: BLOCK_TYPE_LABEL[blockType],
       icon: <span className={`type-dot type-dot--${blockType}`} />,
-      onClick: () => void actions().addBlock(blockType, viewportCentre()),
+      onClick: () => void actions().addBlock(blockType),
     })),
     { separator: true },
     {
       label: "Diagnostics zone",
       icon: <Stethoscope size={ICON_SIZE} />,
       hint: "Running queries, locks, sizes, unused indexes: ready-made checks for this engine",
-      onClick: () => {
-        const zoneId = actions().addDiagnosticsZone(viewportCentre());
-        if (zoneId) void fitView({ nodes: [{ id: zoneId }], duration: 300, maxZoom: 1 });
-      },
+      onClick: () => void actions().addDiagnosticsZone(),
     },
   ];
 
@@ -95,10 +93,10 @@ export function Toolbar() {
         </button>
         <button
           className="toolbar__project"
-          title="Project settings"
+          title={`${projectName} · project settings`}
           onClick={() => actions().setProjectSettingsOpen(true)}
         >
-          {projectName}
+          <span className="toolbar__project-name">{projectName}</span>
           {isDirty && <span className="unsaved-dot" aria-label="Unsaved changes" />}
         </button>
         <DatabaseChip />
@@ -114,11 +112,11 @@ export function Toolbar() {
         >
           <Plus size={ICON_SIZE} /> Block <ChevronDown size={13} />
         </button>
-        <button className="button" title="Add a coloured zone to group blocks" onClick={() => actions().addGroup(viewportCentre())}>
-          <Boxes size={ICON_SIZE} /> Zone
+        <button className="button" title="Add a coloured zone to group blocks" onClick={() => actions().addGroup()}>
+          <Boxes size={ICON_SIZE} /> <span className="toolbar__label">Zone</span>
         </button>
-        <button className="button" title="Add a note to explain the blocks around it" onClick={() => actions().addNote(viewportCentre())}>
-          <StickyNote size={ICON_SIZE} /> Note
+        <button className="button" title="Add a note to explain the blocks around it" onClick={() => actions().addNote()}>
+          <StickyNote size={ICON_SIZE} /> <span className="toolbar__label">Note</span>
         </button>
         {isRunningBatch ? (
           <button
@@ -126,7 +124,7 @@ export function Toolbar() {
             title="Cancel the running statement; the rest of the run is skipped"
             onClick={() => void actions().cancelRunningQuery()}
           >
-            <Square size={ICON_SIZE} /> Stop
+            <Square size={ICON_SIZE} /> <span className="toolbar__label">Stop</span>
           </button>
         ) : (
           <button
@@ -135,7 +133,7 @@ export function Toolbar() {
             disabled={!hasBlocks}
             onClick={() => void actions().runAll()}
           >
-            <Play size={ICON_SIZE} /> Run all
+            <Play size={ICON_SIZE} /> <span className="toolbar__label">Run all</span>
           </button>
         )}
       </div>
@@ -171,16 +169,30 @@ export function Toolbar() {
         </button>
 
         <span className="toolbar__divider" />
-        <div className="zoom-control">
-          <button className="icon-button icon-button--sm" title="Zoom out" onClick={() => void zoomOut({ duration: 150 })}>
+        {/* Moving the view must not take the caret out of the editor being typed in. */}
+        <div className="zoom-control" onMouseDown={(event) => event.preventDefault()}>
+          <button className="icon-button icon-button--sm" title={`Zoom out (${shortcutLabel("Mod+-")})`} onClick={zoomOut}>
             <Minus size={13} />
           </button>
-          <span className="zoom-control__value">{Math.round((zoom ?? 1) * 100)}%</span>
-          <button className="icon-button icon-button--sm" title="Zoom in" onClick={() => void zoomIn({ duration: 150 })}>
+          <span className="zoom-control__value">{Math.round(zoom * 100)}%</span>
+          <button className="icon-button icon-button--sm" title={`Zoom in (${shortcutLabel("Mod+=")})`} onClick={zoomIn}>
             <Plus size={13} />
           </button>
-          <button className="icon-button icon-button--sm" title="Fit to screen" onClick={() => void fitView({ duration: 250 })}>
+          <button
+            className="icon-button icon-button--sm"
+            title={`Fit to screen (${shortcutLabel("Mod+0")})`}
+            disabled={isCanvasEmpty}
+            onClick={fitPage}
+          >
             <Maximize size={13} />
+          </button>
+          <button
+            className="icon-button icon-button--sm"
+            title={`Center the selected block (${shortcutLabel("F")})`}
+            disabled={isCanvasEmpty}
+            onClick={recentre}
+          >
+            <Crosshair size={13} />
           </button>
         </div>
       </div>

@@ -95,6 +95,7 @@ vi.mock("../native", () => ({
 
 const { useGraftStore, hasUnsavedChanges } = await import("./useGraftStore");
 const store = useGraftStore;
+const { registerCanvasView } = await import("../canvas/canvasView");
 const { CANVAS_STEP_DELAY_MS } = await import("./slices/historySlice");
 const { isSqlNode } = await import("./canvasModel");
 const unsaved = () => hasUnsavedChanges(store.getState());
@@ -282,6 +283,48 @@ describe("selecting a block", () => {
     const selected = store.getState().nodes.filter((node) => node.selected).map((node) => node.id);
     expect(selected).toEqual([second]);
     expect(store.getState().focusedBlockId).toBe(second);
+  });
+
+  it("moves to whatever was just added, in place of the previous selection", () => {
+    const selectedIds = () => store.getState().nodes.filter((node) => node.selected).map((node) => node.id);
+    const block = store.getState().addBlock("query");
+    expect(selectedIds()).toEqual([block]);
+
+    const note = store.getState().addNote();
+    expect(selectedIds()).toEqual([note]);
+
+    store.getState().duplicateBlock(block);
+    expect(selectedIds()).toEqual([store.getState().focusedBlockId]);
+    expect(store.getState().focusedBlockId).not.toBe(block);
+  });
+
+  it("keeps the last SQL block focused when a note is selected", () => {
+    const block = store.getState().addBlock("query");
+    store.getState().addNote();
+    const note = store.getState().nodes.find((node) => node.type === "note")!;
+
+    store.getState().selectOnlyBlock(note.id);
+
+    expect(store.getState().nodes.find((node) => node.id === note.id)?.selected).toBe(true);
+    expect(store.getState().focusedBlockId).toBe(block);
+  });
+});
+
+describe("page viewports", () => {
+  const viewport = { x: -300, y: 40, zoom: 0.8 };
+
+  it("remembers where a page was looked at without changing the project", () => {
+    store.getState().rememberPageViewport(store.getState().activePageId, viewport);
+    expect(store.getState().pageViewports[store.getState().activePageId]).toEqual(viewport);
+    expect(unsaved()).toBe(false);
+  });
+
+  it("keeps them when the same file is read again, and forgets them with another project", async () => {
+    store.getState().rememberPageViewport("page", viewport);
+    await store.getState().openProjectByPath("/p/a.graft");
+    expect(store.getState().pageViewports.page).toEqual(viewport);
+    await store.getState().openProjectByPath("/p/b.graft");
+    expect(store.getState().pageViewports).toEqual({});
   });
 });
 
@@ -542,6 +585,86 @@ describe("placing new nodes", () => {
     expect(positionOf(first)).toEqual(spot);
     expect(positionOf(second).y).toBeGreaterThan(spot.y);
     expect(positionOf(note).y).toBeGreaterThan(positionOf(second).y);
+  });
+
+  describe("with a canvas on screen", () => {
+    const VIEW_CENTRE = { x: 5000, y: 3000 };
+    const newNodePosition = (size: { width: number; height: number }) => ({
+      x: VIEW_CENTRE.x - size.width / 2,
+      y: VIEW_CENTRE.y - size.height / 2,
+    });
+    const revealNodes = vi.fn();
+    let hideCanvas: () => void;
+    const revealedIds = async () => {
+      await Promise.resolve();
+      return revealNodes.mock.calls;
+    };
+
+    beforeEach(async () => {
+      await Promise.resolve();
+      revealNodes.mockReset();
+      store.setState({
+        nodes: [],
+        edges: [],
+        dbSchema: [{ name: "customers", kind: "table", columns: [], foreign_keys: [] }],
+        snippets: [{ id: "favorite", name: "recent", sql: "SELECT 1", blockType: "query" }],
+      });
+      hideCanvas = registerCanvasView({ newNodePosition, revealNodes });
+    });
+    afterEach(() => hideCanvas());
+
+    const migrations = [
+      { title: "Users", sql: "CREATE TABLE users (id int);" },
+      { title: "Orders", sql: "CREATE TABLE orders (id int);" },
+    ];
+    it.each<[string, () => unknown]>([
+      ["a block", () => store.getState().addBlock("migration")],
+      ["a note", () => store.getState().addNote()],
+      ["a zone", () => store.getState().addGroup()],
+      ["the diagnostics", () => store.getState().addDiagnosticsZone()],
+      ["a table preview", () => store.getState().addSelectBlock("customers")],
+      ["a table statement", () => store.getState().addTableStatementBlock("customers", "insert")],
+      ["a drawn table", () => store.getState().addTableNode("customers")],
+      ["the schema as SQL", () => store.getState().addSchemaDumpBlock()],
+      ["a favorite", () => store.getState().addBlockFromSnippet("favorite")],
+      ["imported migrations", () => store.getState().openMigrationZone("Migrations", migrations)],
+    ])("puts %s in the middle of the view and shows it", async (_name, create) => {
+      create();
+      const created = store.getState().nodes.find((node) => node.selected)!;
+      expect(created.position.x + created.width! / 2).toBe(VIEW_CENTRE.x);
+      expect(await revealedIds()).toEqual([[[created.id]]]);
+    });
+
+    it("shows the copies of a duplication and of a paste", async () => {
+      const block = store.getState().addBlock("query");
+      await revealedIds();
+      revealNodes.mockReset();
+
+      store.getState().duplicateBlock(block);
+      store.getState().copySelection();
+      expect(await revealedIds()).toEqual([[[store.getState().focusedBlockId]]]);
+
+      revealNodes.mockReset();
+      store.getState().pasteClipboard();
+      const pasted = store.getState().nodes.find((node) => node.selected)!;
+      expect(await revealedIds()).toEqual([[[pasted.id]]]);
+    });
+
+    it("shows a plan together with its query, in one move", async () => {
+      const block = store.getState().addBlock("query");
+      await revealedIds();
+      revealNodes.mockReset();
+
+      const plan = store.getState().explainBlock(block);
+      expect(await revealedIds()).toEqual([[[plan, block]]]);
+    });
+
+    it("shifts a new zone from the one it would hide", () => {
+      store.getState().addGroup();
+      store.getState().addGroup();
+      const [first, second] = store.getState().nodes;
+      expect(second.position).not.toEqual(first.position);
+    });
   });
 });
 

@@ -23,6 +23,63 @@
   overflow: hidden;
 }
 
+.canvas-minimap .react-flow__minimap-node {
+  cursor: pointer;
+}
+
+.canvas-minimap .react-flow__minimap-node.is-selected {
+  fill: var(--accent);
+}
+
+/* Space held: the pointer goes through the blocks to grab the canvas. */
+.canvas.is-hand-active .react-flow__pane * {
+  pointer-events: none !important;
+}
+
+.canvas.is-hand-active .react-flow__pane {
+  cursor: grab;
+}
+
+.canvas.is-hand-active .react-flow__pane.dragging {
+  cursor: grabbing;
+}
+
+.back-to-blocks {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 6px 6px 16px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-full);
+  background: var(--panel);
+  box-shadow: var(--shadow-lg);
+  color: var(--text-2);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  /* Not while an animated move merely crosses an empty area. */
+  animation: back-to-blocks-in 150ms 200ms backwards;
+}
+
+.back-to-blocks .button {
+  border-radius: var(--radius-full);
+}
+
+.back-to-blocks kbd {
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  opacity: 0.7;
+}
+
+@keyframes back-to-blocks-in {
+  from { opacity: 0; }
+}
+
 .react-flow__node.draggable {
   cursor: default;
 }

@@ -4,6 +4,7 @@
  * written back into `pages` when switching or saving.
  */
 import { makeLinkId } from "../../domain/links";
+import type { Viewport } from "../../domain/canvasViewport";
 import { TABLE_NODE_WIDTH, layoutSchemaDiagram } from "../../domain/schemaDiagram";
 import type { SliceCreator } from "../graftState";
 import {
@@ -23,6 +24,10 @@ import { countMatches, replaceMatches, type TextQuery } from "../../domain/textR
 export interface PagesSlice {
   pages: Page[];
   activePageId: string;
+  /** Where each page was last looked at, by page id. For this session only:
+   *  moving around a project must not change its file. */
+  pageViewports: Record<string, Viewport>;
+  rememberPageViewport: (pageId: string, viewport: Viewport) => void;
   addPage: () => void;
   renamePage: (id: string, name: string) => void;
   duplicatePage: (id: string) => void;
@@ -92,6 +97,10 @@ export const createPagesSlice: SliceCreator<PagesSlice> = (set, get) => {
   return {
     pages: [INITIAL_PAGE],
     activePageId: INITIAL_PAGE.id,
+    pageViewports: {},
+
+    rememberPageViewport: (pageId, viewport) =>
+      set({ pageViewports: { ...get().pageViewports, [pageId]: viewport } }),
 
     openSchemaDiagram: () => {
       const tables = get().dbSchema;

@@ -35,10 +35,23 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
+    title: "Navigation",
+    shortcuts: [
+      { keys: "Scroll", action: "Move around (Shift: sideways)" },
+      { keys: "Space+Drag", action: "Move around, even from a block (or middle button)" },
+      { keys: "Mod+Scroll", action: "Zoom under the pointer (or pinch)" },
+      { keys: "Mod+=", action: "Zoom in" },
+      { keys: "Mod+-", action: "Zoom out" },
+      { keys: "Mod+0", action: "Fit to screen" },
+      { keys: "F", action: "Center the selected block (on the canvas)" },
+      { keys: "Mod+J", action: "Center the block, even while typing" },
+      { keys: "Alt+↓", action: "Go to the next block" },
+      { keys: "Alt+↑", action: "Go to the previous block" },
+    ],
+  },
+  {
     title: "Canvas",
     shortcuts: [
-      { keys: "Alt+↓", action: "Select the next block" },
-      { keys: "Alt+↑", action: "Select the previous block" },
       { keys: "Enter", action: "Edit the selected block" },
       { keys: "Shift+Mod+N", action: "New query block" },
       { keys: "Mod+C", action: "Copy the selection" },
@@ -50,17 +63,9 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
-    title: "View",
-    shortcuts: [
-      { keys: "Mod+=", action: "Zoom in" },
-      { keys: "Mod+-", action: "Zoom out" },
-      { keys: "Mod+0", action: "Fit to screen" },
-      { keys: "Mod+B", action: "Show or hide the sidebar" },
-    ],
-  },
-  {
     title: "Project",
     shortcuts: [
+      { keys: "Mod+B", action: "Show or hide the sidebar" },
       { keys: "Mod+K", action: "Search blocks, favorites and commands" },
       { keys: "Shift+Mod+H", action: "Replace in all blocks" },
       { keys: "Mod+S", action: "Save" },

@@ -31,7 +31,7 @@ export function NoteNode({ id, data, selected }: NodeProps<NoteNodeType>) {
         </button>
       </header>
       <textarea
-        className="note__text nodrag nowheel"
+        className="note__text nodrag"
         value={data.text}
         placeholder="Write a note…"
         spellCheck
