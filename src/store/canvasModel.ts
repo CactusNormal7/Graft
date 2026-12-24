@@ -100,7 +100,7 @@ export function gridPosition(index: number): { x: number; y: number } {
 
 export function createSqlNode(
   position: { x: number; y: number },
-  fields: Pick<SqlBlockData, "title" | "blockType" | "sql">,
+  fields: Pick<SqlBlockData, "title" | "blockType" | "sql" | "databaseId">,
 ): SqlNode {
   return {
     id: createId("block"),

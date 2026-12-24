@@ -14,23 +14,30 @@ import { useGraftStore } from "../../store/useGraftStore";
 /** Separates a node id from its content in the memo keys (never typed by users). */
 const KEY_SEPARATOR = "\u0000";
 
-function splitEntry(entry: string): [string, string] {
-  const [id, content] = entry.split(KEY_SEPARATOR);
-  return [id, content];
+function splitEntry(entry: string): [string, string, string] {
+  const [id, databaseId, content] = entry.split(KEY_SEPARATOR);
+  return [id, databaseId, content];
 }
 
-/** Ids and SQL of the page's blocks, stable across drags and selections. */
+/** Ids, databases and SQL of the page's blocks, stable across drags and selections. */
 function useBlockSqlEntries(): string[] {
   return useGraftStore(
-    useShallow((state) => state.nodes.filter(isSqlNode).map((node) => `${node.id}${KEY_SEPARATOR}${node.data.sql}`)),
+    useShallow((state) =>
+      state.nodes
+        .filter(isSqlNode)
+        .map((node) => [node.id, node.data.databaseId ?? "", node.data.sql].join(KEY_SEPARATOR)),
+    ),
   );
 }
 
-/** Ids and table names of the page's table nodes, stable across drags. */
+/** Ids and table names of the page's table nodes, stable across drags. They
+ *  show the explored database's tables, so they belong to it. */
 function useTableEntries(): string[] {
   return useGraftStore(
     useShallow((state) =>
-      state.nodes.filter(isTableNode).map((node) => `${node.id}${KEY_SEPARATOR}${node.data.table}`),
+      state.nodes
+        .filter(isTableNode)
+        .map((node) => [node.id, state.activeDatabaseId ?? "", node.data.table].join(KEY_SEPARATOR)),
     ),
   );
 }
@@ -41,8 +48,8 @@ export function useDependencyLinks(storedLinks: LinkEdge[], isEnabled: boolean):
 
   const derived = useMemo(() => {
     if (!isEnabled) return [];
-    const blocks = blockSqlEntries.map(splitEntry).map(([id, sql]) => ({ id, sql }));
-    const tables = tableEntries.map(splitEntry).map(([id, table]) => ({ id, table }));
+    const blocks = blockSqlEntries.map(splitEntry).map(([id, databaseId, sql]) => ({ id, databaseId, sql }));
+    const tables = tableEntries.map(splitEntry).map(([id, databaseId, table]) => ({ id, databaseId, table }));
     return deriveDependencyLinks(blocks, tables);
   }, [blockSqlEntries, tableEntries, isEnabled]);
 

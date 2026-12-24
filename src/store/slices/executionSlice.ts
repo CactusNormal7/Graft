@@ -26,11 +26,14 @@ import { expandSnippets } from "../../domain/snippets";
 import { locateSqlError } from "../../domain/sqlErrorLocation";
 import { withRunRecord, type RunRecord } from "../../domain/runHistory";
 import { mayModifyDatabase } from "../../domain/sqlStatements";
-import { describeConnection, isServerConnection } from "../../domain/connections";
+import { describeConnection, isServerConnection, type DbConnection } from "../../domain/connections";
+import { databaseChoices, findDatabaseConnection, findDatabaseName } from "../../domain/projectDatabases";
+import { connectionOfBlock, isOnActiveDatabase } from "../projectSnapshot";
+import { invoke } from "@tauri-apps/api/core";
 import { findSavedConnection, isProductionConnection } from "../savedConnections";
 import { recordApplication } from "../../domain/migrationStatus";
 import { shouldRunBlock, type IncomingFlowLink, type RunOutcome } from "../../domain/runConditions";
-import { isOutstandingMigration, migrationTarget } from "../pendingMigrations";
+import { isOutstandingMigration, migrationTargetOfBlock } from "../pendingMigrations";
 
 export interface ExecutionSlice {
   /** True while a chain or "Run all" is in progress. */
@@ -49,11 +52,14 @@ export interface ExecutionSlice {
   /** Run the page's migrations not yet applied to this database (or edited
    *  since), in the same order as `runAll`. */
   runPendingMigrations: () => Promise<void>;
-  /** Whether the shared session is inside a transaction (BEGIN run in a
-   *  block and not yet ended); null when the engine cannot tell. */
+  /** Whether a session of the project is inside a transaction (BEGIN run in
+   *  a block and not yet ended); null when an engine cannot tell. */
   isInTransaction: boolean | null;
+  /** The databases whose session is inside a transaction (null: the main one). */
+  openTransactionDatabaseIds: (string | null)[];
   refreshTransactionState: () => Promise<void>;
-  /** End the session's open transaction. */
+  /** End the open transactions; when none is known open (MySQL cannot
+   *  tell), the one on the explored database. */
   endTransaction: (outcome: TransactionOutcome) => Promise<void>;
   /** Interrupt the running statement (PostgreSQL, MySQL); the block then
    *  fails, which also stops a chain. */
@@ -74,6 +80,16 @@ const MAX_FETCH_ROWS = 5000;
 const SCHEMA_CHANGING_STATEMENT = /\b(create|alter|drop|rename)\b/i;
 
 type Setter = (partial: Partial<GraftState>) => void;
+
+/** Whether this database's session is inside a transaction; null when unknown. */
+async function askTransactionState(connection: DbConnection): Promise<boolean | null> {
+  try {
+    return await transactionState(connection);
+  } catch {
+    // Unknown is the honest answer when the session cannot be asked.
+    return null;
+  }
+}
 
 /** The flow links into a block, with their run conditions. */
 function incomingFlowLinks(state: GraftState, blockId: string): IncomingFlowLink[] {
@@ -166,15 +182,35 @@ function quotedList(titles: string[]): string {
   return hiddenCount > 0 ? `${shown.join(", ")} and ${hiddenCount} more block(s)` : shown.join(", ");
 }
 
-function mayChangeSchema(block: SqlNode | undefined): boolean {
-  return block !== undefined && SCHEMA_CHANGING_STATEMENT.test(block.data.sql);
+/** Whether a block may have changed the structure the explorer shows. */
+function mayChangeExploredSchema(state: GraftState, block: SqlNode | undefined): boolean {
+  return block !== undefined && isOnActiveDatabase(state, block.data) && SCHEMA_CHANGING_STATEMENT.test(block.data.sql);
+}
+
+/** Why a block can't run on `connection`, its database; null when it can. */
+async function whyDatabaseUnavailable(
+  state: GraftState,
+  block: SqlNode,
+  connection: DbConnection | null,
+): Promise<string | null> {
+  if (!connection) {
+    return block.data.databaseId
+      ? "This block's database was removed from the project: pick another one in its header."
+      : "This project has no database.";
+  }
+  if (connection.engine !== "sqlite") return null;
+  // Opening a missing SQLite file would create an empty database behind the user's back.
+  const isMissing = isOnActiveDatabase(state, block.data)
+    ? state.dbStatus === "missing"
+    : !(await invoke<boolean>("path_exists", { path: connection.path }));
+  return isMissing ? "The database file can't be found. Relink it in the project settings." : null;
 }
 
 /** Remember that the whole migration ran, on which database, and its SQL then. */
 function recordMigrationApplied(get: () => GraftState, set: Setter, blockId: string, ranAt: Date) {
   const block = findSqlBlock(get(), blockId);
   if (!block) return;
-  const appliedMigration = recordApplication(block.data.sql, migrationTarget(get().connection), ranAt);
+  const appliedMigration = recordApplication(block.data.sql, migrationTargetOfBlock(get(), block), ranAt);
   set({ nodes: patchNodeData(get().nodes, blockId, { appliedMigration }) });
 }
 
@@ -189,12 +225,10 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
   const executeBlock = async (id: string, selection?: TextRange): Promise<boolean> => {
     const block = findSqlBlock(get(), id);
     if (!block) return false;
-    const { connection, dbStatus } = get();
-    if (!connection || dbStatus === "missing") {
-      const error = connection
-        ? "The database file can't be found. Relink it in the project settings."
-        : "This project has no database.";
-      set({ nodes: patchNodeData(get().nodes, id, { status: "error", error }) });
+    const connection = connectionOfBlock(get(), block.data);
+    const unavailableReason = await whyDatabaseUnavailable(get(), block, connection);
+    if (unavailableReason || !connection) {
+      set({ nodes: patchNodeData(get().nodes, id, { status: "error", error: unavailableReason }) });
       return false;
     }
 
@@ -231,7 +265,8 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
         error: null,
       });
       if (block.data.blockType === "migration" && !selection) recordMigrationApplied(get, set, id, ranAt);
-      if (SCHEMA_CHANGING_STATEMENT.test(typedSql) && !get().isRunningBatch) {
+      const isExploredDatabase = isOnActiveDatabase(get(), block.data);
+      if (SCHEMA_CHANGING_STATEMENT.test(typedSql) && isExploredDatabase && !get().isRunningBatch) {
         // A chain refreshes and reports once, at its end.
         void get().refreshSchema({ reportChangesSince: schemaBeforeRun });
       }
@@ -267,19 +302,22 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
   /** On a production server, ask before running SQL that may change it.
    *  Resolves to whether the run may go ahead. */
   const confirmProductionChanges = async (runs: { id: string; selection?: TextRange }[]): Promise<boolean> => {
-    const { connection, savedConnections, snippets } = get();
-    if (!isServerConnection(connection) || !isProductionConnection(savedConnections, connection)) return true;
-    const changingTitles = runs.flatMap(({ id, selection }) => {
+    const { savedConnections, snippets } = get();
+    const changingTitles: string[] = [];
+    const serverLabels = new Set<string>();
+    for (const { id, selection } of runs) {
       const block = findSqlBlock(get(), id);
-      const mayChange = block && mayModifyDatabase(expandSnippets(typedSqlOf(block, selection), snippets));
-      return mayChange ? [block.data.title] : [];
-    });
+      const connection = block ? connectionOfBlock(get(), block.data) : null;
+      if (!block || !isServerConnection(connection) || !isProductionConnection(savedConnections, connection)) continue;
+      if (!mayModifyDatabase(expandSnippets(typedSqlOf(block, selection), snippets))) continue;
+      changingTitles.push(block.data.title);
+      serverLabels.add(findSavedConnection(savedConnections, connection)?.name ?? describeConnection(connection));
+    }
     if (changingTitles.length === 0) return true;
 
-    const serverLabel = findSavedConnection(savedConnections, connection)?.name ?? describeConnection(connection);
     return confirmDialog(
       "Change production?",
-      `${quotedList(changingTitles)} may change data or schema on ${serverLabel}, marked as production.`,
+      `${quotedList(changingTitles)} may change data or schema on ${[...serverLabels].join(", ")}, marked as production.`,
       "Run",
     );
   };
@@ -325,7 +363,7 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
     } finally {
       set({ isRunningBatch: false });
       // Even a failing block may have changed the schema before its error.
-      if (ranIds.some((id) => mayChangeSchema(findSqlBlock(get(), id)))) {
+      if (ranIds.some((id) => mayChangeExploredSchema(get(), findSqlBlock(get(), id)))) {
         void get().refreshSchema({ reportChangesSince: schemaBeforeBatch });
       }
     }
@@ -336,24 +374,31 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
   return {
     isRunningBatch: false,
     isInTransaction: false,
+    openTransactionDatabaseIds: [],
 
     refreshTransactionState: async () => {
-      try {
-        set({ isInTransaction: await transactionState() });
-      } catch {
-        // Unknown is the honest answer when the session cannot be asked.
-        set({ isInTransaction: null });
-      }
+      const databases = databaseChoices(get().connection, get().addedDatabases);
+      const states = await Promise.all(databases.map((database) => askTransactionState(database.connection)));
+      const openTransactionDatabaseIds = databases.filter((_, index) => states[index] === true).map(({ id }) => id);
+      const isUnknown = states.some((state) => state === null);
+      set({
+        openTransactionDatabaseIds,
+        isInTransaction: openTransactionDatabaseIds.length > 0 ? true : isUnknown ? null : false,
+      });
     },
 
     endTransaction: async (outcome) => {
-      const { connection } = get();
-      if (!connection) return;
-      try {
-        await executeSql(connection, TRANSACTION_END_STATEMENT[outcome], 1);
-        get().notify("success", TRANSACTION_END_MESSAGE[outcome]);
-      } catch (rejection) {
-        get().notify("error", `Could not ${outcome} the transaction.`, readSqlError(rejection).message);
+      const { openTransactionDatabaseIds, activeDatabaseId } = get();
+      const databaseIds = openTransactionDatabaseIds.length > 0 ? openTransactionDatabaseIds : [activeDatabaseId];
+      for (const databaseId of databaseIds) {
+        const connection = findDatabaseConnection(get().connection, get().addedDatabases, databaseId);
+        if (!connection) continue;
+        try {
+          await executeSql(connection, TRANSACTION_END_STATEMENT[outcome], 1);
+          get().notify("success", TRANSACTION_END_MESSAGE[outcome], findDatabaseName(get().addedDatabases, databaseId));
+        } catch (rejection) {
+          get().notify("error", `Could not ${outcome} the transaction.`, readSqlError(rejection).message);
+        }
       }
       await get().refreshTransactionState();
     },
@@ -390,10 +435,9 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
     },
 
     runPendingMigrations: async () => {
-      const target = migrationTarget(get().connection);
       const outstandingIds = new Set(
         get()
-          .nodes.filter((node) => isOutstandingMigration(node, target))
+          .nodes.filter((node) => isOutstandingMigration(get(), node))
           .map((node) => node.id),
       );
       if (outstandingIds.size === 0) {

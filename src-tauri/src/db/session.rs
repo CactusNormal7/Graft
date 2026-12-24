@@ -1,11 +1,11 @@
-//! The database session shared by the blocks of the open project.
+//! The database sessions shared by the blocks of the open project.
 //!
-//! Blocks run on one connection that stays open between runs, like a SQL
+//! Blocks run on a connection that stays open between runs, like a SQL
 //! console: a `SET search_path`, a temporary table or a transaction opened in
-//! one block is still there in the next. Graft works on one project at a time,
-//! so the store keeps a single session; running against another database
-//! closes the previous one. A connection that broke (server restart, network
-//! loss) is dropped so the next run reconnects.
+//! one block is still there in the next. A project can use several databases,
+//! so the store keeps one session per database; running on one leaves the
+//! others as they are. A connection that broke (server restart, network loss)
+//! is dropped so the next run reconnects.
 //!
 //! A running statement can be interrupted from a second connection
 //! (PostgreSQL `pg_cancel_backend`, MySQL `KILL QUERY`) or, for SQLite, with
@@ -16,6 +16,7 @@ use sqlx::mysql::MySqlConnection;
 use sqlx::postgres::PgConnection;
 use sqlx::sqlite::SqliteConnection;
 use sqlx::Connection;
+use std::collections::HashMap;
 use std::sync::{Mutex as SyncMutex, MutexGuard};
 use tokio::sync::Mutex;
 
@@ -119,8 +120,8 @@ impl EngineConnection {
 /// the session's id on it, used from a second connection.
 #[derive(Clone)]
 enum CancelTarget {
-    /// Only valid while the session's connection is open: the store clears
-    /// it, under its lock, before closing that connection.
+    /// Only valid while the session's connection is open: the store only
+    /// publishes it while a statement runs, under the lock closing also takes.
     Sqlite(sqlite::InterruptHandle),
     Postgres {
         server: ServerConnection,
@@ -133,15 +134,17 @@ enum CancelTarget {
 }
 
 struct Session {
-    /// Which database this connection belongs to (see [`session_key`]).
-    key: String,
     connection: EngineConnection,
+    cancel_target: Option<CancelTarget>,
 }
 
 #[derive(Default)]
 pub struct SessionStore {
-    current: Mutex<Option<Session>>,
-    /// Readable while a statement holds `current`, so it can be cancelled.
+    /// One session per database, keyed by [`session_key`]. Runs are serialized
+    /// by this lock, as in a console: one statement at a time.
+    sessions: Mutex<HashMap<String, Session>>,
+    /// The running statement's target, readable while that statement holds
+    /// `sessions`, so it can be cancelled. None between runs.
     cancel_target: SyncMutex<Option<CancelTarget>>,
 }
 
@@ -156,27 +159,28 @@ impl SessionStore {
         max_rows: usize,
     ) -> Result<QueryResult, SqlError> {
         let key = session_key(config);
-        let mut current = self.current.lock().await;
-        if current.as_ref().is_some_and(|session| session.key != key) {
-            if let Some(previous) = current.take() {
-                *self.lock_cancel_target() = None;
-                previous.connection.close().await;
-            }
-        }
-        if current.is_none() {
+        let mut sessions = self.sessions.lock().await;
+        if !sessions.contains_key(&key) {
             let password = resolve_password()?;
             let mut connection = EngineConnection::open(config, password.as_deref()).await?;
-            *self.lock_cancel_target() = connection.cancel_target(config).await?;
-            *current = Some(Session { key, connection });
+            let cancel_target = connection.cancel_target(config).await?;
+            sessions.insert(
+                key.clone(),
+                Session {
+                    connection,
+                    cancel_target,
+                },
+            );
         }
-
-        let session = current.as_mut().expect("a session was just opened");
-        match session.connection.run(work, max_rows).await {
+        let session = sessions.get_mut(&key).expect("the session was just opened");
+        *self.lock_cancel_target() = session.cancel_target.clone();
+        let outcome = session.connection.run(work, max_rows).await;
+        *self.lock_cancel_target() = None;
+        match outcome {
             Ok(result) => Ok(result),
             Err(error) => {
                 if is_connection_lost(&error) {
-                    *self.lock_cancel_target() = None;
-                    *current = None;
+                    sessions.remove(&key);
                     return Err(SqlError::from(format!(
                         "{error} (the connection was lost; the next run reconnects)"
                     )));
@@ -189,8 +193,8 @@ impl SessionStore {
         }
     }
 
-    /// Interrupt the statement running on the session. Answers false when
-    /// there is no session.
+    /// Interrupt the statement running now, whatever its database. Answers
+    /// false when nothing runs.
     pub async fn cancel(
         &self,
         resolve_password: impl FnOnce(&ServerConnection) -> Result<Option<String>, String>,
@@ -200,7 +204,7 @@ impl SessionStore {
         }
         let target = self.lock_cancel_target().clone();
         match target {
-            // A SQLite target here appeared after the check above: nothing ran yet.
+            // A SQLite target here appeared after the check above: its statement is just starting.
             None | Some(CancelTarget::Sqlite(_)) => return Ok(false),
             Some(CancelTarget::Postgres {
                 server,
@@ -220,10 +224,10 @@ impl SessionStore {
         Ok(true)
     }
 
-    /// Whether the session is inside a transaction: false without a session,
-    /// None when the engine cannot tell (MySQL, unlike MariaDB).
-    pub async fn is_in_transaction(&self) -> Option<bool> {
-        match self.current.lock().await.as_mut() {
+    /// Whether the session on this database is inside a transaction: false
+    /// without a session, None when the engine cannot tell (MySQL, unlike MariaDB).
+    pub async fn is_in_transaction(&self, config: &ConnectionConfig) -> Option<bool> {
+        match self.sessions.lock().await.get_mut(&session_key(config)) {
             Some(session) => session.connection.is_in_transaction().await,
             None => Some(false),
         }
@@ -235,8 +239,9 @@ impl SessionStore {
         let Some(CancelTarget::Sqlite(handle)) = target.as_ref() else {
             return false;
         };
-        // SAFETY: the connection is open while the target is set, and it
-        // cannot close while this lock is held (see `CancelTarget::Sqlite`).
+        // SAFETY: the target is only set while its statement runs, under the
+        // `sessions` lock, so the connection is open and cannot close while
+        // this lock is held (see `CancelTarget::Sqlite`).
         unsafe { handle.interrupt() };
         true
     }
@@ -248,11 +253,16 @@ impl SessionStore {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Close the session: temporary tables, settings and any open transaction
-    /// are discarded (an uncommitted transaction is rolled back by the server).
-    pub async fn reset(&self) {
-        *self.lock_cancel_target() = None;
-        if let Some(session) = self.current.lock().await.take() {
+    /// Close the session on one database, or every session with None:
+    /// temporary tables, settings and any open transaction are discarded (an
+    /// uncommitted transaction is rolled back by the server).
+    pub async fn reset(&self, config: Option<&ConnectionConfig>) {
+        let mut sessions = self.sessions.lock().await;
+        let closing: Vec<Session> = match config {
+            Some(config) => sessions.remove(&session_key(config)).into_iter().collect(),
+            None => sessions.drain().map(|(_, session)| session).collect(),
+        };
+        for session in closing {
             session.connection.close().await;
         }
     }
@@ -343,7 +353,7 @@ mod tests {
             .unwrap();
         assert_eq!(counted.rows[0][0], serde_json::Value::from(2));
 
-        sessions.reset().await;
+        sessions.reset(Some(&config)).await;
         let error = sessions
             .run(
                 &config,
@@ -362,31 +372,45 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn switching_database_replaces_the_session() {
+    async fn each_database_keeps_its_own_session() {
         let (first_dir, first) = temporary_database("first");
         let (second_dir, second) = temporary_database("second");
         let sessions = SessionStore::default();
+        let create_scratch = || SqlToRun::Script("CREATE TEMP TABLE scratch (n INTEGER)");
+        let read_scratch = || SqlToRun::Script("SELECT * FROM scratch");
 
         sessions
-            .run(
-                &first,
-                no_password,
-                SqlToRun::Script("CREATE TEMP TABLE only_here (n INTEGER)"),
-                10,
-            )
+            .run(&first, no_password, create_scratch(), 10)
             .await
             .unwrap();
         sessions
-            .run(&second, no_password, SqlToRun::Script("SELECT 1"), 10)
+            .run(&second, no_password, create_scratch(), 10)
             .await
             .unwrap();
+        assert!(
+            sessions
+                .run(&first, no_password, read_scratch(), 10)
+                .await
+                .is_ok(),
+            "running on the second database left the first session alone"
+        );
+
+        sessions.reset(Some(&first)).await;
         assert!(sessions
-            .run(
-                &first,
-                no_password,
-                SqlToRun::Script("SELECT * FROM only_here"),
-                10
-            )
+            .run(&first, no_password, read_scratch(), 10)
+            .await
+            .is_err());
+        assert!(
+            sessions
+                .run(&second, no_password, read_scratch(), 10)
+                .await
+                .is_ok(),
+            "resetting one database keeps the other session"
+        );
+
+        sessions.reset(None).await;
+        assert!(sessions
+            .run(&second, no_password, read_scratch(), 10)
             .await
             .is_err());
 
@@ -404,7 +428,7 @@ mod tests {
         let sessions = SessionStore::default();
         let with_password = || Ok(password.clone());
         assert_eq!(
-            sessions.is_in_transaction().await,
+            sessions.is_in_transaction(&config).await,
             Some(false),
             "no session yet"
         );
@@ -413,15 +437,15 @@ mod tests {
             .run(&config, with_password, SqlToRun::Script("SELECT 1"), 10)
             .await
             .unwrap();
-        assert_eq!(sessions.is_in_transaction().await, Some(false));
+        assert_eq!(sessions.is_in_transaction(&config).await, Some(false));
 
         sessions
             .run(&config, with_password, SqlToRun::Script(begin), 10)
             .await
             .unwrap();
-        assert_eq!(sessions.is_in_transaction().await, Some(true));
+        assert_eq!(sessions.is_in_transaction(&config).await, Some(true));
         assert_eq!(
-            sessions.is_in_transaction().await,
+            sessions.is_in_transaction(&config).await,
             Some(true),
             "asking twice keeps it open"
         );
@@ -430,7 +454,7 @@ mod tests {
             .run(&config, with_password, SqlToRun::Script("ROLLBACK"), 10)
             .await
             .unwrap();
-        assert_eq!(sessions.is_in_transaction().await, Some(false));
+        assert_eq!(sessions.is_in_transaction(&config).await, Some(false));
     }
 
     #[tokio::test]
@@ -528,7 +552,14 @@ mod tests {
             )
             .await;
         assert!(after.is_ok(), "the session survives a cancel: {after:?}");
-        sessions.reset().await;
+        assert!(
+            !sessions
+                .cancel(|_| Ok(Some(password.clone())))
+                .await
+                .unwrap(),
+            "nothing to cancel between runs"
+        );
+        sessions.reset(None).await;
     }
 
     #[tokio::test]

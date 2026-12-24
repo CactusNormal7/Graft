@@ -1,8 +1,8 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import type { ChartConfig, QueryResult, ResultView } from "../../types";
+import type { ChartConfig, DbSchema, QueryResult, ResultView } from "../../types";
 import type { DbEngine } from "../../domain/connections";
 import { quoteIdent, quoteTableName, sqlEquals, sqlLiteral } from "../../domain/sqlFormat";
-import { sqlDialectOf } from "../../store/projectSnapshot";
+import { dialectOfBlock, isOnActiveDatabase } from "../../store/projectSnapshot";
 import { useGraftStore } from "../../store/useGraftStore";
 import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
 import { ChartView } from "./ChartView";
@@ -44,6 +44,8 @@ import {
   type RowTargetResult,
 } from "../../domain/rowSql";
 
+const NO_TABLES: DbSchema = [];
+
 interface ResultTableProps {
   result: QueryResult;
   view: ResultView;
@@ -53,6 +55,9 @@ interface ResultTableProps {
   onChartConfigChange?: (config: ChartConfig) => void;
   /** A kept earlier result: the table marks what changed since. */
   baseline?: QueryResult;
+  /** The project database the result came from; absent: the main one. SQL
+   *  generated from its rows targets that database. */
+  databaseId?: string;
 }
 
 /** How a displayed row differs from the baseline. */
@@ -120,15 +125,17 @@ export const ResultTable = memo(function ResultTable({
   chartConfig,
   onChartConfigChange,
   baseline,
+  databaseId,
 }: ResultTableProps) {
   const [menu, setMenu] = useState<
     | { x: number; y: number; actions: MenuAction[] }
     | null
   >(null);
 
-  const dbSchema = useGraftStore((s) => s.dbSchema);
+  // Keys can only be found in the explorer's structure when it shows the result's database.
+  const dbSchema = useGraftStore((s) => (isOnActiveDatabase(s, { databaseId }) ? s.dbSchema : NO_TABLES));
   const openSqlBlock = useGraftStore((s) => s.openSqlBlock);
-  const dialect = useGraftStore(sqlDialectOf);
+  const dialect = useGraftStore((s) => dialectOfBlock(s, { databaseId }));
   const target = useMemo(
     () => resolveRowTarget(result.columns, dbSchema, dialect),
     [result.columns, dbSchema, dialect],
@@ -145,7 +152,7 @@ export const ResultTable = memo(function ResultTable({
   const env: ActionEnv = {
     dialect,
     target,
-    openSql: (title, sql) => openSqlBlock({ title, sql, blockType: "script" }),
+    openSql: (title, sql) => openSqlBlock({ title, sql, blockType: "script", databaseId }),
     editCell: setEditedCell,
     viewCell: setViewedCell,
     viewRow: (ctx) => setViewedRowIndex(ctx.rowIndex),
@@ -181,7 +188,7 @@ export const ResultTable = memo(function ResultTable({
     return { shape, groups: buildNestedGroups(result, shape) };
   }, [result, view]);
 
-  const plan = usePlan(result);
+  const plan = usePlan(result, databaseId);
   const isPlan = view === "plan" && plan !== null;
   const isChart = view === "chart";
   const isJson = view === "json";

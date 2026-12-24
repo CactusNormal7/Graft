@@ -4,6 +4,7 @@
  * always produces the current one.
  */
 import { connectionFromLegacyFields, type DbConnection } from "../domain/connections";
+import type { ProjectDatabase } from "../domain/projectDatabases";
 import type {
   DbSchema,
   GroupBlockData,
@@ -31,12 +32,15 @@ import {
 } from "./canvasModel";
 import { TABLE_NODE_WIDTH } from "../domain/schemaDiagram";
 
-export const CURRENT_FILE_VERSION = 7;
+export const CURRENT_FILE_VERSION = 8;
 
 /** Everything a project file stores. */
 export interface ProjectSnapshot {
   name: string;
   connection: DbConnection | null;
+  /** Databases added besides the main one. */
+  addedDatabases: ProjectDatabase[];
+  /** The main database's structure. */
   dbSchema: DbSchema;
   snippets: Snippet[];
   pages: Page[];
@@ -76,6 +80,8 @@ export function serializeProject(project: ProjectSnapshot): NotebookFile {
     version: CURRENT_FILE_VERSION,
     name: project.name,
     connection: project.connection,
+    // Left out when empty, so a single-database project's file stays as it was.
+    ...(project.addedDatabases.length > 0 ? { databases: project.addedDatabases } : {}),
     dbSchema: project.dbSchema,
     snippets: project.snippets,
     pages: project.pages.map((page) => ({
@@ -145,6 +151,7 @@ export function deserializeProject(file: NotebookFile): ProjectSnapshot {
   return {
     name: file.name ?? "untitled",
     connection: file.connection !== undefined ? file.connection : connectionFromLegacyFields(file.dbPath),
+    addedDatabases: file.databases ?? [],
     dbSchema: file.dbSchema ?? [],
     snippets: file.snippets ?? [],
     pages,

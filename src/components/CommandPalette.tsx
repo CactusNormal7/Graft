@@ -9,6 +9,7 @@ import {
   Boxes,
   Check,
   Command,
+  Database,
   FileInput,
   FileOutput,
   FileText,
@@ -42,6 +43,9 @@ import { tagsSearchText } from "../domain/blockTags";
 import { ARRANGEMENT_LABEL, type Arrangement } from "../domain/nodeArrangement";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
 import { shortcutLabel } from "./shortcuts";
+import { databaseChoices } from "../domain/projectDatabases";
+import { describeConnection } from "../domain/connections";
+import { activeConnection } from "../store/projectSnapshot";
 
 interface PaletteEntry {
   id: string;
@@ -85,7 +89,10 @@ function usePaletteEntries(): PaletteEntry[] {
   const openSchemaDiagram = useOpenSchemaDiagram();
   const openSchemaDump = useOpenSchemaDump();
   const { compareWith, compareWithSqliteFile } = useCompareSchema();
-  const connection = useGraftStore((s) => s.connection);
+  const connection = useGraftStore(activeConnection);
+  const addedDatabases = useGraftStore((s) => s.addedDatabases);
+  const mainConnection = useGraftStore((s) => s.connection);
+  const activeDatabaseId = useGraftStore((s) => s.activeDatabaseId);
   const savedConnections = useGraftStore((s) => s.savedConnections);
   const actions = useGraftStore.getState;
 
@@ -285,6 +292,26 @@ function usePaletteEntries(): PaletteEntry[] {
         ]
       : [];
 
+    const databaseCommands: PaletteEntry[] = [
+      ...databaseChoices(mainConnection, addedDatabases)
+        .filter((choice) => addedDatabases.length > 0 && choice.id !== activeDatabaseId)
+        .map((choice) => ({
+          id: `explore-database-${choice.id ?? "main"}`,
+          section: "Commands" as const,
+          label: `Explore database: ${choice.name}`,
+          detail: describeConnection(choice.connection),
+          icon: <Database size={ICON_SIZE} />,
+          run: () => void actions().exploreDatabase(choice.id),
+        })),
+      {
+        id: "add-database",
+        section: "Commands",
+        label: "Add a database to the project…",
+        icon: <Database size={ICON_SIZE} />,
+        run: () => actions().setProjectSettingsOpen(true),
+      },
+    ];
+
     const historyCommands: PaletteEntry[] = [
       ...(canUndoCanvas
         ? [
@@ -379,8 +406,8 @@ function usePaletteEntries(): PaletteEntry[] {
         focusedBlockId ? actions().insertSnippetReference(snippet.id) : actions().addBlockFromSnippet(snippet.id),
     }));
 
-    return [...transactionCommands, ...historyCommands, ...arrangementCommands, ...commands, ...blocks, ...notes, ...favorites];
-  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, canUndoCanvas, canRedoCanvas, isAutoSaveEnabled, fitView, openSchemaDiagram, openSchemaDump, compareWith, compareWithSqliteFile, connection, savedConnections, actions]);
+    return [...transactionCommands, ...historyCommands, ...databaseCommands, ...arrangementCommands, ...commands, ...blocks, ...notes, ...favorites];
+  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, canUndoCanvas, canRedoCanvas, isAutoSaveEnabled, fitView, openSchemaDiagram, openSchemaDump, compareWith, compareWithSqliteFile, connection, mainConnection, addedDatabases, activeDatabaseId, savedConnections, actions]);
 }
 
 /** ⌘K / Ctrl+K: run a command, jump to a block, or use a favorite. */

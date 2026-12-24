@@ -307,15 +307,37 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
 7. **Supprimer** : **Suppr / Backspace** sur un bloc sélectionné, ou *Delete*
    dans son menu. Son bloc résultat et ses liens partent avec lui.
 
+### Plusieurs bases dans un projet
+Un projet a sa **base principale** et peut en avoir d'autres : une base de
+reporting, une copie de staging, une ancienne base à migrer… Dans les réglages
+du projet, section **Other databases** → *Add a database* : un nom, puis un
+fichier SQLite ou un serveur PostgreSQL / MySQL (mot de passe dans le trousseau,
+comme pour la principale).
+
+- Dès deux bases, un sélecteur apparaît **en haut de l'explorateur** : il
+  choisit la base montrée (tables, routines, séquences…) et celle où tournent
+  les **nouveaux blocs**. La palette propose aussi *Explore database: …*.
+- Chaque bloc affiche **sa base** dans son en-tête ; un clic en choisit une
+  autre. Le plan, le brouillon de rollback et le SQL tiré de ses résultats
+  visent la base du bloc.
+- La complétion et les tables soulignées suivent la base explorée : un bloc
+  d'une autre base n'est pas souligné à tort. Les liens de dépendance ne relient
+  que des blocs d'une même base.
+- Retirer une base (réglages, corbeille) ne touche pas à la base elle-même.
+  Ses blocs restent sur le canvas mais refusent de tourner, avec un message,
+  tant que tu ne leur en choisis pas une autre : jamais d'exécution sur la
+  mauvaise base par défaut.
+
 ### Session partagée
-Tous les blocs d'un projet travaillent dans **la même session**, comme une
-console SQL : un `SET search_path`, une table temporaire ou une transaction
+Les blocs d'une même base travaillent dans **la même session**, comme une
+console SQL (une session par base du projet) : un `SET search_path`, une table temporaire ou une transaction
 ouverte dans un bloc (`BEGIN`) est toujours là dans le suivant (`COMMIT` ou
 `ROLLBACK`). Pratique pour préparer une migration, la vérifier, puis la valider
 ou l'annuler.
 
 Tant qu'une transaction est ouverte, la barre d'état affiche **Transaction
-open** en orange, avec deux boutons : **Commit** valide les changements,
+open** en orange (avec le nom des bases concernées quand le projet en a
+plusieurs), avec deux boutons : **Commit** valide les changements,
 **Rollback** les annule. La palette propose aussi *Commit transaction* et
 *Roll back transaction* tant qu'elle est ouverte. Impossible d'oublier un `BEGIN` resté ouvert.
 (PostgreSQL, MariaDB et SQLite ; MySQL ne permet pas de le savoir.)

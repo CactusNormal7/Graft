@@ -21,7 +21,7 @@ import type { DbSchema, EnumInfo, NotebookFile, RecentProject, RoutineInfo, Sequ
 import type { GraftState, SliceCreator } from "../graftState";
 import { createId, type Page } from "../canvasModel";
 import { deserializeProject, serializeProject } from "../notebookFormat";
-import { snapshotProject } from "../projectSnapshot";
+import { activeConnection, snapshotProject } from "../projectSnapshot";
 import { loadRecentProjects, withRecentProject, withoutRecentProject } from "../recentProjects";
 import {
   loadSavedConnections,
@@ -146,6 +146,9 @@ const EMPTY_PROJECT = {
   dbEnums: [],
   dbSequences: [],
   schema: {},
+  addedDatabases: [],
+  activeDatabaseId: null,
+  mainDbSchema: [],
   snippets: [],
   nodes: [],
   edges: [],
@@ -158,7 +161,7 @@ function singlePage(page: Omit<Page, "id" | "name">): Page {
 
 /** Store a server password in the keychain and point the connection at it;
  *  an empty password removes it. */
-async function rememberPassword(server: ServerConnection, password: string): Promise<ServerConnection> {
+export async function rememberPassword(server: ServerConnection, password: string): Promise<ServerConnection> {
   if (!password) {
     if (server.credentialId) await deletePassword(server.credentialId);
     return { ...server, credentialId: undefined };
@@ -168,8 +171,8 @@ async function rememberPassword(server: ServerConnection, password: string): Pro
   return { ...server, credentialId };
 }
 
-/** Leaving a database must not keep its session (and a transaction left
- *  open in it) alive behind the user's back. */
+/** Leaving a project or a database must not keep its sessions (and a
+ *  transaction left open in one) alive behind the user's back. */
 async function closeDatabaseSession(state: GraftState) {
   try {
     await resetSession();
@@ -229,6 +232,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       projectName: project.name,
       projectPath,
       connection: project.connection,
+      addedDatabases: project.addedDatabases,
       // The cached structure is usable right away; refreshSchema() then
       // reconciles it with the database as it is now.
       dbSchema: project.dbSchema,
@@ -394,7 +398,8 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
         }
       }
       await closeDatabaseSession(get());
-      set({ connection: next });
+      // The explorer follows the main database to its new place.
+      set({ connection: next, activeDatabaseId: null, mainDbSchema: [] });
       await get().refreshSchema();
       if (get().dbStatus === "ok") get().notify("success", "Database connected.", describeConnection(next));
     },
@@ -409,7 +414,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     },
 
     refreshSchema: async (options) => {
-      const { connection } = get();
+      const connection = activeConnection(get());
       if (!connection) {
         set({ dbStatus: "none", schema: {}, dbSchema: [], dbRoutines: [], dbEnums: [], dbSequences: [] });
         return;
@@ -426,7 +431,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
         }
         const { tables, routines, enums = [], sequences = [] } = await introspectSchema(connection);
         // The connection may have changed while the server was answering.
-        if (get().connection !== connection) return;
+        if (activeConnection(get()) !== connection) return;
         set({
           dbSchema: tables,
           dbRoutines: routines,
@@ -440,7 +445,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
           set({ savedConnections: withSavedConnection(get().savedConnections, connection) });
         }
       } catch (error) {
-        if (get().connection !== connection) return;
+        if (activeConnection(get()) !== connection) return;
         set({ dbStatus: "error" });
         const message =
           connection.engine === "sqlite" ? "Could not read the database schema." : "Could not connect to the database.";
@@ -449,7 +454,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     },
 
     compareSchemaWith: async (other, otherLabel, position) => {
-      const { connection } = get();
+      const connection = activeConnection(get());
       if (!connection) {
         get().notify("info", "Link a database to this project first.");
         return null;

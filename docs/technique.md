@@ -121,23 +121,26 @@ que des noms nus, un point y fait partie du nom. Limite assumée : un schéma
 PostgreSQL dont le nom contient un point serait mal cité.
 
 **Session partagée** (`db/session.rs`) : les blocs d'un projet s'exécutent sur
-**une seule connexion gardée ouverte**, comme une console SQL. Un `SET`, une
+**une connexion gardée ouverte par base**, comme une console SQL. Un `SET`, une
 table temporaire ou une transaction ouverte (`BEGIN` dans un bloc, `COMMIT` /
 `ROLLBACK` dans un autre) passent d'un bloc au suivant. Le `SessionStore` (état
-Tauri) ne garde qu'une session, identifiée par la base visée (moteur, hôte,
-port, base, utilisateur, TLS, ou chemin SQLite ; pas le mot de passe) : exécuter
-sur une autre base ferme la précédente. Une erreur SQL garde la session ; une
+Tauri) garde une session par base visée, identifiée par moteur, hôte, port,
+base, utilisateur, TLS et rebond SSH, ou chemin SQLite (pas le mot de passe) :
+exécuter sur une autre base laisse les sessions des autres intactes. Les
+exécutions restent sérialisées par un seul verrou, toutes bases confondues. Une erreur SQL garde la session ; une
 connexion perdue (E/S, TLS, protocole) est abandonnée et la prochaine exécution
 se reconnecte. Le mot de passe n'est lu dans le trousseau qu'à l'ouverture.
-`reset_session` ferme la session (le serveur annule une transaction en cours) :
-c'est fait en quittant ou en changeant de projet ou de connexion, et à la
+`reset_session` ferme la session d'une base, ou toutes sans argument (le
+serveur annule une transaction en cours) : toutes sont fermées en quittant ou
+en changeant de projet ou de connexion, et à la
 demande (*Reset session* dans les réglages, la palette et le menu Block).
 L'introspection et le test de connexion utilisent leurs propres connexions
 courtes ; ils ne voient donc pas les changements non validés de la session.
 
 **Transaction ouverte** : après chaque exécution (succès ou erreur) et chaque
 fermeture de session, `executionSlice.refreshTransactionState` appelle
-`transaction_state`, qui interroge la session sous son verrou. PostgreSQL :
+`transaction_state` avec la connexion du projet, qui interroge la session de
+cette base sous son verrou. PostgreSQL :
 `SELECT now() <> statement_timestamp()` en protocole simple (`now()` est figé au
 début de la transaction) ; l'erreur `25P02` d'une transaction avortée compte
 comme « ouverte ». MariaDB : `@@in_transaction`. MySQL n'expose rien (réponse
@@ -148,9 +151,10 @@ d'une transaction vide, sans verrou pris). La barre d'état affiche alors
 `COMMIT` ou `ROLLBACK` sur la session).
 
 **Annulation** : à l'ouverture, la session note son identifiant sur le serveur
-(`pg_backend_pid()`, `CONNECTION_ID()`) dans un `CancelTarget` rangé hors du
-verrou de la session (un `std::sync::Mutex` à part), car ce verrou est tenu
-pendant toute l'exécution. `cancel_query` ouvre une seconde connexion courte et
+(`pg_backend_pid()`, `CONNECTION_ID()`) dans un `CancelTarget`. Pendant une
+exécution, celui de la session utilisée est publié hors du verrou des sessions
+(un `std::sync::Mutex` à part), car ce verrou est tenu pendant toute
+l'exécution ; il est retiré à la fin. `cancel_query` ouvre une seconde connexion courte et
 envoie `pg_cancel_backend(pid)` (PostgreSQL : l'instruction échoue avec
 *canceling statement due to user request*, une transaction ouverte est
 avortée) ou `KILL QUERY id` (MySQL : la connexion reste ouverte). **SQLite**
@@ -158,11 +162,11 @@ n'a pas de serveur : la session garde le handle brut de sa connexion
 (`sqlite::InterruptHandle`, via `lock_handle().as_raw_handle()`) et
 `cancel_query` appelle `sqlite3_interrupt`, prévu pour être appelé depuis un
 autre thread (l'instruction échoue avec *interrupted*). Ce handle n'est valide
-que tant que la connexion est ouverte : la session vide le `CancelTarget` sous
-son verrou **avant** de fermer la connexion, et l'interruption se fait verrou
-tenu (seul code `unsafe` du projet). Dépendance directe `libsqlite3-sys`
+que tant que la connexion est ouverte : il n'est publié que pendant une
+exécution, verrou des sessions tenu, et fermer une connexion demande ce même
+verrou ; l'interruption se fait verrou du `CancelTarget` tenu (seul code `unsafe` du projet). Dépendance directe `libsqlite3-sys`
 (même version que celle de sqlx) pour cet appel. `cancel_query` répond `false`
-sans session, et l'interface dit qu'aucune requête ne tourne. Bouton ■ sur un bloc en cours, **Stop** à la place de
+quand rien ne s'exécute, et l'interface dit qu'aucune requête ne tourne. Bouton ■ sur un bloc en cours, **Stop** à la place de
 *Run all* pendant une chaîne, palette et menu *Block*.
 
 ### Plateformes cibles
@@ -325,7 +329,7 @@ Graft/
 │   │   ├── graftState.ts     # type GraftState = union des slices
 │   │   ├── canvasModel.ts    # types de nœuds/liens React Flow, tailles, fabriques, helpers immuables
 │   │   ├── notebookFormat.ts # (dé)sérialisation du `.graft`, migration des anciennes versions
-│   │   ├── projectSnapshot.ts# vues en lecture seule partagées (pages à jour, instantané du projet)
+│   │   ├── projectSnapshot.ts# vues en lecture seule partagées (pages à jour, instantané du projet, base explorée / base d'un bloc, dialectes)
 │   │   ├── unsavedChanges.ts # empreinte « dirty », confirmation avant abandon
 │   │   ├── projectFileSync.ts # dernier contenu connu du .graft, détection d'un changement extérieur
 │   │   ├── useProjectFileWatch.ts # vérifie le .graft quand la fenêtre revient au premier plan
@@ -334,6 +338,7 @@ Graft/
 │   │   ├── sampleCanvas.ts   # canvas d'exemple proposé à la création (schéma → seed → rapport)
 │   │   └── slices/           # un slice par responsabilité
 │   │       ├── projectSlice.ts      # cycle de vie du projet, base de données, schéma, sauvegarde
+│   │       ├── databasesSlice.ts    # bases ajoutées au projet : ajout, renommage, retrait, base explorée, base d'un bloc
 │   │       ├── pagesSlice.ts        # pages (onglets) : ajout, renommage, duplication, suppression
 │   │       ├── blocksSlice.ts       # nœuds : blocs SQL, blocs résultat, zones
 │   │       ├── linksSlice.ts        # liens stockés (flow, result) : tracé, légende, inversion
@@ -355,7 +360,10 @@ Graft/
 │   │   ├── StatusBar.tsx     # état de la base, compteurs
 │   │   ├── CommandPalette.tsx       # ⌘K : commandes, recherche plein texte dans le SQL de tous les blocs (toutes pages), favoris
 │   │   ├── NewProjectModal.tsx      # création : nom, dossier, base nouvelle/existante, canvas d'exemple
-│   │   ├── ProjectSettingsModal.tsx # renommer, voir/changer la base, fermer le projet
+│   │   ├── ProjectSettingsModal.tsx # renommer, voir/changer la base principale, fermer le projet
+│   │   ├── ProjectDatabasesSection.tsx # réglages : autres bases du projet (liste, renommer, explorer, retirer, ajouter)
+│   │   ├── ServerConnectionEditor.tsx # formulaire de connexion serveur partagé (base principale, base ajoutée)
+│   │   ├── DatabaseSwitcher.tsx # sidebar : base montrée par l'explorateur (dès deux bases)
 │   │   ├── ReplaceInBlocksModal.tsx # chercher / remplacer dans le SQL de tous les blocs (pagesSlice.replaceInAllBlocks)
 │   │   ├── Toasts.tsx        # notifications non bloquantes (remplacent alert())
 │   │   ├── MenuCommandBridge.tsx # exécute les commandes de la barre de menus native
@@ -511,6 +519,37 @@ serveur PostgreSQL/MySQL). Le cycle de vie vit dans `projectSlice.ts` :
   restent possibles, le serveur peut revenir).
 - **Revenir** : `goHome()` garde le projet chargé ; l'accueil propose « Back to
   <projet> » (`resumeProject()`).
+
+### Plusieurs bases dans un projet
+Un projet a une **base principale** (`connection`) et peut en ajouter d'autres
+(`addedDatabases`, `domain/projectDatabases.ts`, `slices/databasesSlice.ts`),
+par exemple une base de reporting à côté de la base applicative.
+
+- **Base d'un bloc** : `data.databaseId` (absent : la principale), résolu par
+  `connectionOfBlock`. Un bloc dont la base a été retirée **ne bascule jamais**
+  sur une autre : il échoue avec un message tant qu'on ne lui en choisit pas
+  une (puce de base dans son en-tête, `setBlockDatabase`). Retirer une base
+  utilisée par des blocs demande confirmation et ferme sa session.
+- **Base explorée** (`activeDatabaseId`, null : la principale ; jamais
+  sauvegardée) : c'est elle que décrivent `dbSchema`, `dbRoutines`, `dbEnums`,
+  `dbSequences`, `schema` et `dbStatus`. `refreshSchema` introspecte
+  `activeConnection` ; en quittant la principale, son schéma est gardé dans
+  `mainDbSchema` pour le cache du fichier. Les nouveaux blocs (et le SQL
+  généré par l'explorateur, `sqlDialectOf`) visent la base explorée ; le SQL
+  dérivé d'un bloc (plan, brouillon de rollback, actions sur ses résultats) vise
+  la base de ce bloc, dans son dialecte (`dialectOfBlock`).
+- **Ce que le schéma exploré ne doit pas tromper** : un bloc d'une autre base
+  ne reçoit ni complétion par schéma, ni soulignement de table inconnue
+  (`isOnActiveDatabase`) ; les liens de dépendance ne relient que des blocs de
+  la même base (`deriveDependencyLinks`, clé `base + objet`) ; une fusion de
+  blocs de bases différentes est refusée.
+- **Exécution** : chaque bloc tourne dans la session de sa base (voir *Session
+  partagée*) ; une base SQLite non explorée est vérifiée (`path_exists`) avant
+  chaque exécution, pour ne jamais créer un fichier vide. Les migrations
+  enregistrent la base de leur bloc ; la confirmation « production » vaut pour
+  la base de chaque bloc. `refreshTransactionState` interroge toutes les bases
+  (`openTransactionDatabaseIds`) et *Commit* / *Rollback* terminent chacune des
+  transactions ouvertes.
 
 ### Modifications non sauvegardées
 Le projet est **« dirty »** quand ce qui serait écrit sur disque diffère de ce
@@ -735,9 +774,9 @@ la base.
 | `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
 | `execute_parameterized_sql` | `(connection: ConnectionConfig, statement: { fragments: Vec<String>, values: Vec<Option<String>> }, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute **une** instruction aux paramètres `:nom` découpée par le front (`fragments.len() == values.len() + 1`, au moins une valeur) ; les valeurs sont liées, jamais insérées dans le SQL (voir Sécurité) |
 | `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines, enums, sequences }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`) ; **enums** PostgreSQL (`pg_enum`, valeurs dans l'ordre `enumsortorder`, absent si aucun ; ceux d'extensions exclus) ; **sequences** PostgreSQL (`pg_sequence` : type, pas, colonne propriétaire via `pg_depend` pour `serial` / `identity`, absent si aucune ; celles d'extensions exclues). Une vue matérialisée est une `view` avec `materialized: true`. PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
-| `reset_session` | `() -> Result<(), String>` | ferme la session partagée par les blocs (transaction en cours annulée) |
-| `transaction_state` | `() -> Result<Option<bool>, String>` | la session est-elle dans une transaction ? (`None` : le moteur ne sait pas le dire, MySQL) |
-| `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours de la session (tous moteurs) ; `false` sans session |
+| `reset_session` | `(connection: Option<ConnectionConfig>) -> Result<(), String>` | ferme la session de cette base, ou toutes sans argument (transaction en cours annulée) |
+| `transaction_state` | `(connection: ConnectionConfig) -> Result<Option<bool>, String>` | la session de cette base est-elle dans une transaction ? (`None` : le moteur ne sait pas le dire, MySQL) |
+| `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours, quelle que soit sa base (tous moteurs) ; `false` si rien ne s'exécute |
 | `test_connection` | `(connection: ConnectionConfig, password: Option<String>) -> Result<String, String>` | vérifie une connexion avant de l'enregistrer ; renvoie la version du serveur |
 | `save_password` / `delete_password` / `has_password` | `(credential_id, …)` | mot de passe d'une connexion dans le trousseau du système (jamais relu par le webview) |
 | `save_notebook` | `(path: String, contents: String) -> Result<(), String>` | écrit un `.graft` (atomique) |
@@ -816,7 +855,15 @@ lire ou écrire n'importe quel fichier du disque.
 
 ## Format de fichier `.graft`
 
-**Version 7 (actuelle)** — la base est décrite par `connection` (fichier SQLite
+**Version 8 (actuelle)** — un projet peut avoir **plusieurs bases** :
+`databases` liste celles ajoutées en plus de la base principale (`connection`),
+chacune `{ id, name, connection }`, sans mot de passe comme la principale ;
+absent quand il n'y en a pas, si bien qu'un projet à une base garde le même
+fichier qu'avant. Un bloc qui tourne sur une base ajoutée porte son
+`databaseId` dans `data` ; sans, il tourne sur la principale. Le cache
+`dbSchema` reste celui de la base principale, quelle que soit la base explorée.
+
+**Version 7** — la base est décrite par `connection` (fichier SQLite
 ou serveur PostgreSQL/MySQL, **sans mot de passe**), à la place de `dbType` +
 `dbPath`. Migration à la lecture : un ancien `dbPath` devient
 `{ engine: "sqlite", path }`. Les colonnes du schéma en cache gagnent
@@ -837,12 +884,15 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
 
 ```jsonc
 {
-  "version": 7,                            // 4 pages · 5 schéma+favoris · 6 liens typés · 7 connexion (rétro-compatible en lecture)
+  "version": 8,                            // 4 pages · 5 schéma+favoris · 6 liens typés · 7 connexion · 8 bases ajoutées (rétro-compatible en lecture)
   "name": "analytics",
   "connection": { "engine": "sqlite", "path": "/chemin/vers/base.sqlite" },
   // ou { "engine": "postgres", "host": "db", "port": 5432, "database": "app",
   //      "user": "me", "sslMode": "prefer", "credentialId": "graft-…" }
   // (jamais de mot de passe ; null si pas de base)
+  "databases": [                           // v8 : bases ajoutées ; absent si aucune
+    { "id": "database-...", "name": "Reporting", "connection": { "engine": "sqlite", "path": "/chemin/reporting.db" } }
+  ],
   "pages": [{ "id": "page-...", "name": "Page 1", "nodes": [
     {
       "id": "block-...",
@@ -852,6 +902,7 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
         "title": "Query 1",
         "blockType": "query",
         "sql": "SELECT 1;",
+        "databaseId": "database-...",      // v8 : base ajoutée où il tourne ; absent = base principale
         "status": "idle",                  // toujours réinitialisé à la sauvegarde
         "result": null,
         "error": null,
@@ -1580,7 +1631,8 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   utilisateur sont introspectés (tables et routines hors `search_path`
   qualifiées), avec les types énumérés, les vues matérialisées et les séquences.
   Les autres types (composites, domaines) ne sont pas listés.
-- Une seule session à la fois, exécutions sérialisées.
+- Une session par base, exécutions sérialisées (une instruction à la fois).
+- Une base ajoutée ne se modifie pas : on la retire puis on l'ajoute de nouveau.
 - Chaque projet porte sa connexion ; les connexions qui ont fonctionné sont
   reproposées et peuvent être nommées (`savedConnections.ts`), mais leurs
   paramètres ne s'éditent pas encore dans un gestionnaire dédié.

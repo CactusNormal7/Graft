@@ -789,3 +789,28 @@
 .block.is-filtered-out:hover {
   opacity: 0.8;
 }
+
+/* Which database a block runs on, shown once a project has several. */
+.database-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 140px;
+  padding: 1px 7px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.database-chip:hover { color: var(--text); border-color: var(--border-2); }
+
+.database-chip.is-missing {
+  border-color: var(--error);
+  color: var(--error);
+}
