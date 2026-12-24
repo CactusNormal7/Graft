@@ -14,6 +14,31 @@ export function containsAllWords(text: string, words: string[]): boolean {
   return words.every((word) => lowered.includes(word));
 }
 
+/** How well a title answers the search, best first: it is what was typed (0),
+ *  it holds every word (1), or the words were found elsewhere (2). */
+function titleMatchRank(title: string, words: string[]): number {
+  if (searchWords(title).join(" ") === words.join(" ")) return 0;
+  return containsAllWords(title, words) ? 1 : 2;
+}
+
+/** Best titles first, without mixing sections: the section holding the best
+ *  title leads, and equal ranks keep their order. */
+export function bestTitlesFirst<Entry extends { label: string; section: string }>(
+  entries: Entry[],
+  words: string[],
+): Entry[] {
+  const sections = new Map<string, { entry: Entry; rank: number }[]>();
+  for (const entry of entries) {
+    const ranked = { entry, rank: titleMatchRank(entry.label, words) };
+    sections.set(entry.section, [...(sections.get(entry.section) ?? []), ranked]);
+  }
+  return [...sections.values()]
+    .map((section) => section.sort((a, b) => a.rank - b.rank))
+    .sort((a, b) => a[0].rank - b[0].rank)
+    .flat()
+    .map(({ entry }) => entry);
+}
+
 /** One line of `text` around the first word found, so a match deep inside a
  *  long SQL script can be shown; null when no word is in it. */
 export function excerptAround(text: string, words: string[], maxLength: number): string | null {

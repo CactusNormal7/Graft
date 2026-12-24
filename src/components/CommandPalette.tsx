@@ -37,7 +37,7 @@ import {
 import { useGraftStore } from "../store/useGraftStore";
 import { isNoteNode, isSqlNode } from "../store/canvasModel";
 import { pagesWithActiveCommitted } from "../store/projectSnapshot";
-import { containsAllWords, excerptAround, searchWords } from "../domain/textSearch";
+import { bestTitlesFirst, containsAllWords, excerptAround, searchWords } from "../domain/textSearch";
 import { tagsSearchText } from "../domain/blockTags";
 import { ARRANGEMENT_LABEL, type Arrangement } from "../domain/nodeArrangement";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
@@ -411,11 +411,14 @@ function OpenPalette() {
   const words = useMemo(() => searchWords(query), [query]);
   const matches = useMemo(
     () =>
-      entries.filter((entry) =>
-        containsAllWords(
-          `${entry.label} ${entry.tags ?? ""} ${entry.context ?? ""} ${entry.detail ?? ""} ${entry.searchText ?? ""} ${entry.section}`,
-          words,
+      bestTitlesFirst(
+        entries.filter((entry) =>
+          containsAllWords(
+            `${entry.label} ${entry.tags ?? ""} ${entry.context ?? ""} ${entry.detail ?? ""} ${entry.searchText ?? ""} ${entry.section}`,
+            words,
+          ),
         ),
+        words,
       ),
     [entries, words],
   );
