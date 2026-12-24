@@ -1,4 +1,3 @@
-import { useReactFlow } from "@xyflow/react";
 import { FileCode2, FileInput, MousePointerClick, Network, Plus, Stethoscope } from "lucide-react";
 import { useOpenSchemaDump } from "../components/useOpenSchemaDump";
 import { useGraftStore } from "../store/useGraftStore";
@@ -11,20 +10,12 @@ export function EmptyCanvas() {
   const addBlock = useGraftStore((s) => s.addBlock);
   const hasConnection = useGraftStore((s) => s.connection !== null);
   const hasTables = useGraftStore((s) => s.dbSchema.length > 0);
-  const { screenToFlowPosition } = useReactFlow();
-  const { showNodes } = useCanvasNavigation();
+  const { newNodePosition, showNodes } = useCanvasNavigation();
   const openSchemaDump = useOpenSchemaDump();
   const actions = useGraftStore.getState;
 
-  const viewportCentre = () => screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
-
-  const addAtCentre = (blockType: (typeof BLOCK_TYPES)[number]) => {
-    const centre = viewportCentre();
-    addBlock(blockType, { x: centre.x - 260, y: centre.y - 150 });
-  };
-
   const addDiagnostics = () => {
-    const zoneId = actions().addDiagnosticsZone(viewportCentre());
+    const zoneId = actions().addDiagnosticsZone(newNodePosition());
     if (zoneId) showNodes([zoneId]);
   };
 
@@ -41,7 +32,7 @@ export function EmptyCanvas() {
         </p>
         <div className="empty-canvas__actions">
           {BLOCK_TYPES.slice(0, 3).map((blockType) => (
-            <button key={blockType} className="button" onClick={() => addAtCentre(blockType)}>
+            <button key={blockType} className="button" onClick={() => addBlock(blockType, newNodePosition())}>
               <Plus size={14} /> {BLOCK_TYPE_LABEL[blockType]}
             </button>
           ))}

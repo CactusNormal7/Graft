@@ -21,9 +21,9 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useGraftStore } from "../store/useGraftStore";
+import { GROUP_SIZE, NOTE_SIZE } from "../store/canvasModel";
 import { ENGINE_LABEL, describeConnection, isServerConnection } from "../domain/connections";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
-import { useNewBlockPosition } from "../canvas/useNewBlockPosition";
 import { useCanvasNavigation } from "../canvas/useCanvasNavigation";
 import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 import { shortcutLabel } from "./shortcuts";
@@ -66,9 +66,8 @@ export function Toolbar() {
   const showDependencyLinks = useGraftStore((s) => s.showDependencyLinks);
   const actions = useGraftStore.getState;
 
-  const { fitPage, recentre, showNodes, zoomIn, zoomOut } = useCanvasNavigation();
+  const { fitPage, newNodePosition, recentre, showNodes, zoomIn, zoomOut } = useCanvasNavigation();
   const isCanvasEmpty = useGraftStore((s) => s.nodes.length === 0);
-  const viewportCentre = useNewBlockPosition();
   const zoom = useStore((s) => s.transform[2]);
   const [blockMenu, setBlockMenu] = useState<{ x: number; y: number } | null>(null);
 
@@ -76,7 +75,7 @@ export function Toolbar() {
     ...BLOCK_TYPES.map((blockType) => ({
       label: BLOCK_TYPE_LABEL[blockType],
       icon: <span className={`type-dot type-dot--${blockType}`} />,
-      onClick: () => void actions().addBlock(blockType, viewportCentre()),
+      onClick: () => void actions().addBlock(blockType, newNodePosition()),
     })),
     { separator: true },
     {
@@ -84,7 +83,7 @@ export function Toolbar() {
       icon: <Stethoscope size={ICON_SIZE} />,
       hint: "Running queries, locks, sizes, unused indexes: ready-made checks for this engine",
       onClick: () => {
-        const zoneId = actions().addDiagnosticsZone(viewportCentre());
+        const zoneId = actions().addDiagnosticsZone(newNodePosition());
         if (zoneId) showNodes([zoneId]);
       },
     },
@@ -117,10 +116,10 @@ export function Toolbar() {
         >
           <Plus size={ICON_SIZE} /> Block <ChevronDown size={13} />
         </button>
-        <button className="button" title="Add a coloured zone to group blocks" onClick={() => actions().addGroup(viewportCentre())}>
+        <button className="button" title="Add a coloured zone to group blocks" onClick={() => actions().addGroup(newNodePosition(GROUP_SIZE))}>
           <Boxes size={ICON_SIZE} /> <span className="toolbar__label">Zone</span>
         </button>
-        <button className="button" title="Add a note to explain the blocks around it" onClick={() => actions().addNote(viewportCentre())}>
+        <button className="button" title="Add a note to explain the blocks around it" onClick={() => actions().addNote(newNodePosition(NOTE_SIZE))}>
           <StickyNote size={ICON_SIZE} /> <span className="toolbar__label">Note</span>
         </button>
         {isRunningBatch ? (

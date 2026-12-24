@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { useReactFlow, useStoreApi } from "@xyflow/react";
 import {
   boundsOf,
+  canvasPointAtPaneCentre,
   isInView,
   nearestToPaneCentre,
   viewportCentredOn,
@@ -14,7 +15,7 @@ import {
   type Viewport,
   type ZoomDirection,
 } from "../domain/canvasViewport";
-import { isGroupNode, nodeArea, type AnyNode } from "../store/canvasModel";
+import { BLOCK_SIZE, isGroupNode, nodeArea, type AnyNode, type Size } from "../store/canvasModel";
 import { useGraftStore } from "../store/useGraftStore";
 import { endFlight, flightDestination, startFlight } from "./canvasFlight";
 
@@ -89,6 +90,12 @@ export function useCanvasNavigation() {
       currentViewport,
       jumpTo,
       showNodes,
+
+      /** Where to put a new node so that it lands in the middle of the view. */
+      newNodePosition: (size: Size = BLOCK_SIZE): Point => {
+        const centre = canvasPointAtPaneCentre(currentViewport(), paneSize());
+        return { x: centre.x - size.width / 2, y: centre.y - size.height / 2 };
+      },
 
       showIfOutOfView: (id: string) => {
         const node = state().nodes.find((candidate) => candidate.id === id);

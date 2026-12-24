@@ -1,5 +1,4 @@
 import { useCallback } from "react";
-import { useReactFlow } from "@xyflow/react";
 import { useCanvasNavigation } from "../canvas/useCanvasNavigation";
 import type { DbConnection } from "../domain/connections";
 import { basename } from "../domain/paths";
@@ -9,16 +8,14 @@ import { useGraftStore } from "../store/useGraftStore";
 /** Compare the project's schema with another database, then frame the note
  *  listing the differences. */
 export function useCompareSchema() {
-  const { screenToFlowPosition } = useReactFlow();
-  const { showNodes } = useCanvasNavigation();
+  const { newNodePosition, showNodes } = useCanvasNavigation();
 
   const compareWith = useCallback(
     async (other: DbConnection, otherLabel: string) => {
-      const viewportCentre = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
-      const noteId = await useGraftStore.getState().compareSchemaWith(other, otherLabel, viewportCentre);
+      const noteId = await useGraftStore.getState().compareSchemaWith(other, otherLabel, newNodePosition());
       if (noteId) showNodes([noteId]);
     },
-    [showNodes, screenToFlowPosition],
+    [newNodePosition, showNodes],
   );
 
   const compareWithSqliteFile = useCallback(async () => {

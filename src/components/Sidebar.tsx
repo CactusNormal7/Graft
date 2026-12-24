@@ -1,5 +1,4 @@
 import { useMemo, useState, type MouseEvent, type ReactNode } from "react";
-import { useReactFlow } from "@xyflow/react";
 import {
   ChevronDown,
   ChevronRight,
@@ -98,14 +97,12 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
   const foreignKeyColumns = new Set(table.foreign_keys.map((key) => key.column));
   const isView = table.kind === "view";
   const Icon = table.materialized ? Camera : isView ? Eye : Table2;
-  const { screenToFlowPosition } = useReactFlow();
-  const { showNodes } = useCanvasNavigation();
+  const { newNodePosition, showNodes } = useCanvasNavigation();
 
   const { menuPosition, openMenu, closeMenu } = useRowMenu();
 
   const drawOnCanvas = () => {
-    const viewportCentre = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
-    showNodes([useGraftStore.getState().addTableNode(table.name, viewportCentre)]);
+    showNodes([useGraftStore.getState().addTableNode(table.name, newNodePosition())]);
   };
 
   const openStatement = (statement: TableStatement) => {

@@ -8,8 +8,8 @@ import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "@tauri-apps/api/core";
 import { useOpenSchemaDump } from "./useOpenSchemaDump";
 import { useCanvasNavigation } from "../canvas/useCanvasNavigation";
-import { useNewBlockPosition } from "../canvas/useNewBlockPosition";
 import { useGraftStore, type GraftState } from "../store/useGraftStore";
+import { GROUP_SIZE, NOTE_SIZE } from "../store/canvasModel";
 import { setProjectCommandsEnabled } from "../native";
 
 const MENU_COMMAND_EVENT = "menu-command";
@@ -32,9 +32,8 @@ const isCanvasShown = (state: GraftState) => state.view === "canvas" && state.pr
 const CANVAS_ONLY_PREFIXES = ["view.", "block.", "edit."];
 
 export function MenuCommandBridge() {
-  const { fitPage, recentre, zoomIn, zoomOut } = useCanvasNavigation();
+  const { fitPage, newNodePosition, recentre, zoomIn, zoomOut } = useCanvasNavigation();
   const openSchemaDump = useOpenSchemaDump();
-  const newBlockPosition = useNewBlockPosition();
   const isProjectOpen = useGraftStore(isCanvasShown);
 
   // Grey out what cannot run on the home screen, as native apps do.
@@ -69,9 +68,9 @@ export function MenuCommandBridge() {
     "view.center_block": recentre,
     "view.toggle_sidebar": () => store().toggleSidebar(),
     "view.toggle_dependencies": () => store().toggleDependencyLinks(),
-    "block.new_query": () => void store().addBlock("query", newBlockPosition()),
-    "block.new_zone": () => void store().addGroup(newBlockPosition()),
-    "block.new_note": () => void store().addNote(newBlockPosition()),
+    "block.new_query": () => void store().addBlock("query", newNodePosition()),
+    "block.new_zone": () => void store().addGroup(newNodePosition(GROUP_SIZE)),
+    "block.new_note": () => void store().addNote(newNodePosition(NOTE_SIZE)),
     "block.schema_diagram": () => store().openSchemaDiagram(),
     "block.schema_dump": openSchemaDump,
     "block.run_all": () => void store().runAll(),

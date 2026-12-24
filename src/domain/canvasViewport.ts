@@ -63,6 +63,14 @@ export function viewportCentredOn(point: Point, pane: PaneSize, zoom: number): V
   return { x: pane.width / 2 - point.x * zoom, y: pane.height / 2 - point.y * zoom, zoom };
 }
 
+/** The canvas point drawn in the middle of the pane. */
+export function canvasPointAtPaneCentre(viewport: Viewport, pane: PaneSize): Point {
+  return {
+    x: (pane.width / 2 - viewport.x) / viewport.zoom,
+    y: (pane.height / 2 - viewport.y) / viewport.zoom,
+  };
+}
+
 function zoomFitting(area: Rectangle, pane: PaneSize): number {
   const available = 1 - 2 * FRAME_MARGIN;
   return Math.min((pane.width * available) / area.width, (pane.height * available) / area.height);
@@ -114,10 +122,7 @@ export function nearestToPaneCentre<Area extends Rectangle>(
   viewport: Viewport,
   pane: PaneSize,
 ): Area | undefined {
-  const middle = {
-    x: (pane.width / 2 - viewport.x) / viewport.zoom,
-    y: (pane.height / 2 - viewport.y) / viewport.zoom,
-  };
+  const middle = canvasPointAtPaneCentre(viewport, pane);
   const distanceTo = (area: Area) => Math.hypot(centreOf(area).x - middle.x, centreOf(area).y - middle.y);
   return areas.reduce<Area | undefined>(
     (nearest, area) => (nearest && distanceTo(nearest) <= distanceTo(area) ? nearest : area),

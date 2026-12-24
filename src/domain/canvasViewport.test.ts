@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_ZOOM,
   MIN_ZOOM,
+  canvasPointAtPaneCentre,
   boundsOf,
   centreOf,
   isInView,
@@ -61,6 +62,14 @@ describe("viewportFitting", () => {
   it("does not enlarge a lone block, nor go below the canvas minimum", () => {
     expect(viewportFitting({ ...BLOCK, width: 100, height: 100 }, PANE).zoom).toBe(1);
     expect(viewportFitting({ ...BLOCK, width: 1e6 }, PANE).zoom).toBe(MIN_ZOOM);
+  });
+});
+
+describe("canvasPointAtPaneCentre", () => {
+  it("answers the point a viewport is centred on", () => {
+    const centre = canvasPointAtPaneCentre({ x: PANE.width / 2 - 420 * 0.6, y: PANE.height / 2 + 90 * 0.6, zoom: 0.6 }, PANE);
+    expect(centre.x).toBeCloseTo(420);
+    expect(centre.y).toBeCloseTo(-90);
   });
 });
 
