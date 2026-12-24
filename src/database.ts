@@ -39,17 +39,20 @@ export function readSqlError(error: unknown): SqlError {
   return { message: String(error), position: null };
 }
 
-/** Interrupt the statement running on the session. Resolves to false when
+/** Interrupt the statement running now. Resolves to false when
  *  the engine cannot (SQLite) or nothing runs. */
 export const cancelQuery = () => invoke<boolean>("cancel_query");
 
-/** Close the session shared by the blocks: temporary tables, settings and
- *  an open transaction (rolled back) are discarded. */
-export const resetSession = () => invoke<void>("reset_session");
+/** Close the session the blocks share on a database, or every session
+ *  without one: temporary tables, settings and an open transaction (rolled
+ *  back) are discarded. */
+export const resetSession = (connection?: DbConnection) =>
+  invoke<void>("reset_session", { connection: connection ?? null });
 
-/** Whether the session is inside a transaction; null when the engine cannot
- *  tell (MySQL, unlike MariaDB). */
-export const transactionState = () => invoke<boolean | null>("transaction_state");
+/** Whether the session on a database is inside a transaction; null when the
+ *  engine cannot tell (MySQL, unlike MariaDB). */
+export const transactionState = (connection: DbConnection) =>
+  invoke<boolean | null>("transaction_state", { connection });
 
 export const introspectSchema = (connection: DbConnection) =>
   invoke<DatabaseIntrospection>("introspect_schema", { connection });

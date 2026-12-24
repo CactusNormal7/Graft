@@ -444,18 +444,25 @@ pub async fn cancel_query(sessions: State<'_, SessionStore>) -> Result<bool, Str
         .await
 }
 
-/// Close the session: discards temporary tables and settings, and rolls back
-/// a transaction left open. The next run starts a fresh session.
-/// Whether the project's session is inside a transaction (None: the engine
-/// cannot tell).
+/// Whether the session on this database is inside a transaction (None: the
+/// engine cannot tell).
 #[tauri::command]
-pub async fn transaction_state(sessions: State<'_, SessionStore>) -> Result<Option<bool>, String> {
-    Ok(sessions.is_in_transaction().await)
+pub async fn transaction_state(
+    sessions: State<'_, SessionStore>,
+    connection: ConnectionConfig,
+) -> Result<Option<bool>, String> {
+    Ok(sessions.is_in_transaction(&connection).await)
 }
 
+/// Close the session on this database, or every session without one: discards
+/// temporary tables and settings, and rolls back a transaction left open. The
+/// next run starts a fresh session.
 #[tauri::command]
-pub async fn reset_session(sessions: State<'_, SessionStore>) -> Result<(), String> {
-    sessions.reset().await;
+pub async fn reset_session(
+    sessions: State<'_, SessionStore>,
+    connection: Option<ConnectionConfig>,
+) -> Result<(), String> {
+    sessions.reset(connection.as_ref()).await;
     Ok(())
 }
 

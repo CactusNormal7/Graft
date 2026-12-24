@@ -339,7 +339,8 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
 
     refreshTransactionState: async () => {
       try {
-        set({ isInTransaction: await transactionState() });
+        const { connection } = get();
+        set({ isInTransaction: connection ? await transactionState(connection) : false });
       } catch {
         // Unknown is the honest answer when the session cannot be asked.
         set({ isInTransaction: null });

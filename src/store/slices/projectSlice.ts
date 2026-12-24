@@ -168,8 +168,8 @@ async function rememberPassword(server: ServerConnection, password: string): Pro
   return { ...server, credentialId };
 }
 
-/** Leaving a database must not keep its session (and a transaction left
- *  open in it) alive behind the user's back. */
+/** Leaving a project or a database must not keep its sessions (and a
+ *  transaction left open in one) alive behind the user's back. */
 async function closeDatabaseSession(state: GraftState) {
   try {
     await resetSession();

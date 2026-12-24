@@ -121,23 +121,26 @@ que des noms nus, un point y fait partie du nom. Limite assumée : un schéma
 PostgreSQL dont le nom contient un point serait mal cité.
 
 **Session partagée** (`db/session.rs`) : les blocs d'un projet s'exécutent sur
-**une seule connexion gardée ouverte**, comme une console SQL. Un `SET`, une
+**une connexion gardée ouverte par base**, comme une console SQL. Un `SET`, une
 table temporaire ou une transaction ouverte (`BEGIN` dans un bloc, `COMMIT` /
 `ROLLBACK` dans un autre) passent d'un bloc au suivant. Le `SessionStore` (état
-Tauri) ne garde qu'une session, identifiée par la base visée (moteur, hôte,
-port, base, utilisateur, TLS, ou chemin SQLite ; pas le mot de passe) : exécuter
-sur une autre base ferme la précédente. Une erreur SQL garde la session ; une
+Tauri) garde une session par base visée, identifiée par moteur, hôte, port,
+base, utilisateur, TLS et rebond SSH, ou chemin SQLite (pas le mot de passe) :
+exécuter sur une autre base laisse les sessions des autres intactes. Les
+exécutions restent sérialisées par un seul verrou, toutes bases confondues. Une erreur SQL garde la session ; une
 connexion perdue (E/S, TLS, protocole) est abandonnée et la prochaine exécution
 se reconnecte. Le mot de passe n'est lu dans le trousseau qu'à l'ouverture.
-`reset_session` ferme la session (le serveur annule une transaction en cours) :
-c'est fait en quittant ou en changeant de projet ou de connexion, et à la
+`reset_session` ferme la session d'une base, ou toutes sans argument (le
+serveur annule une transaction en cours) : toutes sont fermées en quittant ou
+en changeant de projet ou de connexion, et à la
 demande (*Reset session* dans les réglages, la palette et le menu Block).
 L'introspection et le test de connexion utilisent leurs propres connexions
 courtes ; ils ne voient donc pas les changements non validés de la session.
 
 **Transaction ouverte** : après chaque exécution (succès ou erreur) et chaque
 fermeture de session, `executionSlice.refreshTransactionState` appelle
-`transaction_state`, qui interroge la session sous son verrou. PostgreSQL :
+`transaction_state` avec la connexion du projet, qui interroge la session de
+cette base sous son verrou. PostgreSQL :
 `SELECT now() <> statement_timestamp()` en protocole simple (`now()` est figé au
 début de la transaction) ; l'erreur `25P02` d'une transaction avortée compte
 comme « ouverte ». MariaDB : `@@in_transaction`. MySQL n'expose rien (réponse
@@ -148,9 +151,10 @@ d'une transaction vide, sans verrou pris). La barre d'état affiche alors
 `COMMIT` ou `ROLLBACK` sur la session).
 
 **Annulation** : à l'ouverture, la session note son identifiant sur le serveur
-(`pg_backend_pid()`, `CONNECTION_ID()`) dans un `CancelTarget` rangé hors du
-verrou de la session (un `std::sync::Mutex` à part), car ce verrou est tenu
-pendant toute l'exécution. `cancel_query` ouvre une seconde connexion courte et
+(`pg_backend_pid()`, `CONNECTION_ID()`) dans un `CancelTarget`. Pendant une
+exécution, celui de la session utilisée est publié hors du verrou des sessions
+(un `std::sync::Mutex` à part), car ce verrou est tenu pendant toute
+l'exécution ; il est retiré à la fin. `cancel_query` ouvre une seconde connexion courte et
 envoie `pg_cancel_backend(pid)` (PostgreSQL : l'instruction échoue avec
 *canceling statement due to user request*, une transaction ouverte est
 avortée) ou `KILL QUERY id` (MySQL : la connexion reste ouverte). **SQLite**
@@ -158,11 +162,11 @@ n'a pas de serveur : la session garde le handle brut de sa connexion
 (`sqlite::InterruptHandle`, via `lock_handle().as_raw_handle()`) et
 `cancel_query` appelle `sqlite3_interrupt`, prévu pour être appelé depuis un
 autre thread (l'instruction échoue avec *interrupted*). Ce handle n'est valide
-que tant que la connexion est ouverte : la session vide le `CancelTarget` sous
-son verrou **avant** de fermer la connexion, et l'interruption se fait verrou
-tenu (seul code `unsafe` du projet). Dépendance directe `libsqlite3-sys`
+que tant que la connexion est ouverte : il n'est publié que pendant une
+exécution, verrou des sessions tenu, et fermer une connexion demande ce même
+verrou ; l'interruption se fait verrou du `CancelTarget` tenu (seul code `unsafe` du projet). Dépendance directe `libsqlite3-sys`
 (même version que celle de sqlx) pour cet appel. `cancel_query` répond `false`
-sans session, et l'interface dit qu'aucune requête ne tourne. Bouton ■ sur un bloc en cours, **Stop** à la place de
+quand rien ne s'exécute, et l'interface dit qu'aucune requête ne tourne. Bouton ■ sur un bloc en cours, **Stop** à la place de
 *Run all* pendant une chaîne, palette et menu *Block*.
 
 ### Plateformes cibles
@@ -735,9 +739,9 @@ la base.
 | `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
 | `execute_parameterized_sql` | `(connection: ConnectionConfig, statement: { fragments: Vec<String>, values: Vec<Option<String>> }, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute **une** instruction aux paramètres `:nom` découpée par le front (`fragments.len() == values.len() + 1`, au moins une valeur) ; les valeurs sont liées, jamais insérées dans le SQL (voir Sécurité) |
 | `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines, enums, sequences }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`) ; **enums** PostgreSQL (`pg_enum`, valeurs dans l'ordre `enumsortorder`, absent si aucun ; ceux d'extensions exclus) ; **sequences** PostgreSQL (`pg_sequence` : type, pas, colonne propriétaire via `pg_depend` pour `serial` / `identity`, absent si aucune ; celles d'extensions exclues). Une vue matérialisée est une `view` avec `materialized: true`. PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
-| `reset_session` | `() -> Result<(), String>` | ferme la session partagée par les blocs (transaction en cours annulée) |
-| `transaction_state` | `() -> Result<Option<bool>, String>` | la session est-elle dans une transaction ? (`None` : le moteur ne sait pas le dire, MySQL) |
-| `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours de la session (tous moteurs) ; `false` sans session |
+| `reset_session` | `(connection: Option<ConnectionConfig>) -> Result<(), String>` | ferme la session de cette base, ou toutes sans argument (transaction en cours annulée) |
+| `transaction_state` | `(connection: ConnectionConfig) -> Result<Option<bool>, String>` | la session de cette base est-elle dans une transaction ? (`None` : le moteur ne sait pas le dire, MySQL) |
+| `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours, quelle que soit sa base (tous moteurs) ; `false` si rien ne s'exécute |
 | `test_connection` | `(connection: ConnectionConfig, password: Option<String>) -> Result<String, String>` | vérifie une connexion avant de l'enregistrer ; renvoie la version du serveur |
 | `save_password` / `delete_password` / `has_password` | `(credential_id, …)` | mot de passe d'une connexion dans le trousseau du système (jamais relu par le webview) |
 | `save_notebook` | `(path: String, contents: String) -> Result<(), String>` | écrit un `.graft` (atomique) |
@@ -1580,7 +1584,7 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   utilisateur sont introspectés (tables et routines hors `search_path`
   qualifiées), avec les types énumérés, les vues matérialisées et les séquences.
   Les autres types (composites, domaines) ne sont pas listés.
-- Une seule session à la fois, exécutions sérialisées.
+- Une session par base, exécutions sérialisées (une instruction à la fois).
 - Chaque projet porte sa connexion ; les connexions qui ont fonctionné sont
   reproposées et peuvent être nommées (`savedConnections.ts`), mais leurs
   paramètres ne s'éditent pas encore dans un gestionnaire dédié.
