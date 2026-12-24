@@ -675,8 +675,9 @@ sans effet tant qu'aucun bloc ne crée ce nom). Ces liens ne sont **jamais sauve
 quand un lien `flow` relie déjà les deux blocs dans le même sens. Affichage
 basculable (toolbar, menu du canvas, palette ; préférence mémorisée).
 L'analyse sert à **montrer**, jamais à décider d'une action sur la base.
-`unknownTables.ts` (soulignement des tables inconnues) garde ses propres motifs
-pour l'instant.
+Le soulignement des tables inconnues (`unknownTables.ts`) lit les mêmes
+positions (`findTableReferences` : tables de `FROM`, `JOIN`, `INSERT INTO`,
+`UPDATE`, hors CTE ; un `SELECT … INTO x` de PL/pgSQL n'est pas une table).
 
 
 ### Éditeur SQL & autocomplétion
