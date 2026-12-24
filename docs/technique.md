@@ -1552,13 +1552,19 @@ travailler *dans* un projet Graft — lire le schéma, lire/écrire des blocs,
 exécuter des requêtes, proposer des migrations — depuis Claude Desktop, Claude
 Code ou claude.ai. Le véhicule standard est le **Model Context Protocol (MCP)**.
 
-**Fait (première étape) : `graft-mcp`, serveur MCP local en lecture seule.**
+**Fait : `graft-mcp`, serveur MCP local. Les bases sont seulement lues ; Claude
+peut écrire des blocs, jamais les exécuter.**
 - Binaire `src-tauri/src/bin/graft-mcp.rs` dans le même crate que l'app
   (`default-run = "graft"` garde l'app comme binaire par défaut), logique dans
   `src-tauri/src/mcp/` : `project.rs` lit les `.graft` (toutes versions : `dbPath`
   d'avant la v7, canvas plat d'avant la v4, `databases` de la v8) et
   `mod.rs` expose les tools avec le SDK officiel **`rmcp`** (transport stdio
-  seulement, sans les fonctionnalités par défaut). Choix assumé : un `bin` dans
+  seulement, sans les fonctionnalités par défaut) ; `prompts.rs`,
+  `resources.rs` (URI `graft://projects/<projet>/schema` et
+  `…/blocks/<id>`), `blocks.rs` (édition du `.graft` en JSON : tout champ
+  inconnu est réécrit tel quel, écriture atomique), `sql_text.rs` (favoris
+  `{{nom}}`, paramètres `:nom`, `EXPLAIN`), `inserts.rs` (portage Rust de
+  `generateInserts` de `orm.ts`, mêmes règles). Choix assumé : un `bin` dans
   le crate plutôt que l'extraction d'un `graft-core` en workspace, pour
   réutiliser `db` sans refonte ; le binaire embarque donc les dépendances de
   l'app (Tauri compris). L'extraction reste à faire si sa taille gêne.
@@ -1567,8 +1573,22 @@ Code ou claude.ai. Le véhicule standard est le **Model Context Protocol (MCP)**
 - **Tools** : `list_projects` (bases avec moteur et emplacement, jamais de mot
   de passe), `get_schema(project, database?)` (même introspection que l'app),
   `list_blocks(project)`, `read_block(project, block_id)`,
-  `run_query(project, sql, database?)` (200 lignes au plus). Une base se
-  désigne par son nom (`Main` par défaut).
+  `run_query(project, sql, database?)` (200 lignes au plus),
+  `run_block(project, block_id)` (sur la base du bloc, favoris développés ; un
+  bloc à paramètres `:nom` est refusé : leurs valeurs ne vivent que dans
+  l'éditeur), `explain_query` (`EXPLAIN` / `EXPLAIN QUERY PLAN`, jamais
+  `ANALYZE`), `generate_inserts(project, sql | block_id)` (SQL et
+  avertissements, rien n'est inséré), `create_block(project, sql, title?,
+  block_type?, page?, database?)` (posé sous le nœud le plus bas de la page)
+  et `update_block(project, block_id, sql?, title?, block_type?)` (un nouveau
+  SQL efface le dernier résultat). Une base se désigne par son nom (`Main` par
+  défaut). Un fichier d'avant la v4 (sans pages) n'est pas modifié : l'app le
+  réécrit au format courant à sa prochaine sauvegarde.
+- **Prompts** : `write_migration(project, goal, database?)` (schéma résumé
+  joint ; demande un bloc `migration` via `create_block` plutôt qu'une
+  exécution), `explain_plan(project, sql, database?)` (plan joint),
+  `document_schema(project, database?)`. **Resources** : schéma de la base
+  principale et SQL de chaque bloc.
 - **Lecture seule garantie par la base** (`db::run_read_only`) : SQLite ouvert
   en `read_only` (et jamais créé s'il manque) ; PostgreSQL : nouvelle connexion,
   l'instruction est d'abord préparée (`describe`, qui refuse plusieurs

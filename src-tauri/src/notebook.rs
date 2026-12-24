@@ -30,7 +30,7 @@ const FORBIDDEN_NAME_CHARS: &[char] = &['/', '\\', ':', '*', '?', '"', '<', '>',
 /// Write `contents` to `path` atomically: write a sibling temp file, then
 /// rename it over the target. A crash or a full disk mid-write leaves the
 /// previous file intact instead of a truncated project.
-fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
     let file_name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;

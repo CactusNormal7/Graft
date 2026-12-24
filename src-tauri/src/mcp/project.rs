@@ -8,9 +8,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::db::ConnectionConfig;
+use crate::notebook::write_atomic;
+
+use super::sql_text::Favorite;
 
 /// How the main database is named, as in the app (`MAIN_DATABASE_NAME`).
 pub const MAIN_DATABASE_NAME: &str = "Main";
+/// Shown as the database of a block whose database left the project.
+const REMOVED_DATABASE: &str = "(removed)";
 
 #[derive(Deserialize)]
 struct ProjectFile {
@@ -26,6 +31,9 @@ struct ProjectFile {
     pages: Vec<PageFile>,
     #[serde(default)]
     nodes: Vec<NodeFile>,
+    /// Favorites, referenced as `{{name}}` in blocks.
+    #[serde(default)]
+    snippets: Vec<Favorite>,
 }
 
 #[derive(Deserialize)]
@@ -51,7 +59,7 @@ struct NodeFile {
 }
 
 /// A database the project can run on.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ProjectDatabase {
     /// None for the main database, as a block's absent `databaseId`.
     pub id: Option<String>,
@@ -62,6 +70,9 @@ pub struct ProjectDatabase {
 /// A SQL block, as Claude reads it.
 #[derive(Serialize)]
 pub struct Block {
+    /// The added database it runs on; None for the main one (and a removed one).
+    #[serde(skip)]
+    pub database_id: Option<String>,
     pub id: String,
     pub page: String,
     pub title: String,
@@ -77,6 +88,7 @@ pub struct Project {
     pub path: PathBuf,
     pub databases: Vec<ProjectDatabase>,
     pub blocks: Vec<Block>,
+    pub favorites: Vec<Favorite>,
 }
 
 impl Project {
@@ -132,7 +144,29 @@ impl Project {
             path: path.to_path_buf(),
             databases,
             blocks,
+            favorites: file.snippets,
         }
+    }
+
+    pub fn block(&self, block_id: &str) -> Result<&Block, String> {
+        self.blocks
+            .iter()
+            .find(|block| block.id == block_id)
+            .ok_or_else(|| format!("No block {block_id} in {}: see list_blocks.", self.name))
+    }
+
+    /// The database a block runs on; an error when the project lost it, as
+    /// the app refuses to run such a block rather than use another database.
+    pub fn database_of(&self, block: &Block) -> Result<&ProjectDatabase, String> {
+        self.databases
+            .iter()
+            .find(|database| database.id == block.database_id)
+            .ok_or_else(|| {
+                format!(
+                    "The database of block {} was removed from the project.",
+                    block.id
+                )
+            })
     }
 
     /// The database named `name` (case ignored), the main one when None.
@@ -168,8 +202,9 @@ fn block_from_node(page: String, node: NodeFile, databases: &[ProjectDatabase]) 
     let database = databases
         .iter()
         .find(|database| database.id.as_deref() == database_id)
-        .map_or_else(|| "(removed)".into(), |database| database.name.clone());
+        .map_or_else(|| REMOVED_DATABASE.into(), |database| database.name.clone());
     Block {
+        database_id: database_id.map(str::to_string),
         id: node.id,
         page,
         title: text("title"),
@@ -177,6 +212,20 @@ fn block_from_node(page: String, node: NodeFile, databases: &[ProjectDatabase]) 
         database,
         sql: text("sql"),
     }
+}
+
+/// The project file as JSON, to edit it without losing any field.
+pub fn read_project_json(path: &Path) -> Result<Value, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+    serde_json::from_str(&text)
+        .map_err(|error| format!("{} is not a Graft project: {error}", path.display()))
+}
+
+/// Write the edited project back, atomically, laid out as the app writes it.
+pub fn write_project_json(path: &Path, file: &Value) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(file).map_err(|error| error.to_string())?;
+    write_atomic(path, &text).map_err(|error| format!("Could not save {}: {error}", path.display()))
 }
 
 #[cfg(test)]

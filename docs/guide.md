@@ -740,10 +740,11 @@ plateforme.
 | Fiche des raccourcis (hors éditeur) | ? | ? |
 
 ### Claude et Graft (serveur MCP)
-`graft-mcp` permet à Claude (Claude Desktop, Claude Code) de **lire tes projets
-Graft** : leurs bases, leur schéma, leurs blocs, et d'exécuter des requêtes en
-**lecture seule** (toute écriture est refusée par la base elle-même). L'app n'a
-pas besoin d'être ouverte.
+`graft-mcp` permet à Claude (Claude Desktop, Claude Code) de **travailler dans
+tes projets Graft** : lire leurs bases, leur schéma et leurs blocs, exécuter des
+requêtes en **lecture seule** (toute écriture est refusée par la base
+elle-même), et **écrire des blocs** que tu relis et exécutes toi-même dans
+Graft. L'app n'a pas besoin d'être ouverte.
 
 Le construire (depuis `src-tauri/`) :
 
@@ -766,9 +767,17 @@ claude mcp add graft -- /chemin/vers/graft-mcp /chemin/vers/projet.graft
 } } }
 ```
 
-Claude peut ensuite lister les projets, lire le schéma d'une base, lire les
-blocs et lancer des requêtes de lecture (200 lignes au plus). Les mots de passe
-restent dans le trousseau. Il ne modifie pas encore les blocs.
+Claude peut ensuite :
+- lister les projets, lire le schéma d'une base et les blocs ;
+- lancer des requêtes de lecture, un bloc existant (favoris compris) ou un
+  `EXPLAIN` (200 lignes au plus) ;
+- générer des `INSERT` à partir des lignes d'une requête ;
+- **créer ou modifier des blocs** (une migration, une correction) : ils sont
+  enregistrés dans le projet et apparaissent sur le canvas, sans être exécutés.
+
+Dans Claude, trois prompts sont proposés : écrire une migration, expliquer un
+plan d'exécution, documenter le schéma. Les mots de passe restent dans le
+trousseau.
 
 ## 5. Construire un binaire distribuable
 
