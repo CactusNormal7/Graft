@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -44,6 +44,13 @@ import { shortcutLabel } from "../components/shortcuts";
 import { ARRANGEMENT_LABEL, type Arrangement } from "../domain/nodeArrangement";
 import { useBlockKeyboardNavigation } from "./useBlockKeyboardNavigation";
 import { useCanvasEditShortcuts } from "./useCanvasEditShortcuts";
+import { useCanvasNavigation } from "./useCanvasNavigation";
+import { useHandTool } from "./useHandTool";
+import { usePageViewport } from "./usePageViewport";
+import { usePinchGesture } from "./usePinchGesture";
+import { useWheelRouting } from "./useWheelRouting";
+import { BackToBlocks } from "./BackToBlocks";
+import { MAX_ZOOM, MIN_ZOOM } from "../domain/canvasViewport";
 
 const NODE_TYPES = {
   sqlBlock: SqlBlockNode,
@@ -56,6 +63,8 @@ const EDGE_TYPES = { link: LinkEdge };
 const DELETE_KEYS = ["Backspace", "Delete"];
 const MENU_ICON_SIZE = 14;
 const MINIMAP_SIZE = { width: 160, height: 110 };
+/** The view follows the fingers on a trackpad: one pixel of wheel, one pixel of canvas. */
+const PAN_SPEED = 1;
 /** Distance within which a dragged link snaps to a block. */
 const CONNECTION_SNAP_RADIUS = 40;
 /** New block created by dropping a link on empty canvas: centred under the pointer. */
@@ -76,9 +85,15 @@ export function GraftCanvas() {
   const storedLinks = useGraftStore((s) => s.edges);
   const showDependencyLinks = useGraftStore((s) => s.showDependencyLinks);
   const actions = useGraftStore.getState;
-  const { getIntersectingNodes, getInternalNode, screenToFlowPosition, fitView } = useReactFlow();
+  const { getIntersectingNodes, getInternalNode, screenToFlowPosition } = useReactFlow();
+  const { centreOnPoint, fitPage, goToNode } = useCanvasNavigation();
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const isHandActive = useHandTool(canvasRef);
   useBlockKeyboardNavigation();
   useCanvasEditShortcuts();
+  usePageViewport();
+  usePinchGesture(canvasRef);
+  useWheelRouting(canvasRef);
 
   const dependencyLinks = useDependencyLinks(storedLinks, showDependencyLinks);
   const foreignKeyLinks = useForeignKeyLinks();
@@ -218,7 +233,7 @@ export function GraftCanvas() {
           isChecked: actions().showDependencyLinks,
           onClick: () => actions().toggleDependencyLinks(),
         },
-        { label: "Fit to screen", icon: <Maximize size={MENU_ICON_SIZE} />, onClick: () => void fitView({ duration: 250 }) },
+        { label: "Fit to screen", icon: <Maximize size={MENU_ICON_SIZE} />, onClick: fitPage },
       ],
     });
   };
@@ -296,7 +311,7 @@ export function GraftCanvas() {
   };
 
   return (
-    <div className="canvas">
+    <div ref={canvasRef} className={`canvas${isHandActive ? " is-hand-active" : ""}`}>
       <LinkMarkers />
       <ReactFlow<AnyNode, LinkEdgeType>
         nodes={nodes}
@@ -324,12 +339,13 @@ export function GraftCanvas() {
           if ((event.target as HTMLElement).classList.contains("react-flow__pane")) addBlockAtPointer(event);
         }}
         zoomOnDoubleClick={false}
-        fitView
-        fitViewOptions={{ maxZoom: 1 }}
-        minZoom={0.15}
-        maxZoom={2}
+        minZoom={MIN_ZOOM}
+        maxZoom={MAX_ZOOM}
         // Trackpad feel: two-finger scroll pans, pinch zooms.
         panOnScroll
+        panOnScrollSpeed={PAN_SPEED}
+        // `useHandTool` owns Space: it also pans from a block.
+        panActivationKeyCode={null}
         zoomOnScroll={false}
         zoomOnPinch
         // Zones stay behind blocks even when selected.
@@ -338,10 +354,22 @@ export function GraftCanvas() {
         proOptions={{ hideAttribution: true }}
       >
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} className="canvas-background" />
-        <MiniMap pannable zoomable className="canvas-minimap" nodeBorderRadius={8} style={MINIMAP_SIZE} />
+        <MiniMap
+          pannable
+          zoomable
+          className="canvas-minimap"
+          nodeBorderRadius={8}
+          nodeClassName={(node) => (node.selected ? "is-selected" : "")}
+          style={MINIMAP_SIZE}
+          onClick={(_event, point) => centreOnPoint(point)}
+          onNodeClick={(event, node) => {
+            event.stopPropagation();
+            goToNode(node.id);
+          }}
+        />
       </ReactFlow>
 
-      {nodes.length === 0 && <EmptyCanvas />}
+      {nodes.length === 0 ? <EmptyCanvas /> : <BackToBlocks />}
       {menu && <ContextMenu x={menu.x} y={menu.y} actions={menu.actions} onClose={() => setMenu(null)} />}
     </div>
   );

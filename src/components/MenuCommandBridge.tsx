@@ -5,16 +5,24 @@
  */
 import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { useReactFlow } from "@xyflow/react";
-import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
+import { isTauri } from "@tauri-apps/api/core";
 import { useOpenSchemaDump } from "./useOpenSchemaDump";
+import { useCanvasNavigation } from "../canvas/useCanvasNavigation";
 import { useNewBlockPosition } from "../canvas/useNewBlockPosition";
 import { useGraftStore, type GraftState } from "../store/useGraftStore";
 import { setProjectCommandsEnabled } from "../native";
 
 const MENU_COMMAND_EVENT = "menu-command";
-const ZOOM_DURATION_MS = 150;
-const FIT_DURATION_MS = 250;
+
+/** View commands of the menu bar, for the browser version (`npm run dev`),
+ *  which has no menu bar. */
+const BROWSER_VIEW_COMMANDS: Record<string, string> = {
+  "=": "view.zoom_in",
+  "+": "view.zoom_in",
+  "-": "view.zoom_out",
+  "0": "view.fit_to_screen",
+  j: "view.center_block",
+};
 
 type MenuCommandHandlers = Record<string, () => void>;
 
@@ -24,8 +32,7 @@ const isCanvasShown = (state: GraftState) => state.view === "canvas" && state.pr
 const CANVAS_ONLY_PREFIXES = ["view.", "block.", "edit."];
 
 export function MenuCommandBridge() {
-  const { zoomIn, zoomOut, fitView } = useReactFlow();
-  const openSchemaDiagram = useOpenSchemaDiagram();
+  const { fitPage, recentre, zoomIn, zoomOut } = useCanvasNavigation();
   const openSchemaDump = useOpenSchemaDump();
   const newBlockPosition = useNewBlockPosition();
   const isProjectOpen = useGraftStore(isCanvasShown);
@@ -56,15 +63,16 @@ export function MenuCommandBridge() {
     "file.close_project": () => void store().closeProject(),
     "edit.command_palette": () => store().setPaletteOpen(!store().isPaletteOpen),
     "edit.replace_in_blocks": () => store().setReplaceInBlocksOpen(true),
-    "view.zoom_in": () => void zoomIn({ duration: ZOOM_DURATION_MS }),
-    "view.zoom_out": () => void zoomOut({ duration: ZOOM_DURATION_MS }),
-    "view.fit_to_screen": () => void fitView({ duration: FIT_DURATION_MS }),
+    "view.zoom_in": zoomIn,
+    "view.zoom_out": zoomOut,
+    "view.fit_to_screen": fitPage,
+    "view.center_block": recentre,
     "view.toggle_sidebar": () => store().toggleSidebar(),
     "view.toggle_dependencies": () => store().toggleDependencyLinks(),
     "block.new_query": () => void store().addBlock("query", newBlockPosition()),
     "block.new_zone": () => void store().addGroup(newBlockPosition()),
     "block.new_note": () => void store().addNote(newBlockPosition()),
-    "block.schema_diagram": openSchemaDiagram,
+    "block.schema_diagram": () => store().openSchemaDiagram(),
     "block.schema_dump": openSchemaDump,
     "block.run_all": () => void store().runAll(),
     "block.run_pending_migrations": () => void store().runPendingMigrations(),
@@ -84,8 +92,19 @@ export function MenuCommandBridge() {
     stopListening.catch((error) =>
       useGraftStore.getState().notify("error", "The menu bar is not connected.", String(error)),
     );
+
+    const runBrowserShortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const commandId = BROWSER_VIEW_COMMANDS[event.key];
+      if (!commandId) return;
+      event.preventDefault();
+      runCommand(commandId);
+    };
+    // In the app the menu bar already answers these keys: listening too would run them twice.
+    if (!isTauri()) window.addEventListener("keydown", runBrowserShortcut);
     return () => {
       void stopListening.then((unlisten) => unlisten());
+      window.removeEventListener("keydown", runBrowserShortcut);
     };
   }, []);
 

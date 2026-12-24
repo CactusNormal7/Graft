@@ -572,7 +572,7 @@ de la fenêtre sur Windows. Sur l'écran d'accueil, seuls *New Project…* et
   Migrations Folder…, Export Page as SQL… / as Markdown… / as HTML…, Export Migrations as
   Files…, Project Settings…, Close Project (et Quit sous Windows).
 - **Edit** : Annuler, Couper, Copier, Coller (macOS) la palette de commandes et *Replace in All Blocks…*.
-- **View** : zoom, ajuster à l'écran, afficher / masquer la sidebar et les
+- **View** : zoom, ajuster à l'écran, recentrer le bloc, afficher / masquer la sidebar et les
   dépendances détectées.
 - **Block** : nouveau bloc requête, nouvelle zone, nouvelle note, diagramme du schéma, schéma en SQL, exécuter tous les blocs,
   exécuter les migrations en attente,
@@ -701,13 +701,32 @@ mapping choisi, les colonnes ignorées et les FK manquantes : vérifie-les avant
 d'exécuter.
 
 ### Navigation sur le canvas
-- **Déplacer la vue** : glisser le fond, ou **deux doigts au trackpad**.
-- **Zoom** : **pincement** (trackpad), molette, ou les boutons de la barre du
-  haut (dont *Fit to screen*).
-- **Scroll dans un bloc** (éditeur ou résultats) : **sélectionne d'abord le
-  bloc** (clic), sinon le geste déplace le canvas. Survoler un bloc n'empêche
-  donc jamais de se déplacer ni de zoomer.
-- **Minimap** : en bas à droite (cliquable).
+Les gestes principaux sont rappelés en bas du canvas, à droite des onglets de
+pages (`?` ouvre la fiche complète).
+
+- **Déplacer la vue** : **molette** ou **deux doigts au trackpad** (Maj pour
+  aller de côté), glisser le fond, **Espace + glisser** ou **clic milieu +
+  glisser**. Les deux derniers marchent aussi en partant d'un bloc. Pendant la
+  saisie dans un éditeur, Espace écrit une espace : utilise le clic milieu.
+- **Zoomer** : **⌘/Ctrl + molette** ou **pincement**, sous le pointeur ; les
+  boutons de la barre du haut et ⌘= / ⌘- zooment sur le centre.
+- **Recentrer un bloc** : **`F`** sur le canvas, **⌘J / Ctrl+J** même pendant la
+  saisie, ou le bouton viseur de la barre du haut. Le bloc sélectionné revient
+  au centre à une taille lisible ; sans sélection, c'est le dernier bloc
+  utilisé, sinon le plus proche. Plusieurs blocs sélectionnés sont cadrés
+  ensemble.
+- **Aller à un autre bloc** : la palette (⌘K, toutes pages confondues), la liste
+  *Blocks* de la sidebar, un clic sur la **minimap** ou ⌥↑ / ⌥↓. Le bloc est
+  sélectionné et arrive toujours au centre.
+- **Perdu ?** Quand aucun bloc n'est visible, un bouton ***Back to blocks***
+  apparaît en haut du canvas.
+- **Pages** : chaque page garde sa position et son zoom tant que le projet est
+  ouvert (rien n'est écrit dans le `.graft`). Une page ouverte pour la première
+  fois s'affiche en entier.
+- **Défiler dans un bloc** (éditeur, résultats, note) : **sélectionne d'abord le
+  bloc**. La molette fait alors défiler son contenu s'il dépasse, sinon elle
+  déplace le canvas. Un geste commencé reste sur sa cible : arrivé au bout du
+  contenu, il faut relâcher la molette un instant pour déplacer le canvas.
 
 ### Raccourcis
 La touche **`?`** sur le canvas (hors éditeur), *Help → Keyboard Shortcuts* ou
@@ -732,6 +751,8 @@ plateforme.
 | Remplacer dans tous les blocs | ⇧⌘H | Shift+Ctrl+H |
 | Nouveau bloc requête (au centre) | ⇧⌘N | Shift+Ctrl+N |
 | Zoom avant / arrière / ajuster | ⌘= / ⌘- / ⌘0 | Ctrl+= / Ctrl+- / Ctrl+0 |
+| Recentrer le bloc sélectionné (hors éditeur) | F | F |
+| Recentrer le bloc, même pendant la saisie | ⌘J | Ctrl+J |
 | Afficher / masquer la sidebar | ⌘B | Ctrl+B |
 | Supprimer la sélection (bloc, lien, zone) | Suppr / ⌫ | Suppr / Backspace |
 | Annuler / rétablir une modification du canvas (hors éditeur) | ⌘Z / ⇧⌘Z | Ctrl+Z / Ctrl+Shift+Z ou Ctrl+Y |

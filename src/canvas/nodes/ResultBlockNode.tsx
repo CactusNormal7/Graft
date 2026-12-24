@@ -7,7 +7,6 @@ import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
 import { normalizeResultView, type ChartConfig } from "../../types";
 import { ResultTable } from "../results/ResultTable";
 import { usePlan } from "../results/usePlan";
-import { useInnerScroll } from "../results/useInnerScroll";
 import { PassiveAnchors } from "./BlockConnectors";
 import { resultExportActions } from "./resultExportActions";
 import { ResultFooter, ResultViewSwitcher, StatementResultSwitcher, StatusPill } from "./blockChrome";
@@ -30,7 +29,6 @@ export function ResultBlockNode({ id, data, selected }: NodeProps<ResultNode>) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const resultView = normalizeResultView(data.resultView);
   const hasPlan = usePlan(data.result, sourceDatabaseId) !== null;
-  const resultScrollRef = useInnerScroll<HTMLDivElement>(selected === true);
   const hasRows = (data.result?.rows.length ?? 0) > 0;
 
   const handleChartConfig = useCallback(
@@ -137,7 +135,7 @@ export function ResultBlockNode({ id, data, selected }: NodeProps<ResultNode>) {
       {data.result && (
         <>
           {data.result.columns.length > 0 && (
-            <div className="block-result" ref={resultScrollRef}>
+            <div className="block-result">
               <ResultTable
                 result={data.result}
                 view={resultView}

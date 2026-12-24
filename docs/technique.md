@@ -297,6 +297,8 @@ Graft/
 │   │   ├── schemaChanges.ts  # écart entre deux lectures du schéma (tables, colonnes, index, triggers) et son résumé
 │   │   ├── relativeTime.ts   # « 5 min ago », « yesterday » (accueil, migrations)
 │   │   ├── scriptSplit.ts    # découpe un script en instructions telles qu'écrites (commentaires, $$, refus BEGIN…END)
+│   │   ├── canvasViewport.ts # calcul des vues : bloc centré et lisible, page entière, zoom autour d'un point, bloc visible ou non
+│   │   ├── wheelGesture.ts   # geste de molette : axe, fin de défilement, inertie du trackpad
 │   │   ├── nodeArrangement.ts # aligner / répartir une sélection (rectangles absolus → coins)
 │   │   ├── diagnostics.ts    # requêtes de santé DBA par moteur (sessions, verrous, tailles, index, clés, rôles…)
 │   │   ├── rowSql.ts         # SQL des actions par ligne (UPDATE / DELETE / dupliquer / ouvrir)
@@ -379,13 +381,21 @@ Graft/
 │   │   └── ui/               # primitives : Modal, ContextMenu, TextPrompt
 │   └── canvas/
 │       ├── GraftCanvas.tsx   # <ReactFlow> : nœuds, liens, menus contextuels, suppression clavier, drag→zone
-│       ├── useBlockKeyboardNavigation.ts # ⌥↑/↓ entre blocs (ordre de lecture), Entrée → éditeur
+│       ├── useCanvasNavigation.ts # tous les déplacements par commande : aller à un nœud, recentrer, cadrer, zoomer
+│       ├── canvasFlight.ts   # l'animation de vue en cours et sa destination, partagées par toutes les commandes
+│       ├── usePageViewport.ts # position et zoom propres à chaque page (session)
+│       ├── useWheelRouting.ts # molette : le canvas, ou le contenu du bloc sélectionné, décidé une fois par geste
+│       ├── useHandTool.ts    # Espace + glisser et clic milieu, même depuis un bloc
+│       ├── usePinchGesture.ts # pincement du trackpad sur WebKit (macOS)
+│       ├── BackToBlocks.tsx  # bouton de retour quand aucun bloc n'est visible
+│       ├── NavigationHints.tsx # rappel des gestes, à droite des onglets de pages
+│       ├── useBlockKeyboardNavigation.ts # ⌥↑/↓ entre blocs (ordre de lecture), F recentre, Entrée → éditeur
 │       ├── useCanvasEditShortcuts.ts # hors éditeur : ⌘Z / ⇧⌘Z annuler / rétablir, ⌘C / ⌘X / ⌘V copier / couper / coller des nœuds
 │       ├── canvasKeyTarget.ts # une touche vise-t-elle le canvas (pas un champ, un éditeur, une modale) ?
 │       ├── EmptyCanvas.tsx   # aide sur une page vide : nouveaux blocs, départs depuis la base
 │       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, NoteNode, TableNode, BlockConnectors, RunHistoryModal, BlockTagsModal, BlockParameters, blockChrome, useEditableTitle
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
-│       └── results/          # ResultTable, CellValueModal (visionneuse de valeur), RowRecordModal (ligne en fiche), JsonTreeView, ChartView, PlanView/usePlan, useInnerScroll, clipboard
+│       └── results/          # ResultTable, CellValueModal (visionneuse de valeur), RowRecordModal (ligne en fiche), JsonTreeView, ChartView, PlanView/usePlan, clipboard
 └── src-tauri/                # backend Rust (Tauri)
     ├── Cargo.toml            # deps Rust (tauri, sqlx, libsqlite3-sys, tokio, keyring, rmcp, plugins)
     ├── tauri.conf.json       # config app (fenêtre, bundle, identifier)
@@ -1323,6 +1333,36 @@ Historique par page (50 étapes), remis à zéro au changement de page ou de
 projet ; le texte garde l'annulation de son éditeur, que le raccourci du
 canvas ignore (`isCanvasKeyTarget`).
 
+**Navigation (`canvas/useCanvasNavigation.ts`, `domain/canvasViewport.ts`)** —
+tout déplacement de vue déclenché par une commande (sidebar, palette, minimap,
+boutons, menu natif, raccourcis, ⌘+clic sur une table…) passe par ce hook,
+jamais par `fitView`. Les vues sont calculées depuis le store (`nodeArea`, zones
+comprises), donc sans attendre que React Flow mesure un nœud ou une page qui
+vient d'apparaître. `goToNode` sélectionne et centre ; le zoom courant est gardé
+s'il est lisible (0,75 au moins) et que le bloc tient à l'écran, sinon il
+revient entre 0,5 et 1. Durée : 250 ms (150 ms pour un pas de zoom), 0 avec
+`prefers-reduced-motion`.
+- `canvasFlight` retient la **destination** de l'animation en cours : cinq clics
+  rapides sur *Zoom in* font cinq pas, et une page quittée en plein déplacement
+  est mémorisée là où elle allait.
+- `usePageViewport` range la vue de la page quittée dans
+  `pagesSlice.pageViewports` et pose celle de la page ouverte avant l'affichage.
+  C'est un état de session, hors du `.graft` : un simple déplacement ne doit ni
+  marquer le projet modifié, ni salir le diff Git.
+- `useWheelRouting` écoute en capture sur `.canvas` et choisit une cible par
+  geste (200 ms de repos entre deux gestes) : le contenu du bloc **sélectionné**
+  s'il peut défiler dans ce sens, sinon le canvas. L'inertie du trackpad qui
+  suit une commande de recentrage est ignorée. Ne pas utiliser la classe
+  `nowheel` de React Flow : elle bloque aussi le zoom.
+- `useHandTool` rend les nœuds transparents au pointeur tant qu'Espace est tenu,
+  et rejoue l'appui du bouton milieu sur le fond : React Flow voit un glisser du
+  fond, même parti d'un bloc ou d'une multi-sélection.
+- `usePinchGesture` traite les évènements `gesture*` de WebKit ; Chromium
+  (WebView2) envoie le pincement comme Ctrl + molette, géré par React Flow.
+- Les accélérateurs de zoom viennent du menu natif. `MenuCommandBridge` ne les
+  écoute côté web que hors de Tauri (`isTauri()`), pour `npm run dev` : ils ne
+  peuvent donc pas s'exécuter deux fois dans l'app.
+
 **Résultat de référence (`resultDiff.ts`)** — `setResultBaseline(id, true)`
 copie le résultat affiché (`displayedResult`, celui du bloc résultat s'il y en
 a un) dans `SqlBlockData.baseline`, retiré à l'enregistrement comme
@@ -1426,7 +1466,7 @@ lien d'exécution vers une table).
   les tables, placées par `domain/schemaDiagram.ts` → `layoutSchemaDiagram` :
   une colonne par niveau de clés étrangères (une table est un niveau à droite des
   tables qu'elle référence ; un cycle est coupé là où il est rencontré).
-  `useOpenSchemaDiagram` cadre ensuite la vue (sidebar, palette, menu natif).
+  `usePageViewport` la cadre en entier, comme toute page ouverte pour la première fois.
 - `blocksSlice.addTableNode(table, position)` pose une table sur la page
   courante (une seule fois par page) depuis la sidebar.
 - Liens dérivés, jamais enregistrés (`useCanvasLinks.ts`) : `reference` entre

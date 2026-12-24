@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useReactFlow } from "@xyflow/react";
-import { useOpenSchemaDiagram } from "./useOpenSchemaDiagram";
 import { useOpenSchemaDump } from "./useOpenSchemaDump";
+import { useCanvasNavigation } from "../canvas/useCanvasNavigation";
 import { useCompareSchema } from "./useCompareSchema";
 import { comparableSavedConnections, savedConnectionLabel } from "../store/savedConnections";
 import {
@@ -63,7 +62,6 @@ interface PaletteEntry {
 }
 
 const MAX_SQL_PREVIEW = 70;
-const PAGE_SWITCH_SETTLE_MS = 60;
 const ICON_SIZE = 14;
 
 function firstLine(text: string): string {
@@ -85,8 +83,7 @@ function usePaletteEntries(): PaletteEntry[] {
   const canUndoCanvas = useGraftStore((s) => s.canUndoCanvas);
   const canRedoCanvas = useGraftStore((s) => s.canRedoCanvas);
   const isAutoSaveEnabled = useGraftStore((s) => s.isAutoSaveEnabled);
-  const { fitView } = useReactFlow();
-  const openSchemaDiagram = useOpenSchemaDiagram();
+  const { goToNode, showNodes } = useCanvasNavigation();
   const openSchemaDump = useOpenSchemaDump();
   const { compareWith, compareWithSqliteFile } = useCompareSchema();
   const connection = useGraftStore(activeConnection);
@@ -117,7 +114,7 @@ function usePaletteEntries(): PaletteEntry[] {
         icon: <Stethoscope size={ICON_SIZE} />,
         run: () => {
           const zoneId = actions().addDiagnosticsZone();
-          if (zoneId) void fitView({ nodes: [{ id: zoneId }], duration: 300, maxZoom: 1 });
+          if (zoneId) showNodes([zoneId]);
         },
       },
       {
@@ -126,7 +123,7 @@ function usePaletteEntries(): PaletteEntry[] {
         label: "Draw schema diagram",
         detail: "every table and its foreign keys, on a new page",
         icon: <Network size={ICON_SIZE} />,
-        run: openSchemaDiagram,
+        run: () => actions().openSchemaDiagram(),
       },
       {
         id: "schema-dump",
@@ -353,18 +350,6 @@ function usePaletteEntries(): PaletteEntry[] {
           }))
         : [];
 
-    // Picking a block or a note on another page opens that page first.
-    const showOnPage = (pageId: string, nodeId: string, onShown?: () => void) => {
-      const show = () => {
-        onShown?.();
-        void fitView({ nodes: [{ id: nodeId }], duration: 300, maxZoom: 1.1, padding: 0.4 });
-      };
-      if (pageId === actions().activePageId) return show();
-      actions().switchPage(pageId);
-      // React Flow measures the page's nodes on the next frames.
-      window.setTimeout(show, PAGE_SWITCH_SETTLE_MS);
-    };
-
     const hasSeveralPages = pages.length > 1;
     const committedPages = pagesWithActiveCommitted(actions());
     const blocks: PaletteEntry[] = committedPages.flatMap((page) =>
@@ -377,7 +362,7 @@ function usePaletteEntries(): PaletteEntry[] {
         searchText: block.data.sql,
         tags: tagsSearchText(block.data.tags),
         icon: <span className={`type-dot type-dot--${block.data.blockType}`} />,
-        run: () => showOnPage(page.id, block.id, () => actions().setFocusedBlock(block.id)),
+        run: () => goToNode(block.id, page.id),
       })),
     );
 
@@ -392,7 +377,7 @@ function usePaletteEntries(): PaletteEntry[] {
           context: hasSeveralPages ? page.name : undefined,
           searchText: note.data.text,
           icon: <StickyNote size={ICON_SIZE} />,
-          run: () => showOnPage(page.id, note.id),
+          run: () => goToNode(note.id, page.id),
         })),
     );
 
@@ -407,7 +392,7 @@ function usePaletteEntries(): PaletteEntry[] {
     }));
 
     return [...transactionCommands, ...historyCommands, ...databaseCommands, ...arrangementCommands, ...commands, ...blocks, ...notes, ...favorites];
-  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, canUndoCanvas, canRedoCanvas, isAutoSaveEnabled, fitView, openSchemaDiagram, openSchemaDump, compareWith, compareWithSqliteFile, connection, mainConnection, addedDatabases, activeDatabaseId, savedConnections, actions]);
+  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, canUndoCanvas, canRedoCanvas, isAutoSaveEnabled, goToNode, showNodes, openSchemaDump, compareWith, compareWithSqliteFile, connection, mainConnection, addedDatabases, activeDatabaseId, savedConnections, actions]);
 }
 
 /** ⌘K / Ctrl+K: run a command, jump to a block, or use a favorite. */

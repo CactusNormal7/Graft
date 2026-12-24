@@ -1,11 +1,9 @@
 import { useReactFlow } from "@xyflow/react";
 import { FileCode2, FileInput, MousePointerClick, Network, Plus, Stethoscope } from "lucide-react";
-import { useOpenSchemaDiagram } from "../components/useOpenSchemaDiagram";
 import { useOpenSchemaDump } from "../components/useOpenSchemaDump";
 import { useGraftStore } from "../store/useGraftStore";
+import { useCanvasNavigation } from "./useCanvasNavigation";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "./nodes/blockChrome";
-
-const ZONE_FIT_OPTIONS = { duration: 300, maxZoom: 1 };
 
 /** First-run hints shown on an empty page: new blocks, and ways to start
  *  from the database itself once it has tables. */
@@ -13,8 +11,8 @@ export function EmptyCanvas() {
   const addBlock = useGraftStore((s) => s.addBlock);
   const hasConnection = useGraftStore((s) => s.connection !== null);
   const hasTables = useGraftStore((s) => s.dbSchema.length > 0);
-  const { fitView, screenToFlowPosition } = useReactFlow();
-  const openSchemaDiagram = useOpenSchemaDiagram();
+  const { screenToFlowPosition } = useReactFlow();
+  const { showNodes } = useCanvasNavigation();
   const openSchemaDump = useOpenSchemaDump();
   const actions = useGraftStore.getState;
 
@@ -27,7 +25,7 @@ export function EmptyCanvas() {
 
   const addDiagnostics = () => {
     const zoneId = actions().addDiagnosticsZone(viewportCentre());
-    if (zoneId) void fitView({ nodes: [{ id: zoneId }], ...ZONE_FIT_OPTIONS });
+    if (zoneId) showNodes([zoneId]);
   };
 
   return (
@@ -54,7 +52,7 @@ export function EmptyCanvas() {
             <div className="empty-canvas__actions">
               {hasTables && (
                 <>
-                  <button className="button button--ghost" onClick={openSchemaDiagram}>
+                  <button className="button button--ghost" onClick={() => actions().openSchemaDiagram()}>
                     <Network size={14} /> Schema diagram
                   </button>
                   <button className="button button--ghost" onClick={openSchemaDump}>

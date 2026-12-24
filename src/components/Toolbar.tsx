@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { useReactFlow, useStore } from "@xyflow/react";
+import { useStore } from "@xyflow/react";
 import {
   Boxes,
   ChevronDown,
+  Crosshair,
   Database,
   FileInput,
   House,
@@ -23,6 +24,7 @@ import { useGraftStore } from "../store/useGraftStore";
 import { ENGINE_LABEL, describeConnection, isServerConnection } from "../domain/connections";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
 import { useNewBlockPosition } from "../canvas/useNewBlockPosition";
+import { useCanvasNavigation } from "../canvas/useCanvasNavigation";
 import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 import { shortcutLabel } from "./shortcuts";
 import { activeConnection } from "../store/projectSnapshot";
@@ -64,7 +66,8 @@ export function Toolbar() {
   const showDependencyLinks = useGraftStore((s) => s.showDependencyLinks);
   const actions = useGraftStore.getState;
 
-  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const { fitPage, recentre, showNodes, zoomIn, zoomOut } = useCanvasNavigation();
+  const isCanvasEmpty = useGraftStore((s) => s.nodes.length === 0);
   const viewportCentre = useNewBlockPosition();
   const zoom = useStore((s) => s.transform[2]);
   const [blockMenu, setBlockMenu] = useState<{ x: number; y: number } | null>(null);
@@ -82,7 +85,7 @@ export function Toolbar() {
       hint: "Running queries, locks, sizes, unused indexes: ready-made checks for this engine",
       onClick: () => {
         const zoneId = actions().addDiagnosticsZone(viewportCentre());
-        if (zoneId) void fitView({ nodes: [{ id: zoneId }], duration: 300, maxZoom: 1 });
+        if (zoneId) showNodes([zoneId]);
       },
     },
   ];
@@ -171,16 +174,30 @@ export function Toolbar() {
         </button>
 
         <span className="toolbar__divider" />
-        <div className="zoom-control">
-          <button className="icon-button icon-button--sm" title="Zoom out" onClick={() => void zoomOut({ duration: 150 })}>
+        {/* Moving the view must not take the caret out of the editor being typed in. */}
+        <div className="zoom-control" onMouseDown={(event) => event.preventDefault()}>
+          <button className="icon-button icon-button--sm" title={`Zoom out (${shortcutLabel("Mod+-")})`} onClick={zoomOut}>
             <Minus size={13} />
           </button>
-          <span className="zoom-control__value">{Math.round((zoom ?? 1) * 100)}%</span>
-          <button className="icon-button icon-button--sm" title="Zoom in" onClick={() => void zoomIn({ duration: 150 })}>
+          <span className="zoom-control__value">{Math.round(zoom * 100)}%</span>
+          <button className="icon-button icon-button--sm" title={`Zoom in (${shortcutLabel("Mod+=")})`} onClick={zoomIn}>
             <Plus size={13} />
           </button>
-          <button className="icon-button icon-button--sm" title="Fit to screen" onClick={() => void fitView({ duration: 250 })}>
+          <button
+            className="icon-button icon-button--sm"
+            title={`Fit to screen (${shortcutLabel("Mod+0")})`}
+            disabled={isCanvasEmpty}
+            onClick={fitPage}
+          >
             <Maximize size={13} />
+          </button>
+          <button
+            className="icon-button icon-button--sm"
+            title={`Center the selected block (${shortcutLabel("F")})`}
+            disabled={isCanvasEmpty}
+            onClick={recentre}
+          >
+            <Crosshair size={13} />
           </button>
         </div>
       </div>

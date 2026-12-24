@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { NodeResizer, useReactFlow, type NodeProps } from "@xyflow/react";
+import { NodeResizer, type NodeProps } from "@xyflow/react";
 import {
   FileOutput,
   ArrowDownToLine,
@@ -50,7 +50,7 @@ import { TextPrompt } from "../../components/ui/TextPrompt";
 import { shortcutLabel } from "../../components/shortcuts";
 import { ResultTable } from "../results/ResultTable";
 import { usePlan } from "../results/usePlan";
-import { useInnerScroll } from "../results/useInnerScroll";
+import { useCanvasNavigation } from "../useCanvasNavigation";
 import { normalizeResultView, type ChartConfig, type TextRange } from "../../types";
 import { BlockConnectors } from "./BlockConnectors";
 import { RunHistoryModal } from "./RunHistoryModal";
@@ -78,8 +78,6 @@ import { AUTO_REFRESH_CHOICES_SECONDS, AUTO_REFRESH_WRITE_REFUSAL } from "../../
 
 const MIN_SIZE = { width: 320, height: 160 };
 const MENU_ICON_SIZE = 14;
-const PLAN_REVEAL = { duration: 300, maxZoom: 1, padding: 0.15 };
-const TABLE_DEFINITION_REVEAL = { duration: 300, maxZoom: 1.1, padding: 0.4 };
 const SECONDS_PER_MINUTE = 60;
 
 /** `5 s`, `1 min`. */
@@ -122,7 +120,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const actions = useGraftStore.getState;
   const snippets = useGraftStore((s) => s.snippets);
   const parameterNames = useMemo(() => queryParameterNames(expandSnippets(data.sql, snippets)), [data.sql, snippets]);
-  const { fitView } = useReactFlow();
+  const { goToNode, showNodes } = useCanvasNavigation();
   const activeTag = useGraftStore(activeBlockTag);
   const currentMigrationTarget = useGraftStore((s) => migrationTarget(connectionOfBlock(s, data)));
   const isFilteredOut = activeTag !== null && !data.tags?.includes(activeTag);
@@ -130,16 +128,13 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const goToTable = (tableName: string) => {
     const creatorId = findBlockCreatingTable(actions().nodes, tableName, id);
     if (!creatorId) return false;
-    actions().setFocusedBlock(creatorId);
-    void fitView({ nodes: [{ id: creatorId }], ...TABLE_DEFINITION_REVEAL });
+    goToNode(creatorId);
     return true;
   };
 
   const openPlan = (isAnalyzed: boolean) => {
     const planId = actions().explainBlock(id, isAnalyzed);
-    if (!planId) return;
-    // The plan block is measured on the next frame; fitting before that would ignore its size.
-    requestAnimationFrame(() => void fitView({ nodes: [{ id }, { id: planId }], ...PLAN_REVEAL }));
+    if (planId) showNodes([id, planId]);
   };
 
   const isMigration = data.blockType === "migration";
@@ -152,8 +147,6 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const hasInlineResult = !isResultSeparate && data.status === "success" && data.result !== null;
   const hasResultRows = (data.result?.rows.length ?? 0) > 0 || data.linkedResultId != null;
 
-  const editorScrollRef = useInnerScroll<HTMLDivElement>(selected === true);
-  const resultScrollRef = useInnerScroll<HTMLDivElement>(selected === true);
   const title = useEditableTitle(data.title, (next) => actions().renameBlock(id, next));
   const [menu, setMenu] = useState<MenuAnchor | null>(null);
   const [isNamingFavorite, setNamingFavorite] = useState(false);
@@ -454,7 +447,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
       )}
 
       {!isCollapsed && (
-        <div className="block-editor" ref={editorScrollRef}>
+        <div className="block-editor">
           <SqlEditor
             blockId={id}
             value={data.sql}
@@ -491,7 +484,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
       {!isCollapsed && hasInlineResult && data.result && (
         <>
           {data.result.columns.length > 0 && (
-            <div className="block-result" ref={resultScrollRef}>
+            <div className="block-result">
               <div className="block-result__toolbar nodrag">
                 <StatementResultSwitcher
                   result={data.result}
