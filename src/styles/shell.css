@@ -41,7 +41,11 @@
   min-width: 0;
 }
 
-/* The project's name gives way, never the commands. */
+/* The names give way, cut by an ellipsis; never the commands, icons or dots. */
+.toolbar__group :is(svg, .icon-button, .unsaved-dot, .db-chip__dot) {
+  flex-shrink: 0;
+}
+
 .toolbar__group--end {
   justify-content: flex-end;
   min-width: max-content;
@@ -57,6 +61,7 @@
 .toolbar__project {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
   max-width: 220px;
   height: 30px;
   padding: 0 10px;
@@ -64,6 +69,9 @@
   border-radius: var(--radius-md);
   background: transparent;
   font-weight: var(--weight-semibold);
+}
+
+.toolbar__project-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -84,7 +92,11 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 220px;
+  /* Takes what the project's name leaves, and at least its first letters and
+     its dot: its tooltip tells the rest. */
+  flex: 1 0 88px;
+  min-width: 0;
+  max-width: max-content;
   height: 26px;
   padding: 0 10px;
   border: 1px solid var(--border);
@@ -100,6 +112,7 @@
 }
 
 .db-chip__name {
+  max-width: 168px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

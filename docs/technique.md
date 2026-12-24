@@ -1391,6 +1391,10 @@ fois : seul ce bloc doit se rendre. Trois conditions, à garder :
 - un nœud qui ne change pas garde son objet dans le store (`selectOnly`,
   `patchNodeData`).
 
+**Barre du haut étroite** — la pastille de base prend la place que laisse le nom
+du projet, 88 px au moins ; le nom ne se tronque qu'ensuite. Les commandes, icônes
+et points d'état ne rétrécissent jamais.
+
 **Rappel des gestes (`NavigationHints`)** — le conteneur prend la place laissée
 par les onglets (`flex: 1 1 0`, largeur minimale = forme compacte) et ses
 `@container` montrent plus de gestes selon cette place, pas selon la fenêtre.

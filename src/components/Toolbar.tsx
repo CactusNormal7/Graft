@@ -93,10 +93,10 @@ export function Toolbar() {
         </button>
         <button
           className="toolbar__project"
-          title="Project settings"
+          title={`${projectName} · project settings`}
           onClick={() => actions().setProjectSettingsOpen(true)}
         >
-          {projectName}
+          <span className="toolbar__project-name">{projectName}</span>
           {isDirty && <span className="unsaved-dot" aria-label="Unsaved changes" />}
         </button>
         <DatabaseChip />
