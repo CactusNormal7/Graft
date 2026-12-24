@@ -41,8 +41,17 @@
   min-width: 0;
 }
 
+/* The project's name gives way, never the commands. */
 .toolbar__group--end {
   justify-content: flex-end;
+  min-width: max-content;
+}
+
+/* Icons alone, named by their tooltip, when the labels no longer fit. */
+@media (max-width: 960px) {
+  .toolbar__label {
+    display: none;
+  }
 }
 
 .toolbar__project {

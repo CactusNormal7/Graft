@@ -118,10 +118,10 @@ export function Toolbar() {
           <Plus size={ICON_SIZE} /> Block <ChevronDown size={13} />
         </button>
         <button className="button" title="Add a coloured zone to group blocks" onClick={() => actions().addGroup(viewportCentre())}>
-          <Boxes size={ICON_SIZE} /> Zone
+          <Boxes size={ICON_SIZE} /> <span className="toolbar__label">Zone</span>
         </button>
         <button className="button" title="Add a note to explain the blocks around it" onClick={() => actions().addNote(viewportCentre())}>
-          <StickyNote size={ICON_SIZE} /> Note
+          <StickyNote size={ICON_SIZE} /> <span className="toolbar__label">Note</span>
         </button>
         {isRunningBatch ? (
           <button
@@ -129,7 +129,7 @@ export function Toolbar() {
             title="Cancel the running statement; the rest of the run is skipped"
             onClick={() => void actions().cancelRunningQuery()}
           >
-            <Square size={ICON_SIZE} /> Stop
+            <Square size={ICON_SIZE} /> <span className="toolbar__label">Stop</span>
           </button>
         ) : (
           <button
@@ -138,7 +138,7 @@ export function Toolbar() {
             disabled={!hasBlocks}
             onClick={() => void actions().runAll()}
           >
-            <Play size={ICON_SIZE} /> Run all
+            <Play size={ICON_SIZE} /> <span className="toolbar__label">Run all</span>
           </button>
         )}
       </div>
