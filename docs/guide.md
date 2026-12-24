@@ -791,6 +791,9 @@ affiche *SmartScreen* → *Informations complémentaires* → *Exécuter quand m
   `EXPLAIN`…), ses erreurs ne sont donc pas affichées. Avant exécution, seules
   les tables inconnues et les colonnes qualifiées inconnues (`o.totl`) sont
   signalées ; les autres erreurs le sont après.
-- La détection des dépendances lit le SQL avec des règles simples (pas un vrai
-  parseur) : elle peut manquer un cas exotique, d'où la possibilité de dessiner
-  les liens d'exécution à la main.
+- La détection des dépendances lit le SQL jeton par jeton et clause par clause
+  (CTE, sous-requêtes, corps de fonctions, triggers, séquences compris), sans
+  arbre syntaxique complet : elle peut manquer un cas exotique (`MERGE … USING`,
+  `CREATE TABLE … LIKE`), d'où la possibilité de dessiner les liens d'exécution
+  à la main. Les noms sont comparés sans leur schéma : `audit.users` et
+  `public.users` sont la même table pour les liens.
