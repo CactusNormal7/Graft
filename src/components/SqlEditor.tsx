@@ -36,6 +36,21 @@ import { useReadyLanguageClient } from "../lsp/useSqlLanguageServer";
 
 const CODEMIRROR_DIALECT = { sqlite: SQLite, postgres: PostgreSQL, mysql: MySQL } as const;
 
+/** One object for good: `@uiw/react-codemirror` compares this prop by identity,
+ *  and a new one makes it reconfigure the whole editor. */
+const BASIC_SETUP = {
+  lineNumbers: true,
+  foldGutter: false,
+  highlightActiveLine: true,
+  highlightActiveLineGutter: true,
+  highlightSelectionMatches: true,
+  indentOnInput: false,
+  // We provide our own autocompletion config below.
+  autocompletion: false,
+  bracketMatching: false,
+  closeBrackets: false,
+};
+
 interface SqlEditorProps {
   blockId: string;
   value: string;
@@ -89,7 +104,10 @@ export function SqlEditor({
   onLeave,
   onGoToTable,
 }: SqlEditorProps) {
-  // Keep callbacks current without rebuilding the editor extensions.
+  // Keep callbacks current without rebuilding the editor extensions: that
+  // injects a new style sheet per editor, enough to freeze a page of blocks.
+  const changeRef = useRef(onChange);
+  changeRef.current = onChange;
   const runRef = useRef(onRun);
   runRef.current = onRun;
   const runChainRef = useRef(onRunChain);
@@ -102,6 +120,8 @@ export function SqlEditor({
   leaveRef.current = onLeave;
   const goToTableRef = useRef(onGoToTable);
   goToTableRef.current = onGoToTable;
+
+  const handleChange = useCallback((sql: string) => changeRef.current(sql), []);
 
   // The EditorView is created asynchronously by @uiw/react-codemirror (after a
   // re-render), so it can't be read from a ref in a mount effect — register it
@@ -304,20 +324,9 @@ export function SqlEditor({
       className="nodrag block-editor__cm"
       value={value}
       theme="dark"
-      basicSetup={{
-        lineNumbers: true,
-        foldGutter: false,
-        highlightActiveLine: true,
-        highlightActiveLineGutter: true,
-        highlightSelectionMatches: true,
-        indentOnInput: false,
-        // We provide our own autocompletion config above.
-        autocompletion: false,
-        bracketMatching: false,
-        closeBrackets: false,
-      }}
+      basicSetup={BASIC_SETUP}
       extensions={extensions}
-      onChange={onChange}
+      onChange={handleChange}
       onCreateEditor={handleCreateEditor}
     />
   );
