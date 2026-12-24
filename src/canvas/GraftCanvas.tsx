@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -52,12 +52,13 @@ import { useWheelRouting } from "./useWheelRouting";
 import { BackToBlocks } from "./BackToBlocks";
 import { MAX_ZOOM, MIN_ZOOM } from "../domain/canvasViewport";
 
+/** Memoized: adding a block re-renders React Flow's list, not every block in it. */
 const NODE_TYPES = {
-  sqlBlock: SqlBlockNode,
-  resultBlock: ResultBlockNode,
-  group: GroupNode,
-  note: NoteNode,
-  table: TableNode,
+  sqlBlock: memo(SqlBlockNode),
+  resultBlock: memo(ResultBlockNode),
+  group: memo(GroupNode),
+  note: memo(NoteNode),
+  table: memo(TableNode),
 };
 const EDGE_TYPES = { link: LinkEdge };
 const DELETE_KEYS = ["Backspace", "Delete"];
@@ -179,30 +180,41 @@ export function GraftCanvas() {
     [actions, getIntersectingNodes, getInternalNode],
   );
 
-  const openSelectionMenu = (event: React.MouseEvent) => {
-    event.preventDefault();
-    const arrangements = Object.keys(ARRANGEMENT_LABEL) as Arrangement[];
-    const selectedSqlBlockCount = actions().nodes.filter((node) => node.selected && isSqlNode(node)).length;
-    setMenu({
-      x: event.clientX,
-      y: event.clientY,
-      actions: [
-        ...arrangements.map((arrangement) => ({
-          label: ARRANGEMENT_LABEL[arrangement],
-          icon: ARRANGEMENT_ICON[arrangement],
-          onClick: () => actions().arrangeSelectedNodes(arrangement),
-        })),
-        { separator: true },
-        {
-          label: "Merge into one block",
-          icon: <Merge size={MENU_ICON_SIZE} />,
-          hint: "One script in run order; links to other blocks are kept",
-          disabled: selectedSqlBlockCount < 2,
-          onClick: () => actions().mergeSelectedBlocks(),
-        },
-      ],
-    });
-  };
+  const openSelectionMenu = useCallback(
+    (event: React.MouseEvent) => {
+      event.preventDefault();
+      const arrangements = Object.keys(ARRANGEMENT_LABEL) as Arrangement[];
+      const selectedSqlBlockCount = actions().nodes.filter((node) => node.selected && isSqlNode(node)).length;
+      setMenu({
+        x: event.clientX,
+        y: event.clientY,
+        actions: [
+          ...arrangements.map((arrangement) => ({
+            label: ARRANGEMENT_LABEL[arrangement],
+            icon: ARRANGEMENT_ICON[arrangement],
+            onClick: () => actions().arrangeSelectedNodes(arrangement),
+          })),
+          { separator: true },
+          {
+            label: "Merge into one block",
+            icon: <Merge size={MENU_ICON_SIZE} />,
+            hint: "One script in run order; links to other blocks are kept",
+            disabled: selectedSqlBlockCount < 2,
+            onClick: () => actions().mergeSelectedBlocks(),
+          },
+        ],
+      });
+    },
+    [actions],
+  );
+
+  // Stable, like every node handler: a new one re-renders all the blocks.
+  const openNodeMenu = useCallback(
+    (event: React.MouseEvent, node: AnyNode) => {
+      if (isInMultiSelection(actions().nodes, node.id)) openSelectionMenu(event);
+    },
+    [actions, openSelectionMenu],
+  );
 
   const openPaneMenu = (event: React.MouseEvent | MouseEvent) => {
     event.preventDefault();
@@ -330,9 +342,7 @@ export function GraftCanvas() {
         onNodeDragStop={handleNodeDragStop}
         onPaneContextMenu={openPaneMenu}
         onSelectionContextMenu={openSelectionMenu}
-        onNodeContextMenu={(event, node) => {
-          if (isInMultiSelection(actions().nodes, node.id)) openSelectionMenu(event);
-        }}
+        onNodeContextMenu={openNodeMenu}
         onEdgeContextMenu={openLinkMenu}
         onDoubleClick={(event) => {
           // Only a double-click on the empty background, not inside a block.
