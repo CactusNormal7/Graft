@@ -755,11 +755,12 @@ positions (`findTableReferences` : tables de `FROM`, `JOIN`, `INSERT INTO`,
   `summarizeTable`, `rowEstimateLabel`, 12 colonnes au plus). Les tables viennent de `dbSchema` via
   `schemaTablesFacet`. Infobulles et complétion sont rendues dans `<body>`
   (`tooltips({ parent: document.body })`) : un bloc rogne son contenu.
-- **Aller à la définition** : ⌘/Ctrl-clic dans l'éditeur (`mousedown` de
-  `SqlEditor`, prop `onGoToTable`) lit le nom sous le pointeur ; `SqlBlockNode`
-  cherche le bloc de la page qui crée cette table (`findBlockCreatingTable`,
-  `store/knownTables.ts`, même normalisation que les liens de dépendance) et
-  centre la vue dessus. Sans bloc trouvé, le clic garde son effet normal.
+- **Aller à la définition** : ⌘/Ctrl-clic dans l'éditeur (prop `tableJump` de
+  `SqlEditor`) lit le nom sous le pointeur ; `SqlBlockNode` cherche le bloc de la
+  page qui crée cette table (`findBlockCreatingTable`, `store/knownTables.ts`,
+  même normalisation que les liens de dépendance) et centre la vue dessus. Le
+  saut part au `click`, bouton relâché, et n'atteint pas React Flow : il y verrait
+  un ajout à la sélection. Sans bloc trouvé, le clic garde son effet normal.
 - **Erreurs situées** : quand une exécution échoue, `executionSlice` lit
   l'erreur (`readSqlError`) et calcule `data.errorRange` avec
   `locateSqlError` (`src/domain/sqlErrorLocation.ts`) : position renvoyée par

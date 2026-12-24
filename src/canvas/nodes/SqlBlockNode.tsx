@@ -125,11 +125,9 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const currentMigrationTarget = useGraftStore((s) => migrationTarget(connectionOfBlock(s, data)));
   const isFilteredOut = activeTag !== null && !data.tags?.includes(activeTag);
 
-  const goToTable = (tableName: string) => {
+  const tableJump = (tableName: string) => {
     const creatorId = findBlockCreatingTable(actions().nodes, tableName, id);
-    if (!creatorId) return false;
-    goToNode(creatorId);
-    return true;
+    return creatorId ? () => goToNode(creatorId) : null;
   };
 
   const openPlan = (isAnalyzed: boolean) => {
@@ -463,7 +461,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
             onFormat={() => actions().formatBlockSql(id)}
             onFocus={() => actions().setFocusedBlock(id)}
             onLeave={() => actions().selectOnlyBlock(id)}
-            onGoToTable={goToTable}
+            tableJump={tableJump}
           />
         </div>
       )}
