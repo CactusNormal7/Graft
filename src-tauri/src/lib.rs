@@ -1,6 +1,7 @@
 mod credentials;
 mod db;
 mod dialogs;
+pub mod mcp;
 mod menu;
 mod notebook;
 mod scope;

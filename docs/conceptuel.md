@@ -103,9 +103,11 @@ et pouvoir rejouer une séquence de travail dans le bon ordre.
   (générer/exposer une API GraphQL depuis le schéma, type PostGraphile/Hasura),
   à phaser tard et en module ; **à proscrire** comme transport interne
   frontend↔backend (les commandes Tauri natives suffisent).
-- **Intégration Claude** : *besoin acté*, forme à détailler. Graft devra être
-  pilotable par Claude via un **serveur MCP** (local d'abord), puis un
-  **connecteur personnalisé** (MCP distant) pour claude.ai. Direction, surface
+- **Intégration Claude** : *besoin acté*. Un premier **serveur MCP local**
+  (`graft-mcp`) laisse Claude lire les projets, leur schéma et leurs blocs, et
+  exécuter des requêtes en lecture seule ; l'édition de blocs, les écritures
+  opt-in puis un **connecteur personnalisé** (MCP distant) pour claude.ai
+  viendront ensuite. Direction, surface
   et garde-fous dans `docs/technique.md` § Intégration Claude.
 
 ## Trajectoire (roadmap)

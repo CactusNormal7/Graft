@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "SQL database editor on an infinite canvas"
 authors = ["Jules Besson"]
 edition = "2021"
+# The app; `graft-mcp` (src/bin) is the MCP server for Claude.
+default-run = "graft"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -35,3 +37,5 @@ sqlx = { version = "0.8", default-features = false, features = [
 libsqlite3-sys = { version = "0.30", default-features = false }
 tokio = { version = "1", features = ["full"] }
 keyring = "4"
+# Official MCP SDK, for the `graft-mcp` server (stdio only).
+rmcp = { version = "3", default-features = false, features = ["server", "macros", "transport-io"] }

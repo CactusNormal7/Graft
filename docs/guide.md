@@ -736,6 +736,37 @@ plateforme.
 | Nouveau bloc requête | double-clic sur le fond | double-clic sur le fond |
 | Fiche des raccourcis (hors éditeur) | ? | ? |
 
+### Claude et Graft (serveur MCP)
+`graft-mcp` permet à Claude (Claude Desktop, Claude Code) de **lire tes projets
+Graft** : leurs bases, leur schéma, leurs blocs, et d'exécuter des requêtes en
+**lecture seule** (toute écriture est refusée par la base elle-même). L'app n'a
+pas besoin d'être ouverte.
+
+Le construire (depuis `src-tauri/`) :
+
+```bash
+cargo build --release --bin graft-mcp   # → target/release/graft-mcp
+```
+
+Puis le déclarer avec les projets qu'il peut lire, et seulement ceux-là :
+
+```bash
+# Claude Code
+claude mcp add graft -- /chemin/vers/graft-mcp /chemin/vers/projet.graft
+```
+
+```jsonc
+// Claude Desktop : claude_desktop_config.json
+{ "mcpServers": { "graft": {
+  "command": "/chemin/vers/graft-mcp",
+  "args": ["/chemin/vers/projet.graft"]
+} } }
+```
+
+Claude peut ensuite lister les projets, lire le schéma d'une base, lire les
+blocs et lancer des requêtes de lecture (200 lignes au plus). Les mots de passe
+restent dans le trousseau. Il ne modifie pas encore les blocs.
+
 ## 5. Construire un binaire distribuable
 
 ```bash
