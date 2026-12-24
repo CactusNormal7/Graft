@@ -27,7 +27,7 @@ export type Rectangle = Point & PaneSize;
 
 export type ZoomDirection = "in" | "out";
 
-export const MIN_ZOOM = 0.15;
+export const MIN_ZOOM = 0.05;
 export const MAX_ZOOM = 2;
 
 const ZOOM_STEP = 1.2;

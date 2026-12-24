@@ -59,6 +59,11 @@ describe("viewportFitting", () => {
     expect(bottomRight.y).toBeLessThan(PANE.height);
   });
 
+  it("shows a wide page whole even in a narrow window", () => {
+    const narrowPane = { width: 550, height: 480 };
+    expect(viewportFitting({ x: 0, y: 0, width: 6000, height: 2000 }, narrowPane).zoom * 6000).toBeLessThan(550);
+  });
+
   it("does not enlarge a lone block, nor go below the canvas minimum", () => {
     expect(viewportFitting({ ...BLOCK, width: 100, height: 100 }, PANE).zoom).toBe(1);
     expect(viewportFitting({ ...BLOCK, width: 1e6 }, PANE).zoom).toBe(MIN_ZOOM);
@@ -93,7 +98,7 @@ describe("zoomStepFrom", () => {
   it("undoes a step in with a step out, and stops at the limits", () => {
     expect(zoomStepFrom(zoomStepFrom(0.5, "in"), "out")).toBeCloseTo(0.5);
     expect(zoomStepFrom(1.9, "in")).toBe(MAX_ZOOM);
-    expect(zoomStepFrom(0.16, "out")).toBe(MIN_ZOOM);
+    expect(zoomStepFrom(MIN_ZOOM * 1.1, "out")).toBe(MIN_ZOOM);
   });
 });
 
