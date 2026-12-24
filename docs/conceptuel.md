@@ -104,8 +104,10 @@ et pouvoir rejouer une séquence de travail dans le bon ordre.
   à phaser tard et en module ; **à proscrire** comme transport interne
   frontend↔backend (les commandes Tauri natives suffisent).
 - **Intégration Claude** : *besoin acté*. Un premier **serveur MCP local**
-  (`graft-mcp`) laisse Claude lire les projets, leur schéma et leurs blocs, et
-  exécuter des requêtes en lecture seule ; l'édition de blocs, les écritures
+  (`graft-mcp`, livré avec l'app, ajouté à Claude Desktop en un clic) laisse
+  Claude lire les projets, leur schéma et leurs blocs, exécuter des requêtes en
+  lecture seule et **écrire des blocs** que l'utilisateur relit et exécute ;
+  ils apparaissent en direct sur le canvas ouvert. Les écritures en base
   opt-in puis un **connecteur personnalisé** (MCP distant) pour claude.ai
   viendront ensuite. Direction, surface
   et garde-fous dans `docs/technique.md` § Intégration Claude.

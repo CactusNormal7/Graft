@@ -1,43 +1,74 @@
-//! `graft-mcp`: lets Claude (Desktop, Code) read Graft projects over the Model
-//! Context Protocol, on stdio. It works without the app open, straight on the
-//! `.graft` files it is given and their databases.
+//! `graft-mcp`: lets Claude (Desktop, Code) work in Graft projects over the
+//! Model Context Protocol, on stdio. It works without the app open, straight
+//! on the `.graft` files it is given (or the projects opened in Graft) and
+//! their databases.
 //!
-//! Read-only by design: it lists projects, databases and blocks, reads the
-//! schema, and runs queries that can't change anything (see
-//! `db::run_read_only`). Only the projects named on its command line are
-//! reachable, and passwords stay in the OS keychain, never in an answer.
+//! Guardrails:
+//! - the databases are only read: every query, block run and plan goes
+//!   through `db::run_read_only`, where the database itself refuses writes;
+//! - Claude may create and edit blocks, saved to the project file, but
+//!   nothing it writes is run: the user reviews and runs blocks in the app;
+//! - only the projects named on the command line are reachable, or, with no
+//!   argument, the projects opened in Graft (`known_projects`): never a path
+//!   the client sends;
+//! - passwords stay in the OS keychain, never in an answer.
 
+mod blocks;
+mod inserts;
 mod project;
+mod prompts;
+mod resources;
+mod sql_text;
 
 use std::path::PathBuf;
 
-use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
-use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
+use crate::known_projects::KnownProjects;
+
+use rmcp::handler::server::router::{prompt::PromptRouter, tool::ToolRouter};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{
+    Implementation, ListResourceTemplatesResult, ListResourcesResult, PaginatedRequestParams,
+    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
+    ResourceContents, ResourceTemplate, ServerCapabilities, ServerConfig,
+};
 use rmcp::schemars::JsonSchema;
-use rmcp::{tool, tool_handler, tool_router, ServerHandler, ServiceExt};
+use rmcp::service::RequestContext;
+use rmcp::{
+    prompt_handler, tool, tool_handler, tool_router, ErrorData, RoleServer, ServerHandler,
+    ServiceExt,
+};
 use serde::{Deserialize, Serialize};
 
-use crate::db::{self, ConnectionConfig};
-use project::Project;
+use crate::db::{self, ConnectionConfig, QueryResult};
+use blocks::{BlockPatch, NewBlock};
+use inserts::Dialect;
+use project::{Project, ProjectDatabase};
+use resources::ResourceTarget;
 
 /// Rows a query answers with: enough to reason about, small enough for a context window.
 const MAX_QUERY_ROWS: usize = 200;
 
 const INSTRUCTIONS: &str = "Graft is a SQL editor on a canvas: a project holds SQL blocks \
-(queries, migrations, scripts…) on pages, and one or more databases. Start with list_projects. \
-Everything here is read-only: run_query refuses any statement that would change a database.";
+(queries, migrations, scripts…) on pages, and one or more databases. Start with list_projects, \
+then get_schema and list_blocks. run_query, run_block, explain_query and generate_inserts only \
+read: the database refuses any statement that would change it. To propose a change (a migration, \
+a fix), write it into a block with create_block or update_block: it is saved to the project and \
+shown on the canvas, and the user reviews and runs it in Graft.";
 
 #[derive(Clone)]
 pub struct GraftServer {
-    projects: Vec<PathBuf>,
+    projects: ProjectScope,
     tool_router: ToolRouter<Self>,
+    prompt_router: PromptRouter<Self>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
-struct ProjectArgs {
+struct ListBlocksArgs {
     /// Project name or path, as list_projects gives it.
     project: String,
+    /// Only the blocks of this page (its name); every page when left out.
+    page: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -66,6 +97,50 @@ struct QueryArgs {
     /// One read-only SQL statement, in the database's dialect.
     sql: String,
     /// Database name, as list_projects gives it; the main database when left out.
+    database: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct CreateBlockArgs {
+    /// Project name or path, as list_projects gives it.
+    project: String,
+    /// The block's SQL, in the dialect of its database. Saved, never run.
+    sql: String,
+    /// Shown in the block's header; say what it does.
+    title: Option<String>,
+    /// query (default), migration, procedure, trigger, view or script.
+    block_type: Option<String>,
+    /// Page name, as list_blocks gives it; the first page when left out.
+    page: Option<String>,
+    /// Database name, as list_projects gives it; the main database when left out.
+    database: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct UpdateBlockArgs {
+    /// Project name or path, as list_projects gives it.
+    project: String,
+    /// Block id, as list_blocks gives it.
+    block_id: String,
+    /// New SQL; its last result is cleared. Saved, never run.
+    sql: Option<String>,
+    title: Option<String>,
+    /// query, migration, procedure, trigger, view or script.
+    block_type: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct InsertsArgs {
+    /// Project name or path, as list_projects gives it.
+    project: String,
+    /// A read-only query whose rows become INSERTs (or give block_id).
+    sql: Option<String>,
+    /// A block whose rows become INSERTs, run read-only on its database.
+    block_id: Option<String>,
+    /// Database name for sql; the main database when left out.
     database: Option<String>,
 }
 
@@ -99,10 +174,11 @@ struct BlockSummary<'a> {
 
 #[tool_router]
 impl GraftServer {
-    pub fn new(projects: Vec<PathBuf>) -> Self {
+    pub fn new(projects: ProjectScope) -> Self {
         Self {
             projects,
             tool_router: Self::tool_router(),
+            prompt_router: Self::prompt_router(),
         }
     }
 
@@ -110,6 +186,7 @@ impl GraftServer {
     fn list_projects(&self) -> Result<String, String> {
         let summaries: Vec<ProjectSummary> = self
             .projects
+            .paths()?
             .iter()
             .map(|path| Project::load(path).map(|project| summarize(&project)))
             .collect::<Result<_, _>>()?;
@@ -134,11 +211,17 @@ impl GraftServer {
     #[tool(
         description = "List a project's SQL blocks: id, page, title, type and the database each runs on."
     )]
-    fn list_blocks(&self, Parameters(args): Parameters<ProjectArgs>) -> Result<String, String> {
+    fn list_blocks(&self, Parameters(args): Parameters<ListBlocksArgs>) -> Result<String, String> {
         let project = self.find_project(&args.project)?;
+        let is_wanted_page = |page: &str| {
+            args.page
+                .as_deref()
+                .is_none_or(|wanted| wanted.eq_ignore_ascii_case(page))
+        };
         let summaries: Vec<BlockSummary> = project
             .blocks
             .iter()
+            .filter(|block| is_wanted_page(&block.page))
             .map(|block| BlockSummary {
                 id: &block.id,
                 page: &block.page,
@@ -157,12 +240,7 @@ impl GraftServer {
     )]
     fn read_block(&self, Parameters(args): Parameters<BlockArgs>) -> Result<String, String> {
         let project = self.find_project(&args.project)?;
-        let block = project
-            .blocks
-            .iter()
-            .find(|block| block.id == args.block_id)
-            .ok_or_else(|| format!("No block {} in {}.", args.block_id, project.name))?;
-        to_json(block)
+        to_json(project.block(&args.block_id)?)
     }
 
     #[tool(
@@ -174,32 +252,207 @@ impl GraftServer {
         let project = self.find_project(&args.project)?;
         let database = project.database(args.database.as_deref())?;
         refuse_missing_sqlite_file(&database.connection)?;
-        let result = db::run_read_only(&database.connection, &args.sql, MAX_QUERY_ROWS).await?;
-        to_json(&result)
+        to_json(&read_only(database, &args.sql).await?)
+    }
+
+    #[tool(
+        description = "Run a block's SQL read-only on its database, {{favorites}} expanded as in \
+                       Graft, and answer with its first 200 rows. A block with :name parameters \
+                       is refused: run its SQL with run_query, values written in."
+    )]
+    async fn run_block(&self, Parameters(args): Parameters<BlockArgs>) -> Result<String, String> {
+        let project = self.find_project(&args.project)?;
+        let block = project.block(&args.block_id)?;
+        let sql = runnable_sql(&project, &block.sql)?;
+        to_json(&read_only(project.database_of(block)?, &sql).await?)
+    }
+
+    #[tool(
+        description = "Show the plan the database would use for a statement (EXPLAIN, never \
+                       ANALYZE: nothing is executed)."
+    )]
+    async fn explain_query(
+        &self,
+        Parameters(args): Parameters<QueryArgs>,
+    ) -> Result<String, String> {
+        let project = self.find_project(&args.project)?;
+        let database = project.database(args.database.as_deref())?;
+        let explain = sql_text::explain_statement(&database.connection, &args.sql);
+        to_json(&read_only(database, &explain).await?)
+    }
+
+    #[tool(
+        description = "Turn the rows of a read-only query (or of a block) into INSERT statements \
+                       for the best-matching table, parent rows before their children for a JOIN. \
+                       Answers the SQL and warnings; nothing is inserted."
+    )]
+    async fn generate_inserts(
+        &self,
+        Parameters(args): Parameters<InsertsArgs>,
+    ) -> Result<String, String> {
+        let project = self.find_project(&args.project)?;
+        let (database, sql) = match (&args.block_id, &args.sql) {
+            (Some(block_id), None) => {
+                let block = project.block(block_id)?;
+                (
+                    project.database_of(block)?,
+                    runnable_sql(&project, &block.sql)?,
+                )
+            }
+            (None, Some(sql)) => (project.database(args.database.as_deref())?, sql.clone()),
+            _ => return Err("Give either sql or block_id.".into()),
+        };
+        let result = read_only(database, &sql).await?;
+        let schema = db::introspect_schema(database.connection.clone()).await?;
+        let script =
+            inserts::generate_inserts(&result, &schema.tables, Dialect::of(&database.connection));
+        to_json(&serde_json::json!({ "sql": script.sql, "warnings": script.warnings }))
+    }
+
+    #[tool(
+        description = "Add a SQL block to a project, below the others on its page. It is saved to \
+                       the project file and shown on the canvas; it is never run here."
+    )]
+    async fn create_block(
+        &self,
+        Parameters(args): Parameters<CreateBlockArgs>,
+    ) -> Result<String, String> {
+        let project = self.find_project(&args.project)?;
+        let database_id = project.database(args.database.as_deref())?.id.clone();
+        let mut file = project::read_project_json(&project.path)?;
+        let placed = blocks::create_block(
+            &mut file,
+            NewBlock {
+                sql: args.sql,
+                title: args.title,
+                block_type: args.block_type,
+                page: args.page,
+                database_id,
+            },
+        )?;
+        save_and_show(&project.path, &file).await?;
+        to_json(&serde_json::json!({ "id": placed.id, "page": placed.page }))
+    }
+
+    #[tool(
+        description = "Change a block's SQL, title or type. Saved to the project file; never run here."
+    )]
+    async fn update_block(
+        &self,
+        Parameters(args): Parameters<UpdateBlockArgs>,
+    ) -> Result<String, String> {
+        let project = self.find_project(&args.project)?;
+        let mut file = project::read_project_json(&project.path)?;
+        let patch = BlockPatch {
+            sql: args.sql,
+            title: args.title,
+            block_type: args.block_type,
+        };
+        blocks::update_block(&mut file, &args.block_id, patch)?;
+        save_and_show(&project.path, &file).await?;
+        to_json(&serde_json::json!({ "id": args.block_id }))
     }
 }
 
 #[tool_handler(router = self.tool_router)]
+#[prompt_handler(router = self.prompt_router)]
 impl ServerHandler for GraftServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        let capabilities = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_prompts()
+            .enable_resources()
+            .build();
+        ServerConfig::new(capabilities)
             .with_server_info(Implementation::new("graft", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        let mut listed = Vec::new();
+        let paths = self
+            .projects
+            .paths()
+            .map_err(|error| ErrorData::internal_error(error, None))?;
+        for path in &paths {
+            let project =
+                Project::load(path).map_err(|error| ErrorData::internal_error(error, None))?;
+            listed.push(
+                Resource::new(
+                    resources::schema_uri(&project.name),
+                    format!("{} — schema", project.name),
+                )
+                .with_mime_type("application/json"),
+            );
+            for block in &project.blocks {
+                listed.push(
+                    Resource::new(
+                        resources::block_uri(&project.name, &block.id),
+                        format!("{} — {}", project.name, block.title),
+                    )
+                    .with_mime_type("application/sql"),
+                );
+            }
+        }
+        Ok(ListResourcesResult::with_all_items(listed))
+    }
+
+    async fn list_resource_templates(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourceTemplatesResult, ErrorData> {
+        Ok(ListResourceTemplatesResult::with_all_items(vec![
+            ResourceTemplate::new(
+                resources::SCHEMA_URI_TEMPLATE,
+                "Schema of a project's main database",
+            )
+            .with_mime_type("application/json"),
+            ResourceTemplate::new(resources::BLOCK_URI_TEMPLATE, "SQL of a block")
+                .with_mime_type("application/sql"),
+        ]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        let invalid = |message: String| ErrorData::invalid_params(message, None);
+        let target = resources::parse_resource_uri(&request.uri)
+            .ok_or_else(|| invalid(format!("Unknown resource {}", request.uri)))?;
+        let text = match target {
+            ResourceTarget::Schema { project } => {
+                let project = self.find_project(&project).map_err(invalid)?;
+                let database = project.database(None).map_err(invalid)?;
+                refuse_missing_sqlite_file(&database.connection).map_err(invalid)?;
+                let schema = db::introspect_schema(database.connection.clone())
+                    .await
+                    .map_err(invalid)?;
+                to_json(&schema).map_err(invalid)?
+            }
+            ResourceTarget::Block { project, block_id } => {
+                let project = self.find_project(&project).map_err(invalid)?;
+                project.block(&block_id).map_err(invalid)?.sql.clone()
+            }
+        };
+        Ok(ReadResourceResult::new(vec![ResourceContents::text(text, request.uri)]).into())
     }
 }
 
 impl GraftServer {
     /// The project named `wanted` (its name or its path), among those this server was given.
     fn find_project(&self, wanted: &str) -> Result<Project, String> {
-        if let Some(path) = self
-            .projects
-            .iter()
-            .find(|path| path.to_string_lossy() == wanted)
-        {
+        let paths = self.projects.paths()?;
+        if let Some(path) = paths.iter().find(|path| path.to_string_lossy() == wanted) {
             return Project::load(path);
         }
         let mut matches = Vec::new();
-        for path in &self.projects {
+        for path in &paths {
             let project = Project::load(path)?;
             if project.name.eq_ignore_ascii_case(wanted) {
                 matches.push(project);
@@ -250,6 +503,38 @@ fn describe_location(connection: &ConnectionConfig) -> String {
     }
 }
 
+/// Save the edited project and, when the app has it open, have it show the
+/// change at once (live bridge). A closed app is fine: it reads the file when
+/// it next opens it.
+async fn save_and_show(path: &std::path::Path, file: &serde_json::Value) -> Result<(), String> {
+    project::write_project_json(path, file)?;
+    if let Some(bridge_file) = crate::bridge::default_path() {
+        let project_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        crate::bridge::notify(&bridge_file, &project_path).await;
+    }
+    Ok(())
+}
+
+/// `sql` run read-only on `database`, its first rows only.
+async fn read_only(database: &ProjectDatabase, sql: &str) -> Result<QueryResult, String> {
+    refuse_missing_sqlite_file(&database.connection)?;
+    db::run_read_only(&database.connection, sql, MAX_QUERY_ROWS).await
+}
+
+/// A block's SQL as the app would run it: favorites expanded. Parameters
+/// need values only the app's editor holds, so such a block is refused.
+fn runnable_sql(project: &Project, sql: &str) -> Result<String, String> {
+    let parameters = sql_text::parameter_names(sql);
+    if !parameters.is_empty() {
+        let names: Vec<String> = parameters.iter().map(|name| format!(":{name}")).collect();
+        return Err(format!(
+            "This block uses parameters ({}): run its SQL with run_query, values written in.",
+            names.join(", ")
+        ));
+    }
+    Ok(sql_text::expand_favorites(sql, &project.favorites))
+}
+
 /// Opening a missing SQLite file would create an empty database: never on Claude's behalf.
 fn refuse_missing_sqlite_file(connection: &ConnectionConfig) -> Result<(), String> {
     match connection {
@@ -264,8 +549,27 @@ fn to_json(value: &impl Serialize) -> Result<String, String> {
     serde_json::to_string(value).map_err(|error| error.to_string())
 }
 
-/// Serve the projects at `projects` on stdin/stdout until the client leaves.
-pub async fn serve_stdio(projects: Vec<PathBuf>) -> Result<(), String> {
+/// The projects the server may reach.
+#[derive(Clone)]
+pub enum ProjectScope {
+    /// Exactly these files, named on the command line.
+    Given(Vec<PathBuf>),
+    /// The projects opened in Graft, listed in this file. It is read again
+    /// at each call, so a project opened in the meantime is there.
+    OpenedInGraft(PathBuf),
+}
+
+impl ProjectScope {
+    fn paths(&self) -> Result<Vec<PathBuf>, String> {
+        match self {
+            ProjectScope::Given(paths) => Ok(paths.clone()),
+            ProjectScope::OpenedInGraft(file) => Ok(KnownProjects::load(file)?.existing()),
+        }
+    }
+}
+
+/// Serve the projects of `projects` on stdin/stdout until the client leaves.
+pub async fn serve_stdio(projects: ProjectScope) -> Result<(), String> {
     let service = GraftServer::new(projects)
         .serve(rmcp::transport::stdio())
         .await

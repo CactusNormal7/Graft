@@ -740,18 +740,29 @@ plateforme.
 | Fiche des raccourcis (hors éditeur) | ? | ? |
 
 ### Claude et Graft (serveur MCP)
-`graft-mcp` permet à Claude (Claude Desktop, Claude Code) de **lire tes projets
-Graft** : leurs bases, leur schéma, leurs blocs, et d'exécuter des requêtes en
-**lecture seule** (toute écriture est refusée par la base elle-même). L'app n'a
-pas besoin d'être ouverte.
+`graft-mcp` permet à Claude (Claude Desktop, Claude Code) de **travailler dans
+tes projets Graft** : lire leurs bases, leur schéma et leurs blocs, exécuter des
+requêtes en **lecture seule** (toute écriture est refusée par la base
+elle-même), et **écrire des blocs** que tu relis et exécutes toi-même dans
+Graft. L'app n'a pas besoin d'être ouverte.
 
-Le construire (depuis `src-tauri/`) :
+Le plus simple : **Help ▸ Install in Claude Desktop…**, puis redémarrer
+Claude Desktop. Claude voit alors les projets que tu as ouverts dans Graft
+(et seulement ceux-là). L'ancienne configuration de Claude Desktop est gardée
+à côté (`claude_desktop_config.json.bak`).
+
+Pour Claude Code, ou pour limiter Claude à certains projets, le construire
+(depuis `src-tauri/`) :
 
 ```bash
 cargo build --release --bin graft-mcp   # → target/release/graft-mcp
 ```
 
-Puis le déclarer avec les projets qu'il peut lire, et seulement ceux-là :
+(L'installeur de Graft le contient déjà : `pnpm tauri:build` le compile et
+l'embarque.)
+
+Puis le déclarer avec les projets qu'il peut lire, et seulement ceux-là
+(sans projet en argument, ce sont ceux ouverts dans Graft) :
 
 ```bash
 # Claude Code
@@ -766,14 +777,25 @@ claude mcp add graft -- /chemin/vers/graft-mcp /chemin/vers/projet.graft
 } } }
 ```
 
-Claude peut ensuite lister les projets, lire le schéma d'une base, lire les
-blocs et lancer des requêtes de lecture (200 lignes au plus). Les mots de passe
-restent dans le trousseau. Il ne modifie pas encore les blocs.
+Claude peut ensuite :
+- lister les projets, lire le schéma d'une base et les blocs ;
+- lancer des requêtes de lecture, un bloc existant (favoris compris) ou un
+  `EXPLAIN` (200 lignes au plus) ;
+- générer des `INSERT` à partir des lignes d'une requête ;
+- **créer ou modifier des blocs** (une migration, une correction) : ils sont
+  enregistrés dans le projet et apparaissent sur le canvas, sans être exécutés.
+  Si Graft a le projet ouvert, ils s'y affichent tout de suite, à côté de tes
+  modifications non sauvegardées (qui sont gardées) ; si tu modifiais le même
+  bloc, Graft te demande quelle version garder.
+
+Dans Claude, trois prompts sont proposés : écrire une migration, expliquer un
+plan d'exécution, documenter le schéma. Les mots de passe restent dans le
+trousseau.
 
 ## 5. Construire un binaire distribuable
 
 ```bash
-pnpm tauri build
+pnpm tauri:build   # compile aussi graft-mcp (serveur MCP pour Claude) et l'embarque
 ```
 
 Génère l'exécutable/installeur dans `src-tauri/target/release/` (et le bundle

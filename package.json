@@ -8,6 +8,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "sidecars": "node scripts/build-sidecars.mjs",
+    "tauri:build": "pnpm sidecars && tauri build --config src-tauri/tauri.bundle.conf.json",
     "test": "vitest run",
     "test:watch": "vitest"
   },

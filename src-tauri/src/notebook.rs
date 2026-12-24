@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::State;
 
+use crate::known_projects;
 use crate::scope::{Access, FileScope};
 
 /// Extension of a Graft project file.
@@ -30,7 +31,7 @@ const FORBIDDEN_NAME_CHARS: &[char] = &['/', '\\', ':', '*', '?', '"', '<', '>',
 /// Write `contents` to `path` atomically: write a sibling temp file, then
 /// rename it over the target. A crash or a full disk mid-write leaves the
 /// previous file intact instead of a truncated project.
-fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
     let file_name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
@@ -174,7 +175,9 @@ pub fn read_text_file(scope: State<'_, FileScope>, path: String) -> Result<Strin
 pub fn save_notebook(path: String, contents: String) -> Result<(), String> {
     let path = Path::new(&path);
     require_project_file(path)?;
-    write_atomic(path, &contents).map_err(|e| e.to_string())
+    write_atomic(path, &contents).map_err(|e| e.to_string())?;
+    known_projects::remember_project(path);
+    Ok(())
 }
 
 /// Read notebook JSON from a `.graft` file.
@@ -182,7 +185,9 @@ pub fn save_notebook(path: String, contents: String) -> Result<(), String> {
 pub fn load_notebook(path: String) -> Result<String, String> {
     let path = Path::new(&path);
     require_project_file(path)?;
-    fs::read_to_string(path).map_err(|e| e.to_string())
+    let contents = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    known_projects::remember_project(path);
+    Ok(contents)
 }
 
 /// Default directory for new projects: `<Documents|Home>/Graft`, created if missing.

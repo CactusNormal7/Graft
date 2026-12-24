@@ -1,6 +1,9 @@
+mod bridge;
+mod claude_desktop;
 mod credentials;
 mod db;
 mod dialogs;
+pub mod known_projects;
 pub mod mcp;
 mod menu;
 mod notebook;
@@ -58,6 +61,10 @@ pub fn run() {
         .manage(FileScope::default())
         .manage(db::SessionStore::default())
         .manage(UnsavedChanges::default())
+        .setup(|app| {
+            bridge::start(app.handle());
+            Ok(())
+        })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if has_unsaved_changes(window.app_handle()) {
@@ -99,6 +106,7 @@ pub fn run() {
             dialogs::confirm_dialog,
             set_unsaved_changes,
             menu::set_project_commands_enabled,
+            claude_desktop::install_in_claude_desktop,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -106,6 +114,7 @@ pub fn run() {
     app.run(|app, event| {
         if let RunEvent::Exit = event {
             db::close_ssh_tunnels();
+            bridge::stop(app);
         }
         // App-level quit (e.g. Cmd+Q on macOS) bypasses the window close event.
         // `code: None` means a user/OS-initiated exit, not `app.exit(code)`.
