@@ -284,6 +284,19 @@ describe("selecting a block", () => {
     expect(store.getState().focusedBlockId).toBe(second);
   });
 
+  it("moves to whatever was just added, in place of the previous selection", () => {
+    const selectedIds = () => store.getState().nodes.filter((node) => node.selected).map((node) => node.id);
+    const block = store.getState().addBlock("query");
+    expect(selectedIds()).toEqual([block]);
+
+    const note = store.getState().addNote();
+    expect(selectedIds()).toEqual([note]);
+
+    store.getState().duplicateBlock(block);
+    expect(selectedIds()).toEqual([store.getState().focusedBlockId]);
+    expect(store.getState().focusedBlockId).not.toBe(block);
+  });
+
   it("keeps the last SQL block focused when a note is selected", () => {
     const block = store.getState().addBlock("query");
     store.getState().addNote();

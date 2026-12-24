@@ -46,6 +46,7 @@ import {
   isSqlNode,
   isTableNode,
   patchNodeData,
+  selectOnly,
   sortGroupsFirst,
   sqlBlocksInReadingOrder,
   type AnyNode,
@@ -278,8 +279,15 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
   const onActiveDatabase = (fields: NewBlockFields): NewBlockFields =>
     "databaseId" in fields ? fields : { ...fields, databaseId: get().activeDatabaseId ?? undefined };
 
+  /** What was just added is what the next command (recentre, delete) acts on. */
+  const addSelected = (node: AnyNode, contents: AnyNode[] = []) => {
+    set({ nodes: selectOnly(sortGroupsFirst([...get().nodes, node, ...contents]), node.id) });
+    return node.id;
+  };
+
   const addSqlNode = (node: SqlNode) => {
-    set({ nodes: [...get().nodes, node], focusedBlockId: node.id });
+    addSelected(node);
+    set({ focusedBlockId: node.id });
     return node.id;
   };
 
@@ -534,7 +542,8 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const blockFields = migrations.map((migration) => ({ ...migration, blockType: "migration" as const }));
       const { zone, blocks } = createZoneOfBlocks(title, blockFields, MIGRATION_COLUMNS);
       const chainLinks = blocks.slice(1).map((block, index) => createLink("flow", blocks[index].id, block.id));
-      set({ nodes: sortGroupsFirst([...get().nodes, zone, ...blocks]), edges: [...get().edges, ...chainLinks] });
+      addSelected(zone, blocks);
+      set({ edges: [...get().edges, ...chainLinks] });
       return zone.id;
     },
 
@@ -582,7 +591,6 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const copy: SqlNode = {
         ...source,
         id: createId("block"),
-        selected: false,
         position: { x: source.position.x + DUPLICATE_OFFSET, y: source.position.y + DUPLICATE_OFFSET },
         // Explicit sizes, or React Flow would re-measure the copy against its content.
         width: source.width ?? source.data.width ?? BLOCK_SIZE.width,
@@ -599,7 +607,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
           appliedMigration: undefined,
         },
       };
-      set({ nodes: [...get().nodes, copy] });
+      addSqlNode(copy);
     },
 
     deleteNodes: (ids) => {
@@ -691,9 +699,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const { nodes, focusedBlockId } = get();
       const isSqlBlock = nodes.some((node) => node.id === id && isSqlNode(node));
       set({
-        nodes: nodes.map((node) =>
-          node.selected === (node.id === id) ? node : { ...node, selected: node.id === id },
-        ),
+        nodes: selectOnly(nodes, id),
         focusedBlockId: isSqlBlock ? id : focusedBlockId,
       });
     },
@@ -713,7 +719,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
           height: GROUP_SIZE.height,
         },
       };
-      set({ nodes: sortGroupsFirst([...get().nodes, group]) });
+      addSelected(group);
     },
 
     addDiagnosticsZone: (position) => {
@@ -725,8 +731,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const queries = diagnosticQueries(engine).map((query) => ({ ...query, blockType: "query" as const }));
       const title = `Diagnostics · ${ENGINE_LABEL[engine]}`;
       const { zone, blocks } = createZoneOfBlocks(title, queries, DIAGNOSTICS_COLUMNS, position);
-      set({ nodes: sortGroupsFirst([...get().nodes, zone, ...blocks]) });
-      return zone.id;
+      return addSelected(zone, blocks);
     },
 
     addTableNode: (table, position) => {
@@ -741,8 +746,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         width: TABLE_NODE_WIDTH,
         data: { table, width: TABLE_NODE_WIDTH },
       };
-      set({ nodes: [...get().nodes, tableNode] });
-      return tableNode.id;
+      return addSelected(tableNode);
     },
 
     addNote: (position, text = "") => {
@@ -755,8 +759,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         height: size.height,
         data: { text, width: size.width, height: size.height },
       };
-      set({ nodes: [...get().nodes, note] });
-      return note.id;
+      return addSelected(note);
     },
 
     updateNoteText: (id, text) => set({ nodes: patchNodeData(get().nodes, id, { text }) }),

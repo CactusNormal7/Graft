@@ -153,6 +153,15 @@ export function patchNodeData(
   );
 }
 
+/** `id` selected and nothing else; nodes already right keep their identity,
+ *  so they do not render again. */
+export function selectOnly(nodes: AnyNode[], id: string): AnyNode[] {
+  return nodes.map((node) => {
+    const isSelected = node.id === id;
+    return (node.selected ?? false) === isSelected ? node : { ...node, selected: isSelected };
+  });
+}
+
 /** React Flow requires a parent to precede its children; it also makes
  *  groups render behind blocks. */
 export function sortGroupsFirst(nodes: AnyNode[]): AnyNode[] {
