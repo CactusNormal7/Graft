@@ -281,6 +281,7 @@ Graft/
 │   │   ├── resultShape.ts    # détection parent→enfants d'un JOIN, rowToObject
 │   │   ├── orm.ts            # résultat / JSON imbriqué → INSERT multi-tables
 │   │   ├── csvImport.ts      # fichier CSV → INSERT multi-lignes dans une table
+│   │   ├── postgresObjects.ts # vues matérialisées (REFRESH) et séquences (état, resync / restart) → SQL à relire
 │   │   ├── schemaChangeSql.ts # changements de schéma depuis l'explorateur (colonne, table, index) → SQL de migration par moteur
 │   │   ├── tableSql.ts       # modèles SELECT / INSERT / UPDATE / DELETE / CREATE TABLE d'une table de l'explorateur
 │   │   ├── resultDiff.ts     # écart entre un résultat de référence et le dernier (par clé primaire ou ligne entière)
@@ -733,7 +734,7 @@ la base.
 |----------|-----------|------|
 | `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
 | `execute_parameterized_sql` | `(connection: ConnectionConfig, statement: { fragments: Vec<String>, values: Vec<Option<String>> }, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute **une** instruction aux paramètres `:nom` découpée par le front (`fragments.len() == values.len() + 1`, au moins une valeur) ; les valeurs sont liées, jamais insérées dans le SQL (voir Sécurité) |
-| `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines, enums }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`) ; **enums** PostgreSQL (`pg_enum`, valeurs dans l'ordre `enumsortorder`, absent si aucun ; ceux d'extensions exclus). PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
+| `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines, enums, sequences }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`) ; **enums** PostgreSQL (`pg_enum`, valeurs dans l'ordre `enumsortorder`, absent si aucun ; ceux d'extensions exclus) ; **sequences** PostgreSQL (`pg_sequence` : type, pas, colonne propriétaire via `pg_depend` pour `serial` / `identity`, absent si aucune ; celles d'extensions exclues). Une vue matérialisée est une `view` avec `materialized: true`. PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
 | `reset_session` | `() -> Result<(), String>` | ferme la session partagée par les blocs (transaction en cours annulée) |
 | `transaction_state` | `() -> Result<Option<bool>, String>` | la session est-elle dans une transaction ? (`None` : le moteur ne sait pas le dire, MySQL) |
 | `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours de la session (tous moteurs) ; `false` sans session |
@@ -1577,8 +1578,8 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   cellule au double-clic.
 - **SQLite, PostgreSQL et MySQL** sont branchés. PostgreSQL : tous les schémas
   utilisateur sont introspectés (tables et routines hors `search_path`
-  qualifiées). Séquences, types et vues matérialisées en tant que tels ne sont
-  pas encore distingués dans l'explorateur.
+  qualifiées), avec les types énumérés, les vues matérialisées et les séquences.
+  Les autres types (composites, domaines) ne sont pas listés.
 - Une seule session à la fois, exécutions sérialisées.
 - Chaque projet porte sa connexion ; les connexions qui ont fonctionné sont
   reproposées et peuvent être nommées (`savedConnections.ts`), mais leurs

@@ -19,8 +19,8 @@ use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, 
 use super::results::{text_cell_to_json, ResultCollector};
 use super::{
     connect_with_timeout, ColumnInfo, DatabaseSchema, EnumInfo, ForeignKey, IndexInfo,
-    ParameterizedStatement, QueryResult, RoutineInfo, ServerConnection, SslMode, TableInfo,
-    TriggerInfo,
+    ParameterizedStatement, QueryResult, RoutineInfo, SequenceInfo, ServerConnection, SslMode,
+    TableInfo, TriggerInfo,
 };
 
 pub(super) async fn connect(
@@ -311,6 +311,9 @@ pub async fn introspect(
     let enums = read_enums(&mut connection)
         .await
         .map_err(|error| error.to_string())?;
+    let sequences = read_sequences(&mut connection)
+        .await
+        .map_err(|error| error.to_string())?;
     connection
         .close()
         .await
@@ -319,7 +322,46 @@ pub async fn introspect(
         tables,
         routines,
         enums,
+        sequences,
     })
+}
+
+/// User sequences, with the column that owns each one (a `serial` column, an
+/// identity column, or `ALTER SEQUENCE … OWNED BY`); those an extension
+/// installed are left out.
+async fn read_sequences(connection: &mut PgConnection) -> Result<Vec<SequenceInfo>, sqlx::Error> {
+    let rows: Vec<(String, String, String, i64, Option<String>)> = sqlx::query_as(&format!(
+        "SELECT {RELATION_NAME}, n.nspname::text, format_type(s.seqtypid, NULL), s.seqincrement, \
+                (SELECT owner.relname || '.' || a.attname \
+                 FROM pg_depend d \
+                 JOIN pg_class owner ON owner.oid = d.refobjid \
+                 JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid \
+                 WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid \
+                   AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('a', 'i') \
+                 LIMIT 1) \
+         FROM pg_sequence s \
+         JOIN pg_class c ON c.oid = s.seqrelid \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE {USER_SCHEMAS} \
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d \
+                           WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e') \
+         ORDER BY n.nspname, c.relname"
+    ))
+    .fetch_all(&mut *connection)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(
+            |(name, schema, data_type, increment, owned_by)| SequenceInfo {
+                name,
+                schema,
+                data_type,
+                increment,
+                owned_by,
+            },
+        )
+        .collect())
 }
 
 /// User enum types with their labels in order; those an extension installed
@@ -388,13 +430,14 @@ async fn read_routines(connection: &mut PgConnection) -> Result<Vec<RoutineInfo>
 type ColumnRow = (String, String, String, bool, bool, bool, Option<String>);
 
 /// Name, schema, kind, row estimate and (for a view) its definition.
-type RelationRow = (String, String, String, Option<i64>, Option<String>);
+type RelationRow = (String, String, String, bool, Option<i64>, Option<String>);
 
 async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
     // reltuples is -1 until the table is first analyzed (PostgreSQL 14+).
     let relations: Vec<RelationRow> = sqlx::query_as(&format!(
         "SELECT {RELATION_NAME}, n.nspname::text, \
                 CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END, \
+                c.relkind = 'm', \
                 CASE WHEN c.relkind IN ('r', 'p') AND c.reltuples >= 0 THEN c.reltuples::bigint END, \
                 CASE c.relkind \
                   WHEN 'v' THEN 'CREATE OR REPLACE VIEW ' || c.oid::regclass::text || E' AS\\n' || pg_get_viewdef(c.oid, true) \
@@ -488,7 +531,8 @@ async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
     Ok(relations
         .into_iter()
         .map(
-            |(name, schema, kind, estimated_rows, definition)| TableInfo {
+            |(name, schema, kind, materialized, estimated_rows, definition)| TableInfo {
+                materialized,
                 estimated_rows,
                 definition,
                 checks: checks
@@ -653,7 +697,8 @@ mod tests {
         run(
             &server,
             password,
-            "DROP VIEW IF EXISTS graft_vips; DROP TABLE IF EXISTS graft_orders, graft_customers; \
+            "DROP MATERIALIZED VIEW IF EXISTS graft_totals; DROP SEQUENCE IF EXISTS graft_invoice_numbers; \
+             DROP VIEW IF EXISTS graft_vips; DROP TABLE IF EXISTS graft_orders, graft_customers; \
              DROP TYPE IF EXISTS graft_status; DROP SCHEMA IF EXISTS graft_archive CASCADE",
             10,
         )
@@ -678,7 +723,10 @@ mod tests {
              CREATE PROCEDURE graft_archive.graft_purge(older_than date) LANGUAGE sql \
                AS $$ DELETE FROM graft_orders WHERE placed_on < older_than $$;\n\
              CREATE TRIGGER graft_orders_touch BEFORE INSERT OR UPDATE ON graft_orders \
-               FOR EACH ROW EXECUTE FUNCTION graft_archive.graft_touch();",
+               FOR EACH ROW EXECUTE FUNCTION graft_archive.graft_touch();\n\
+             CREATE MATERIALIZED VIEW graft_totals AS SELECT customer_id, sum(total) AS total \
+               FROM graft_orders GROUP BY customer_id;\n\
+             CREATE SEQUENCE graft_invoice_numbers INCREMENT BY 10;",
             10,
         )
         .await
@@ -822,6 +870,39 @@ mod tests {
             .find(|enum_type| enum_type.name == "graft_status")
             .unwrap();
         assert_eq!(status.values, vec!["open", "paid", "void"]);
+
+        let totals = introspected
+            .tables
+            .iter()
+            .find(|table| table.name == "graft_totals")
+            .unwrap();
+        assert!(totals.materialized && totals.kind == "view");
+        assert!(introspected
+            .tables
+            .iter()
+            .filter(|table| table.name != "graft_totals")
+            .all(|table| !table.materialized));
+
+        let invoice_numbers = introspected
+            .sequences
+            .iter()
+            .find(|sequence| sequence.name == "graft_invoice_numbers")
+            .unwrap();
+        assert_eq!(invoice_numbers.increment, 10);
+        assert_eq!(invoice_numbers.data_type, "bigint");
+        assert_eq!(invoice_numbers.owned_by, None);
+        let serial = introspected
+            .sequences
+            .iter()
+            .find(|sequence| sequence.name == "graft_customers_id_seq")
+            .unwrap();
+        assert_eq!(serial.owned_by.as_deref(), Some("graft_customers.id"));
+        let identity = introspected
+            .sequences
+            .iter()
+            .find(|sequence| sequence.name == "graft_orders_id_seq")
+            .unwrap();
+        assert_eq!(identity.owned_by.as_deref(), Some("graft_orders.id"));
         assert!(introspected
             .enums
             .iter()
@@ -836,6 +917,7 @@ mod tests {
             &server,
             password,
             "DROP SCHEMA graft_archive CASCADE; DROP VIEW graft_vips; \
+             DROP MATERIALIZED VIEW graft_totals; DROP SEQUENCE graft_invoice_numbers; \
              DROP TABLE graft_orders, graft_customers; DROP TYPE graft_status",
             10,
         )

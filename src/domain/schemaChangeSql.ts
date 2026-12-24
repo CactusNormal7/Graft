@@ -52,6 +52,12 @@ function schemaPrefix(table: TableInfo, dialect: DbEngine): string {
   return `${quoteIdent(table.name.slice(0, schemaEnd), dialect)}.`;
 }
 
+/** The keyword `DROP` and friends need for this relation. */
+function relationKeyword(table: TableInfo): string {
+  if (table.materialized) return "MATERIALIZED VIEW";
+  return table.kind === "view" ? "VIEW" : "TABLE";
+}
+
 export function columnChangeSql(
   table: TableInfo,
   column: ColumnInfo,
@@ -130,7 +136,7 @@ export function tableChangeSql(table: TableInfo, change: TableChange, dialect: D
     case "drop":
       return {
         title: `Drop ${name}`,
-        sql: `DROP ${table.kind === "view" ? "VIEW" : "TABLE"} ${tableSql};`,
+        sql: `DROP ${relationKeyword(table)} ${tableSql};`,
       };
   }
 }

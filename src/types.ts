@@ -217,6 +217,8 @@ export interface TableInfo {
   /** PostgreSQL schema holding it; absent for SQLite and MySQL. */
   schema?: string;
   kind: string;
+  /** A PostgreSQL materialized view (`kind` is "view"): stored rows, changed only by a refresh. */
+  materialized?: boolean;
   columns: ColumnInfo[];
   foreign_keys: ForeignKey[];
   /** Absent from schemas cached before indexes were introspected. */
@@ -265,12 +267,25 @@ export interface EnumInfo {
   values: string[];
 }
 
+/** A PostgreSQL sequence, with the column that owns it (serial, identity) if any. */
+export interface SequenceInfo {
+  /** The name to write in SQL; `schema.name` outside the search_path. */
+  name: string;
+  schema: string;
+  data_type: string;
+  increment: number;
+  /** `table.column` it feeds. */
+  owned_by?: string;
+}
+
 /** What `introspect_schema` answers. */
 export interface DatabaseIntrospection {
   tables: TableInfo[];
   routines: RoutineInfo[];
   /** Absent when the database has none. */
   enums?: EnumInfo[];
+  /** Absent when the database has none (always for SQLite and MySQL). */
+  sequences?: SequenceInfo[];
 }
 
 /**

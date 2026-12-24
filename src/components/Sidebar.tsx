@@ -24,6 +24,9 @@ import {
   Plus,
   Asterisk,
   Replace,
+  Camera,
+  ListOrdered,
+  RotateCcw,
 } from "lucide-react";
 import {
   describeIndexKind,
@@ -37,7 +40,8 @@ import { isSqlNode } from "../store/canvasModel";
 import { collectTags } from "../domain/blockTags";
 import { activeBlockTag } from "../store/activeBlockTag";
 import { confirmDialog } from "../native";
-import type { BlockType, ColumnInfo, EnumInfo, IndexInfo, RoutineInfo, TableInfo } from "../types";
+import type { BlockType, ColumnInfo, EnumInfo, IndexInfo, RoutineInfo, SequenceInfo, TableInfo } from "../types";
+import { refreshMaterializedViewSql, sequenceRestartSql, sequenceStateSql } from "../domain/postgresObjects";
 import { insertIntoEditor } from "./editorRegistry";
 import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 import { TABLE_STATEMENT_LABEL, type TableStatement } from "../domain/tableSql";
@@ -92,7 +96,7 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
   const addSelectBlock = useGraftStore((s) => s.addSelectBlock);
   const foreignKeyColumns = new Set(table.foreign_keys.map((key) => key.column));
   const isView = table.kind === "view";
-  const Icon = isView ? Eye : Table2;
+  const Icon = table.materialized ? Camera : isView ? Eye : Table2;
   const { fitView, screenToFlowPosition } = useReactFlow();
 
   const { menuPosition, openMenu, closeMenu } = useRowMenu();
@@ -134,7 +138,7 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
           },
         ]),
     {
-      label: isView ? "Drop view" : "Drop table",
+      label: table.materialized ? "Drop materialized view" : isView ? "Drop view" : "Drop table",
       icon: <Trash2 size={ICON_SIZE} />,
       danger: true,
       hint: "Opens the DROP in a migration block: nothing is run",
@@ -152,6 +156,19 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
             icon: <ScrollText size={ICON_SIZE} />,
             hint: "Its CREATE statement, in a new block, to read or change it",
             onClick: () => openDefinition(nameWithinSchema(table), "view", table.definition ?? ""),
+          },
+        ]
+      : []),
+    ...(table.materialized
+      ? [
+          {
+            label: "Refresh",
+            icon: <RefreshCw size={ICON_SIZE} />,
+            hint: "Recomputes its stored rows; opens the REFRESH in a block to run",
+            onClick: () =>
+              revealNode(
+                useGraftStore.getState().openSqlBlock({ ...refreshMaterializedViewSql(table), blockType: "script" }),
+              ),
           },
         ]
       : []),
@@ -408,6 +425,40 @@ function EnumRow({ enumType }: { enumType: EnumInfo }) {
   );
 }
 
+function SequenceRow({ sequence }: { sequence: SequenceInfo }) {
+  const { menuPosition, openMenu, closeMenu } = useRowMenu();
+  const openStateBlock = () =>
+    useGraftStore.getState().openSqlBlock({ ...sequenceStateSql(sequence), blockType: "query" });
+  const menuActions: MenuAction[] = [
+    { label: "Show its state", icon: <Eye size={ICON_SIZE} />, onClick: openStateBlock },
+    {
+      label: sequence.owned_by ? "Resync with its column" : "Restart…",
+      icon: <RotateCcw size={ICON_SIZE} />,
+      hint: sequence.owned_by
+        ? `Sets the next value past the highest ${sequence.owned_by}; opens a block to review`
+        : "Opens ALTER SEQUENCE … RESTART in a block to review",
+      onClick: () => useGraftStore.getState().openSqlBlock({ ...sequenceRestartSql(sequence), blockType: "script" }),
+    },
+  ];
+  const detail = sequence.owned_by ?? (sequence.increment === 1 ? "" : `by ${sequence.increment}`);
+  return (
+    <div
+      className="sidebar-item schema-routine"
+      title={`${sequence.name}${sequence.owned_by ? `, feeds ${sequence.owned_by}` : ""}. Double-click to see its state · right-click for more`}
+      onDoubleClick={openStateBlock}
+      onContextMenu={openMenu}
+    >
+      <ListOrdered size={12} className="sidebar-item__icon schema-routine__icon" />
+      <span className="sidebar-item__name">
+        {sequence.name}
+        <span className="schema-routine__arguments"> {detail}</span>
+      </span>
+      <span className="schema-table__count">{sequence.data_type}</span>
+      {menuPosition && <ContextMenu {...menuPosition} actions={menuActions} onClose={closeMenu} />}
+    </div>
+  );
+}
+
 function SchemaHeader({ group, isOpen, onToggle }: { group: SchemaGroup; isOpen: boolean; onToggle: () => void }) {
   return (
     <div
@@ -428,6 +479,7 @@ export function Sidebar() {
   const dbSchema = useGraftStore((s) => s.dbSchema);
   const dbRoutines = useGraftStore((s) => s.dbRoutines);
   const dbEnums = useGraftStore((s) => s.dbEnums);
+  const dbSequences = useGraftStore((s) => s.dbSequences);
   const dbStatus = useGraftStore((s) => s.dbStatus);
   const snippets = useGraftStore((s) => s.snippets);
   const focusedBlockId = useGraftStore((s) => s.focusedBlockId);
@@ -460,6 +512,10 @@ export function Sidebar() {
   const visibleRoutines = useMemo(
     () => dbRoutines.filter((routine) => !normalizedQuery || routine.name.toLowerCase().includes(normalizedQuery)),
     [dbRoutines, normalizedQuery],
+  );
+  const visibleSequences = useMemo(
+    () => dbSequences.filter((sequence) => !normalizedQuery || sequence.name.toLowerCase().includes(normalizedQuery)),
+    [dbSequences, normalizedQuery],
   );
   const visibleEnums = useMemo(
     () => dbEnums.filter((enumType) => !normalizedQuery || enumType.name.toLowerCase().includes(normalizedQuery)),
@@ -578,6 +634,15 @@ export function Sidebar() {
             {visibleEnums.length === 0 && <p className="sidebar__empty">No match for “{query}”.</p>}
             {visibleEnums.map((enumType) => (
               <EnumRow key={enumType.name} enumType={enumType} />
+            ))}
+          </SidebarSection>
+        )}
+
+        {dbSequences.length > 0 && (
+          <SidebarSection title="Sequences" count={dbSequences.length}>
+            {visibleSequences.length === 0 && <p className="sidebar__empty">No match for “{query}”.</p>}
+            {visibleSequences.map((sequence) => (
+              <SequenceRow key={sequence.name} sequence={sequence} />
             ))}
           </SidebarSection>
         )}

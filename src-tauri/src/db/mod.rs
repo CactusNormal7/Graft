@@ -202,6 +202,10 @@ pub struct TableInfo {
     pub schema: Option<String>,
     /// "table" or "view".
     pub kind: String,
+    /// A PostgreSQL materialized view (`kind` is "view"): its rows are stored
+    /// and change only on `REFRESH MATERIALIZED VIEW`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub materialized: bool,
     pub columns: Vec<ColumnInfo>,
     pub foreign_keys: Vec<ForeignKey>,
     pub indexes: Vec<IndexInfo>,
@@ -247,6 +251,21 @@ pub struct RoutineInfo {
     pub definition: String,
 }
 
+/// A PostgreSQL sequence. Those behind a `serial` or identity column are
+/// listed too, with the column that owns them.
+#[derive(Serialize, Debug)]
+pub struct SequenceInfo {
+    /// The name to write in SQL: bare, or `schema.name` for a sequence
+    /// outside the `search_path`.
+    pub name: String,
+    pub schema: String,
+    pub data_type: String,
+    pub increment: i64,
+    /// `table.column` it feeds, when a column owns it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owned_by: Option<String>,
+}
+
 /// A PostgreSQL enum type. MySQL writes its enums in the column type, and
 /// SQLite has none.
 #[derive(Serialize, Debug)]
@@ -266,6 +285,8 @@ pub struct DatabaseSchema {
     pub routines: Vec<RoutineInfo>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub enums: Vec<EnumInfo>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sequences: Vec<SequenceInfo>,
 }
 
 /// Stands for an index part that is an expression when the engine does not
