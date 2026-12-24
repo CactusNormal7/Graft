@@ -283,6 +283,35 @@ describe("selecting a block", () => {
     expect(selected).toEqual([second]);
     expect(store.getState().focusedBlockId).toBe(second);
   });
+
+  it("keeps the last SQL block focused when a note is selected", () => {
+    const block = store.getState().addBlock("query");
+    store.getState().addNote();
+    const note = store.getState().nodes.find((node) => node.type === "note")!;
+
+    store.getState().selectOnlyBlock(note.id);
+
+    expect(store.getState().nodes.find((node) => node.id === note.id)?.selected).toBe(true);
+    expect(store.getState().focusedBlockId).toBe(block);
+  });
+});
+
+describe("page viewports", () => {
+  const viewport = { x: -300, y: 40, zoom: 0.8 };
+
+  it("remembers where a page was looked at without changing the project", () => {
+    store.getState().rememberPageViewport(store.getState().activePageId, viewport);
+    expect(store.getState().pageViewports[store.getState().activePageId]).toEqual(viewport);
+    expect(unsaved()).toBe(false);
+  });
+
+  it("keeps them when the same file is read again, and forgets them with another project", async () => {
+    store.getState().rememberPageViewport("page", viewport);
+    await store.getState().openProjectByPath("/p/a.graft");
+    expect(store.getState().pageViewports.page).toEqual(viewport);
+    await store.getState().openProjectByPath("/p/b.graft");
+    expect(store.getState().pageViewports).toEqual({});
+  });
 });
 
 describe("splitting a block", () => {

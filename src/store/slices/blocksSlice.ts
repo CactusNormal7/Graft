@@ -135,7 +135,7 @@ export interface BlocksSlice {
   pasteClipboard: (position?: Position) => void;
   /** Line up or spread the selected nodes (two or more). */
   arrangeSelectedNodes: (arrangement: Arrangement) => void;
-  /** Select this node alone, as a click on it would, and make it the focused block. */
+  /** Select this node alone, as a click on it would; an SQL block also becomes the focused one. */
   selectOnlyBlock: (id: string) => void;
 
   addGroup: (position?: Position) => void;
@@ -687,13 +687,16 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       });
     },
 
-    selectOnlyBlock: (id) =>
+    selectOnlyBlock: (id) => {
+      const { nodes, focusedBlockId } = get();
+      const isSqlBlock = nodes.some((node) => node.id === id && isSqlNode(node));
       set({
-        nodes: get().nodes.map((node) =>
+        nodes: nodes.map((node) =>
           node.selected === (node.id === id) ? node : { ...node, selected: node.id === id },
         ),
-        focusedBlockId: id,
-      }),
+        focusedBlockId: isSqlBlock ? id : focusedBlockId,
+      });
+    },
 
     addGroup: (position) => {
       const groupCount = get().nodes.filter(isGroupNode).length;
