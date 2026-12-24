@@ -396,7 +396,58 @@
   padding: 0 10px;
   border-top: 1px solid var(--border);
   background: var(--panel);
+}
+
+.page-tabs__list {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
   overflow-x: auto;
+}
+
+.navigation-hints {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+  padding-left: 14px;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.navigation-hints__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.navigation-hints kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: inherit;
+}
+
+.navigation-hints__all {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.navigation-hints__all:hover kbd {
+  background: var(--panel-3);
+}
+
+/* The pages come first in a narrow window: "?" still leads to every shortcut. */
+@media (max-width: 1000px) {
+  .navigation-hints__item:nth-of-type(n + 4) {
+    display: none;
+  }
 }
 
 .page-tabs__tab,
@@ -432,6 +483,7 @@
 
 .page-tabs__add {
   display: inline-grid;
+  flex: none;
   place-items: center;
   width: 26px;
   height: 26px;

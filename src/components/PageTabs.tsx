@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useGraftStore } from "../store/useGraftStore";
 import { Plus } from "lucide-react";
+import { NavigationHints } from "../canvas/NavigationHints";
 import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 
 /**
@@ -52,37 +53,40 @@ export function PageTabs() {
 
   return (
     <div className="page-tabs">
-      {pages.map((p) => {
-        const active = p.id === activePageId;
-        return editingId === p.id ? (
-          <input
-            key={p.id}
-            autoFocus
-            className="page-tabs__input"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={() => commit(p.id)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") commit(p.id);
-              if (e.key === "Escape") setEditingId(null);
-            }}
-          />
-        ) : (
-          <button
-            key={p.id}
-            className={`page-tabs__tab${active ? " is-active" : ""}`}
-            onClick={() => switchPage(p.id)}
-            onDoubleClick={() => startRename(p.id, p.name)}
-            onContextMenu={(e) => openMenu(e, p.id, p.name)}
-            title={p.name}
-          >
-            {p.name}
-          </button>
-        );
-      })}
-      <button className="page-tabs__add" onClick={addPage} title="Add page">
-        <Plus size={14} />
-      </button>
+      <div className="page-tabs__list">
+        {pages.map((p) => {
+          const active = p.id === activePageId;
+          return editingId === p.id ? (
+            <input
+              key={p.id}
+              autoFocus
+              className="page-tabs__input"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={() => commit(p.id)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") commit(p.id);
+                if (e.key === "Escape") setEditingId(null);
+              }}
+            />
+          ) : (
+            <button
+              key={p.id}
+              className={`page-tabs__tab${active ? " is-active" : ""}`}
+              onClick={() => switchPage(p.id)}
+              onDoubleClick={() => startRename(p.id, p.name)}
+              onContextMenu={(e) => openMenu(e, p.id, p.name)}
+              title={p.name}
+            >
+              {p.name}
+            </button>
+          );
+        })}
+        <button className="page-tabs__add" onClick={addPage} title="Add page">
+          <Plus size={14} />
+        </button>
+      </div>
+      <NavigationHints />
 
       {menu && (
         <ContextMenu
