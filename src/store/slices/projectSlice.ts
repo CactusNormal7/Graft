@@ -128,7 +128,6 @@ export interface ProjectSlice {
   compareSchemaWith: (
     other: DbConnection,
     otherLabel: string,
-    position?: { x: number; y: number },
   ) => Promise<string | null>;
 }
 
@@ -456,7 +455,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       }
     },
 
-    compareSchemaWith: async (other, otherLabel, position) => {
+    compareSchemaWith: async (other, otherLabel) => {
       const connection = activeConnection(get());
       if (!connection) {
         get().notify("info", "Link a database to this project first.");
@@ -480,7 +479,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
         return null;
       }
       get().notify("info", `The schema differs from ${otherLabel}: the differences are in a note.`);
-      return get().addNote(position, report);
+      return get().addNote(undefined, report);
     },
 
     saveProject: async () => {

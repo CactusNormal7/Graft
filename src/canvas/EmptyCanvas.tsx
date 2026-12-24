@@ -1,7 +1,5 @@
 import { FileCode2, FileInput, MousePointerClick, Network, Plus, Stethoscope } from "lucide-react";
-import { useOpenSchemaDump } from "../components/useOpenSchemaDump";
 import { useGraftStore } from "../store/useGraftStore";
-import { useCanvasNavigation } from "./useCanvasNavigation";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "./nodes/blockChrome";
 
 /** First-run hints shown on an empty page: new blocks, and ways to start
@@ -10,14 +8,7 @@ export function EmptyCanvas() {
   const addBlock = useGraftStore((s) => s.addBlock);
   const hasConnection = useGraftStore((s) => s.connection !== null);
   const hasTables = useGraftStore((s) => s.dbSchema.length > 0);
-  const { newNodePosition, showNodes } = useCanvasNavigation();
-  const openSchemaDump = useOpenSchemaDump();
   const actions = useGraftStore.getState;
-
-  const addDiagnostics = () => {
-    const zoneId = actions().addDiagnosticsZone(newNodePosition());
-    if (zoneId) showNodes([zoneId]);
-  };
 
   return (
     <div className="empty-canvas">
@@ -32,7 +23,7 @@ export function EmptyCanvas() {
         </p>
         <div className="empty-canvas__actions">
           {BLOCK_TYPES.slice(0, 3).map((blockType) => (
-            <button key={blockType} className="button" onClick={() => addBlock(blockType, newNodePosition())}>
+            <button key={blockType} className="button" onClick={() => addBlock(blockType)}>
               <Plus size={14} /> {BLOCK_TYPE_LABEL[blockType]}
             </button>
           ))}
@@ -46,12 +37,12 @@ export function EmptyCanvas() {
                   <button className="button button--ghost" onClick={() => actions().openSchemaDiagram()}>
                     <Network size={14} /> Schema diagram
                   </button>
-                  <button className="button button--ghost" onClick={openSchemaDump}>
+                  <button className="button button--ghost" onClick={() => actions().addSchemaDumpBlock()}>
                     <FileCode2 size={14} /> Schema as SQL
                   </button>
                 </>
               )}
-              <button className="button button--ghost" onClick={addDiagnostics}>
+              <button className="button button--ghost" onClick={() => actions().addDiagnosticsZone()}>
                 <Stethoscope size={14} /> Diagnostics
               </button>
               <button className="button button--ghost" onClick={() => void actions().importDataFile()}>

@@ -445,7 +445,7 @@ depuis l'explorateur (*Open definition*).
 Dans la palette, **Compare schema with …** compare le schéma de la base du
 projet avec celui d'une autre base du **même moteur** : une connexion
 enregistrée (PostgreSQL, MySQL) ou, pour SQLite, *Compare schema with a SQLite
-file…*. Les écarts sont écrits dans une **note** posée au centre de la vue :
+file…*. Les écarts sont écrits dans une **note** posée au milieu de la vue :
 tables présentes d'un seul côté, et par table les colonnes, index et triggers
 d'un seul côté, ou les colonnes dont le type ou le `NOT NULL` diffère (« integer
 there, numeric here »). Si les deux schémas sont identiques, un message le dit.
@@ -720,8 +720,11 @@ actif et **+** restent visibles.
   saisie, ou le bouton viseur de la barre du haut. Le bloc sélectionné revient
   au centre à une taille lisible ; sans sélection, c'est le dernier bloc
   utilisé, sinon le plus proche. Un bloc, une note ou une zone que tu viens
-  d'ajouter est sélectionné, donc c'est lui que `F` retrouve. Plusieurs blocs sélectionnés sont cadrés
-  ensemble.
+  d'ajouter est sélectionné, donc c'est lui que `F` retrouve. Plusieurs blocs
+  sélectionnés sont cadrés ensemble.
+- **Créer** : un bloc, une note, une zone, une table ou un import arrive au milieu
+  de la vue, ou juste sous les blocs qui s'y trouvent. La vue ne bouge que si le
+  nouvel élément n'est pas entièrement visible : elle le suit aussitôt.
 - **Aller à un autre bloc** : la palette (⌘K, toutes pages confondues), la liste
   *Blocks* de la sidebar, un clic sur la **minimap** ou ⌥↑ / ⌥↓. Le bloc est
   sélectionné et arrive toujours au centre.
@@ -757,7 +760,7 @@ plateforme.
 | Réglages du projet | ⌘, | Ctrl+, |
 | Palette de commandes | ⌘K | Ctrl+K |
 | Remplacer dans tous les blocs | ⇧⌘H | Shift+Ctrl+H |
-| Nouveau bloc requête (au centre) | ⇧⌘N | Shift+Ctrl+N |
+| Nouveau bloc requête (au milieu de la vue) | ⇧⌘N | Shift+Ctrl+N |
 | Zoom avant / arrière / ajuster | ⌘= / ⌘- / ⌘0 | Ctrl+= / Ctrl+- / Ctrl+0 |
 | Recentrer le bloc sélectionné (hors éditeur) | F | F |
 | Recentrer le bloc, même pendant la saisie | ⌘J | Ctrl+J |

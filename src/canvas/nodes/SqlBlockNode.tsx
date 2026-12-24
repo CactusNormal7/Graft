@@ -120,7 +120,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const actions = useGraftStore.getState;
   const snippets = useGraftStore((s) => s.snippets);
   const parameterNames = useMemo(() => queryParameterNames(expandSnippets(data.sql, snippets)), [data.sql, snippets]);
-  const { goToNode, showNodes } = useCanvasNavigation();
+  const { goToNode } = useCanvasNavigation();
   const activeTag = useGraftStore(activeBlockTag);
   const currentMigrationTarget = useGraftStore((s) => migrationTarget(connectionOfBlock(s, data)));
   const isFilteredOut = activeTag !== null && !data.tags?.includes(activeTag);
@@ -128,11 +128,6 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const tableJump = (tableName: string) => {
     const creatorId = findBlockCreatingTable(actions().nodes, tableName, id);
     return creatorId ? () => goToNode(creatorId) : null;
-  };
-
-  const openPlan = (isAnalyzed: boolean) => {
-    const planId = actions().explainBlock(id, isAnalyzed);
-    if (planId) showNodes([id, planId]);
   };
 
   const isMigration = data.blockType === "migration";
@@ -180,7 +175,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
       icon: <Gauge size={MENU_ICON_SIZE} />,
       hint: refusal ?? "Runs the query to show real row counts and timings beside the estimates",
       disabled: refusal !== null,
-      onClick: () => openPlan(true),
+      onClick: () => void actions().explainBlock(id, true),
     };
   }
 
@@ -237,7 +232,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
       label: "Explain plan",
       icon: <Network size={MENU_ICON_SIZE} />,
       hint: "Show how the database would run it, in a new block (nothing is executed)",
-      onClick: () => openPlan(false),
+      onClick: () => void actions().explainBlock(id),
     },
     ...(engine === "postgres" ? [explainAnalyzeAction()] : []),
     ...(isMigration ? [] : autoRefreshActions()),

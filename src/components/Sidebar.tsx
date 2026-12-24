@@ -46,7 +46,6 @@ import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 import { TABLE_STATEMENT_LABEL, type TableStatement } from "../domain/tableSql";
 import { rowEstimateLabel } from "../domain/tableHover";
 import { useCanvasNavigation } from "../canvas/useCanvasNavigation";
-import { useOpenSchemaDump } from "./useOpenSchemaDump";
 import { DatabaseSwitcher } from "./DatabaseSwitcher";
 import { createEnumSql } from "../domain/schemaDump";
 import {
@@ -97,23 +96,13 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
   const foreignKeyColumns = new Set(table.foreign_keys.map((key) => key.column));
   const isView = table.kind === "view";
   const Icon = table.materialized ? Camera : isView ? Eye : Table2;
-  const { newNodePosition, showNodes } = useCanvasNavigation();
 
   const { menuPosition, openMenu, closeMenu } = useRowMenu();
-
-  const drawOnCanvas = () => {
-    showNodes([useGraftStore.getState().addTableNode(table.name, newNodePosition())]);
-  };
-
-  const openStatement = (statement: TableStatement) => {
-    const blockId = useGraftStore.getState().addTableStatementBlock(table.name, statement);
-    if (blockId) showNodes([blockId]);
-  };
+  const drawOnCanvas = () => void useGraftStore.getState().addTableNode(table.name);
 
   /** Open a schema change as a migration block, for the user to review and run. */
   const openSchemaChange = (change: SchemaChange | null) => {
-    if (!change) return;
-    showNodes([useGraftStore.getState().openSqlBlock({ ...change, blockType: "migration" })]);
+    if (change) useGraftStore.getState().openSqlBlock({ ...change, blockType: "migration" });
   };
   const dialect = () => sqlDialectOf(useGraftStore.getState());
 
@@ -161,9 +150,7 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
             icon: <RefreshCw size={ICON_SIZE} />,
             hint: "Recomputes its stored rows; opens the REFRESH in a block to run",
             onClick: () =>
-              showNodes([
-                useGraftStore.getState().openSqlBlock({ ...refreshMaterializedViewSql(table), blockType: "script" }),
-              ]),
+              useGraftStore.getState().openSqlBlock({ ...refreshMaterializedViewSql(table), blockType: "script" }),
           },
         ]
       : []),
@@ -171,7 +158,7 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
     ...templates.map((statement) => ({
       label: `New ${TABLE_STATEMENT_LABEL[statement]} block`,
       icon: <FileCode2 size={ICON_SIZE} />,
-      onClick: () => openStatement(statement),
+      onClick: () => useGraftStore.getState().addTableStatementBlock(table.name, statement),
     })),
     { separator: true },
     {
@@ -486,7 +473,6 @@ export function Sidebar() {
   const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({});
   const [openSchemas, setOpenSchemas] = useState<Record<string, boolean>>({});
   const blocks = useMemo(() => nodes.filter(isSqlNode), [nodes]);
-  const openSchemaDump = useOpenSchemaDump();
   const activeTag = useGraftStore(activeBlockTag);
   const pageTags = useMemo(() => collectTags(blocks.map((block) => block.data)), [blocks]);
   const visibleBlocks = activeTag ? blocks.filter((block) => block.data.tags?.includes(activeTag)) : blocks;
@@ -558,7 +544,7 @@ export function Sidebar() {
                 className="icon-button icon-button--xs"
                 title="Open the whole schema as SQL in a new block"
                 disabled={dbSchema.length === 0}
-                onClick={openSchemaDump}
+                onClick={() => actions().addSchemaDumpBlock()}
               >
                 <FileCode2 size={12} />
               </button>

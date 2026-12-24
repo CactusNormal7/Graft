@@ -41,6 +41,8 @@ const NATURAL_ZOOM = 1;
 const FRAME_MARGIN = 0.1;
 /** A sliver of a block at the edge of the pane does not count as seen. */
 const VISIBLE_EDGE = 24;
+/** Space left between the edge of the pane and a block just brought back from it. */
+const NUDGE_MARGIN = 24;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -105,12 +107,41 @@ export function zoomStepFrom(zoom: number, direction: ZoomDirection): number {
   return clamp(direction === "in" ? zoom * ZOOM_STEP : zoom / ZOOM_STEP, MIN_ZOOM, MAX_ZOOM);
 }
 
-/** Whether enough of `area` is in the pane to be noticed. */
-export function isInView(area: Rectangle, viewport: Viewport, pane: PaneSize): boolean {
+/** Where the edges of `area` are drawn in the pane. */
+function drawnEdges(area: Rectangle, viewport: Viewport) {
   const left = area.x * viewport.zoom + viewport.x;
   const top = area.y * viewport.zoom + viewport.y;
-  const right = left + area.width * viewport.zoom;
-  const bottom = top + area.height * viewport.zoom;
+  return { left, top, right: left + area.width * viewport.zoom, bottom: top + area.height * viewport.zoom };
+}
+
+/** Whether no part of `area` is cut by the edge of the pane. */
+export function isWhollyInView(area: Rectangle, viewport: Viewport, pane: PaneSize): boolean {
+  const { left, top, right, bottom } = drawnEdges(area, viewport);
+  return left >= 0 && top >= 0 && right <= pane.width && bottom <= pane.height;
+}
+
+/** How far to move `start`–`end` for it to be inside a pane of this length. */
+function nudgeInto(start: number, end: number, paneLength: number): number {
+  if (start < NUDGE_MARGIN) return NUDGE_MARGIN - start;
+  return Math.min(0, paneLength - NUDGE_MARGIN - end);
+}
+
+/** The shortest move showing the whole of `area` at the same zoom; null when
+ *  it is too large for the pane. */
+export function viewportNudgedTo(area: Rectangle, viewport: Viewport, pane: PaneSize): Viewport | null {
+  const { left, top, right, bottom } = drawnEdges(area, viewport);
+  const fits = right - left <= pane.width - 2 * NUDGE_MARGIN && bottom - top <= pane.height - 2 * NUDGE_MARGIN;
+  if (!fits) return null;
+  return {
+    x: viewport.x + nudgeInto(left, right, pane.width),
+    y: viewport.y + nudgeInto(top, bottom, pane.height),
+    zoom: viewport.zoom,
+  };
+}
+
+/** Whether enough of `area` is in the pane to be noticed. */
+export function isInView(area: Rectangle, viewport: Viewport, pane: PaneSize): boolean {
+  const { left, top, right, bottom } = drawnEdges(area, viewport);
   return (
     right > VISIBLE_EDGE && bottom > VISIBLE_EDGE && left < pane.width - VISIBLE_EDGE && top < pane.height - VISIBLE_EDGE
   );

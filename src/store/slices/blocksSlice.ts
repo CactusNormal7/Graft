@@ -9,6 +9,7 @@ import { formatSqlText } from "../../domain/formatSql";
 import type { ParameterValue } from "../../domain/queryParameters";
 import { TABLE_STATEMENT_LABEL, tableStatementSql, type TableStatement } from "../../domain/tableSql";
 import { schemaDumpSql } from "../../domain/schemaDump";
+import { newNodePosition, revealWhenDone } from "../../canvas/canvasView";
 import { replaceInEditor } from "../../components/editorRegistry";
 import { TABLE_NODE_WIDTH, estimatedTableHeight } from "../../domain/schemaDiagram";
 import { diagnosticQueries } from "../../domain/diagnostics";
@@ -68,7 +69,8 @@ export interface BlocksSlice {
   focusedBlockId: string | null;
 
   onNodesChange: (changes: NodeChange<AnyNode>[]) => void;
-  /** Add a SQL block at `position` (or the next free grid spot); returns its id. */
+  /** Every node added below lands at `position`, or in the middle of the
+   *  view, and is selected and on screen right away. Returns its id. */
   addBlock: (blockType: BlockType, position?: Position) => string;
   /** Add a block with prepared SQL (generated scripts, snippets…); returns its id. */
   /** A new block, on the explored database unless `fields` names one (`databaseId`, undefined: the main one). */
@@ -142,11 +144,10 @@ export interface BlocksSlice {
   addGroup: (position?: Position) => void;
   /** A zone of ready-made health checks for the project's engine (running
    *  queries, locks, sizes, unused indexes…), not run; returns its id. */
-  addDiagnosticsZone: (position?: Position) => string | null;
-  /** Draw a table of the database on the page (once: an existing one is returned). */
-  addTableNode: (table: string, position?: Position) => string;
-  /** A free-text note on the canvas, to explain the blocks around it. */
-  /** A note at `position`; with `text`, sized to show it. Returns its id. */
+  addDiagnosticsZone: () => string | null;
+  /** Draw a table of the database on the page (once: an existing one is shown). */
+  addTableNode: (table: string) => string;
+  /** A free-text note, to explain the blocks around it; with `text`, sized to show it. */
   addNote: (position?: Position, text?: string) => string;
   updateNoteText: (id: string, text: string) => void;
   renameGroup: (id: string, title: string) => void;
@@ -168,6 +169,8 @@ const TABLE_STATEMENT_BLOCK_TYPE: Record<TableStatement, BlockType> = {
 const DUPLICATE_OFFSET = 40;
 /** Shift of each successive paste, so copies never hide one another. */
 const PASTE_OFFSET = 40;
+/** Shift of a zone from one it would hide. */
+const ZONE_CASCADE_OFFSET = 40;
 /** Vertical space between the blocks a split stacks under the original. */
 const SPLIT_BLOCK_GAP = 60;
 /** Space between a block and one opened beside it (a plan, a rollback). */
@@ -239,11 +242,21 @@ function releaseChildren(nodes: AnyNode[], group: AnyNode): AnyNode[] {
 }
 
 export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
-  /** Where a new node of `size` goes: `position`, or the next grid spot,
+  /** The middle of the view; the next grid spot when no canvas is shown. */
+  const defaultPosition = (size: Size): Position => newNodePosition(size) ?? gridPosition(get().nodes.length);
+
+  /** Where a new node of `size` goes: `position`, or the middle of the view,
    *  moved down past any node it would cover. */
-  const placeNewNode = (position: Position | undefined, size: Size) => {
-    const nodes = get().nodes;
-    return findClearSpot(position ?? gridPosition(nodes.length), size, nodes);
+  const placeNewNode = (position: Position | undefined, size: Size) =>
+    findClearSpot(position ?? defaultPosition(size), size, get().nodes);
+
+  /** A zone may surround blocks, but not sit exactly on another zone. */
+  const placeNewZone = (position: Position): Position => {
+    const isTaken = get().nodes.some(
+      (node) => isGroupNode(node) && node.position.x === position.x && node.position.y === position.y,
+    );
+    if (!isTaken) return position;
+    return placeNewZone({ x: position.x + ZONE_CASCADE_OFFSET, y: position.y + ZONE_CASCADE_OFFSET });
   };
 
   /** A new zone sized to hold `blockFields` as blocks in a grid, and those blocks. */
@@ -251,14 +264,13 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
     title: string,
     blockFields: Pick<SqlBlockData, "title" | "blockType" | "sql">[],
     columns: number,
-    position?: Position,
   ) => {
     const size = zoneGridSize(blockFields.length, columns);
     const groupCount = get().nodes.filter(isGroupNode).length;
     const zone: GroupNode = {
       id: createId("group"),
       type: "group",
-      position: placeNewNode(position, size),
+      position: placeNewNode(undefined, size),
       width: size.width,
       height: size.height,
       data: {
@@ -279,9 +291,11 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
   const onActiveDatabase = (fields: NewBlockFields): NewBlockFields =>
     "databaseId" in fields ? fields : { ...fields, databaseId: get().activeDatabaseId ?? undefined };
 
-  /** What was just added is what the next command (recentre, delete) acts on. */
+  /** What was just added is on screen, and is what the next command
+   *  (recentre, delete) acts on. */
   const addSelected = (node: AnyNode, contents: AnyNode[] = []) => {
     set({ nodes: selectOnly(sortGroupsFirst([...get().nodes, node, ...contents]), node.id) });
+    revealWhenDone([node.id]);
     return node.id;
   };
 
@@ -496,6 +510,8 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       );
       get().resizeNode(planId, PLAN_BLOCK_SIZE.width, PLAN_BLOCK_SIZE.height);
       if (canDrawPlan(dialect)) get().setResultView(planId, "plan");
+      // The plan is read next to its query.
+      revealWhenDone([id]);
       void get().runBlock(planId);
       return planId;
     },
@@ -536,6 +552,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         nodes: [...patchNodeData(get().nodes, id, { sql: firstStatement }), ...newBlocks],
         edges: [...edges, ...chainLinks],
       });
+      revealWhenDone(chain);
     },
 
     openMigrationZone: (title, migrations) => {
@@ -693,6 +710,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         nodes: sortGroupsFirst([...deselected, ...pasted.nodes]),
         edges: [...get().edges, ...pasted.edges],
       });
+      revealWhenDone(pasted.nodes.map((node) => node.id));
     },
 
     selectOnlyBlock: (id) => {
@@ -709,7 +727,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const group: GroupNode = {
         id: createId("group"),
         type: "group",
-        position: position ?? { x: 60 + groupCount * 40, y: 60 + groupCount * 40 },
+        position: placeNewZone(position ?? defaultPosition(GROUP_SIZE)),
         width: GROUP_SIZE.width,
         height: GROUP_SIZE.height,
         data: {
@@ -722,7 +740,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       addSelected(group);
     },
 
-    addDiagnosticsZone: (position) => {
+    addDiagnosticsZone: () => {
       const engine = activeConnection(get())?.engine;
       if (!engine) {
         get().notify("info", "Connect the project to a database first.");
@@ -730,19 +748,23 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       }
       const queries = diagnosticQueries(engine).map((query) => ({ ...query, blockType: "query" as const }));
       const title = `Diagnostics · ${ENGINE_LABEL[engine]}`;
-      const { zone, blocks } = createZoneOfBlocks(title, queries, DIAGNOSTICS_COLUMNS, position);
+      const { zone, blocks } = createZoneOfBlocks(title, queries, DIAGNOSTICS_COLUMNS);
       return addSelected(zone, blocks);
     },
 
-    addTableNode: (table, position) => {
+    addTableNode: (table) => {
       const existing = get().nodes.find((node) => isTableNode(node) && node.data.table === table);
-      if (existing) return existing.id;
+      if (existing) {
+        get().selectOnlyBlock(existing.id);
+        revealWhenDone([existing.id]);
+        return existing.id;
+      }
       const tableInfo = get().dbSchema.find((candidate) => candidate.name === table);
       const tableHeight = tableInfo ? estimatedTableHeight(tableInfo) : BLOCK_SIZE.height;
       const tableNode: TableNode = {
         id: createId("table"),
         type: "table",
-        position: placeNewNode(position, { width: TABLE_NODE_WIDTH, height: tableHeight }),
+        position: placeNewNode(undefined, { width: TABLE_NODE_WIDTH, height: tableHeight }),
         width: TABLE_NODE_WIDTH,
         data: { table, width: TABLE_NODE_WIDTH },
       };

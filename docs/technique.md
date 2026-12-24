@@ -382,6 +382,7 @@ Graft/
 │   └── canvas/
 │       ├── GraftCanvas.tsx   # <ReactFlow> : nœuds, liens, menus contextuels, suppression clavier, drag→zone
 │       ├── useCanvasNavigation.ts # tous les déplacements par commande : aller à un nœud, recentrer, cadrer, zoomer
+│       ├── canvasView.ts     # le canvas affiché, vu du store : où créer un nœud, montrer ce qui vient d'être créé
 │       ├── canvasFlight.ts   # l'animation de vue en cours et sa destination, partagées par toutes les commandes
 │       ├── usePageViewport.ts # position et zoom propres à chaque page (session)
 │       ├── useWheelRouting.ts # molette : le canvas, ou le contenu du bloc sélectionné, décidé une fois par geste
@@ -1223,10 +1224,10 @@ l'autre base par `introspect_schema` (même moteur exigé ; le mot de passe d'un
 connexion enregistrée vient du trousseau via son `credentialId`), puis
 `compareSchemas(ici, là-bas, libellé)` réutilise `diffSchemas` (là-bas = avant,
 ici = après) et rédige un rapport texte. Avec des écarts, il est posé dans une
-note (`addNote(position, texte)`, taille estimée par `noteSizeForText`, plafonnée
+note (`addNote(undefined, texte)`, taille estimée par `noteSizeForText`, plafonnée
 à 520 px) ; sinon un toast. Entrées de palette : une par connexion enregistrée
 comparable (`comparableSavedConnections` : même moteur, autre cible), plus
-*Compare schema with a SQLite file…* sur SQLite (`useCompareSchema`).
+*Compare schema with a SQLite file…* sur SQLite (`compareWithSqliteFile`).
 
 **Schéma en SQL (`schemaDump.ts`)** — `addSchemaDumpBlock()` ouvre un bloc
 `script` (non exécuté) avec tout le schéma : les types énumérés PostgreSQL
@@ -1343,9 +1344,19 @@ vient d'apparaître. `goToNode` sélectionne et centre ; le zoom courant est gar
 s'il est lisible (0,75 au moins) et que le bloc tient à l'écran, sinon il
 revient entre 0,5 et 1. Durée : 250 ms (150 ms pour un pas de zoom), 0 avec
 `prefers-reduced-motion`.
-- `newNodePosition` donne la place d'un nœud créé par une commande : le milieu
-  du **canvas**, pas de la fenêtre. Le store sélectionne ce qu'il vient
-  d'ajouter (`addSelected`), pour que `F` le retrouve.
+- **Création d'un nœud** : l'interface appelle l'action du store sans position ;
+  la suite ne dépend pas du bouton, du menu ou de la palette. Le store demande à
+  `canvasView` (que `GraftCanvas` renseigne) le milieu de la vue, descend jusqu'à
+  la première place libre (`placeNewNode`), sélectionne le nœud (`addSelected`)
+  et le signale avec `revealWhenDone`. Une position explicite ne sert qu'à ce qui
+  est créé sous le pointeur ou à côté d'un bloc. Une nouvelle action qui ajoute
+  des nœuds sans `addSelected` doit appeler `revealWhenDone`.
+- `revealNodes` ne bouge la vue que si ce qui vient d'être créé n'est pas
+  entièrement visible : coupé par le bord, il est poussé dans le cadre au même
+  zoom (`viewportNudgedTo`) ; ailleurs, il est centré. `revealWhenDone` regroupe
+  tout ce qu'une commande crée (plan et requête, blocs découpés) en un seul
+  déplacement, une fois les tailles définitives. Le bloc résultat qu'une
+  exécution ouvre n'est pas suivi : *Run all* ferait courir la vue.
 - `canvasFlight` retient la **destination** de l'animation en cours : cinq clics
   rapides sur *Zoom in* font cinq pas, et une page quittée en plein déplacement
   est mémorisée là où elle allait.

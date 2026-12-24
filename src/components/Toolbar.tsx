@@ -21,7 +21,6 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useGraftStore } from "../store/useGraftStore";
-import { GROUP_SIZE, NOTE_SIZE } from "../store/canvasModel";
 import { ENGINE_LABEL, describeConnection, isServerConnection } from "../domain/connections";
 import { BLOCK_TYPES, BLOCK_TYPE_LABEL } from "../canvas/nodes/blockChrome";
 import { useCanvasNavigation } from "../canvas/useCanvasNavigation";
@@ -66,7 +65,7 @@ export function Toolbar() {
   const showDependencyLinks = useGraftStore((s) => s.showDependencyLinks);
   const actions = useGraftStore.getState;
 
-  const { fitPage, newNodePosition, recentre, showNodes, zoomIn, zoomOut } = useCanvasNavigation();
+  const { fitPage, recentre, zoomIn, zoomOut } = useCanvasNavigation();
   const isCanvasEmpty = useGraftStore((s) => s.nodes.length === 0);
   const zoom = useStore((s) => s.transform[2]);
   const [blockMenu, setBlockMenu] = useState<{ x: number; y: number } | null>(null);
@@ -75,17 +74,14 @@ export function Toolbar() {
     ...BLOCK_TYPES.map((blockType) => ({
       label: BLOCK_TYPE_LABEL[blockType],
       icon: <span className={`type-dot type-dot--${blockType}`} />,
-      onClick: () => void actions().addBlock(blockType, newNodePosition()),
+      onClick: () => void actions().addBlock(blockType),
     })),
     { separator: true },
     {
       label: "Diagnostics zone",
       icon: <Stethoscope size={ICON_SIZE} />,
       hint: "Running queries, locks, sizes, unused indexes: ready-made checks for this engine",
-      onClick: () => {
-        const zoneId = actions().addDiagnosticsZone(newNodePosition());
-        if (zoneId) showNodes([zoneId]);
-      },
+      onClick: () => void actions().addDiagnosticsZone(),
     },
   ];
 
@@ -116,10 +112,10 @@ export function Toolbar() {
         >
           <Plus size={ICON_SIZE} /> Block <ChevronDown size={13} />
         </button>
-        <button className="button" title="Add a coloured zone to group blocks" onClick={() => actions().addGroup(newNodePosition(GROUP_SIZE))}>
+        <button className="button" title="Add a coloured zone to group blocks" onClick={() => actions().addGroup()}>
           <Boxes size={ICON_SIZE} /> <span className="toolbar__label">Zone</span>
         </button>
-        <button className="button" title="Add a note to explain the blocks around it" onClick={() => actions().addNote(newNodePosition(NOTE_SIZE))}>
+        <button className="button" title="Add a note to explain the blocks around it" onClick={() => actions().addNote()}>
           <StickyNote size={ICON_SIZE} /> <span className="toolbar__label">Note</span>
         </button>
         {isRunningBatch ? (

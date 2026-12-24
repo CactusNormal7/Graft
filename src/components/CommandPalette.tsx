@@ -1,7 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { useOpenSchemaDump } from "./useOpenSchemaDump";
 import { useCanvasNavigation } from "../canvas/useCanvasNavigation";
-import { useCompareSchema } from "./useCompareSchema";
+import { compareWithSqliteFile } from "./compareWithSqliteFile";
 import { comparableSavedConnections, savedConnectionLabel } from "../store/savedConnections";
 import {
   AlignStartVertical,
@@ -83,9 +82,7 @@ function usePaletteEntries(): PaletteEntry[] {
   const canUndoCanvas = useGraftStore((s) => s.canUndoCanvas);
   const canRedoCanvas = useGraftStore((s) => s.canRedoCanvas);
   const isAutoSaveEnabled = useGraftStore((s) => s.isAutoSaveEnabled);
-  const { goToNode, showNodes } = useCanvasNavigation();
-  const openSchemaDump = useOpenSchemaDump();
-  const { compareWith, compareWithSqliteFile } = useCompareSchema();
+  const { goToNode } = useCanvasNavigation();
   const connection = useGraftStore(activeConnection);
   const addedDatabases = useGraftStore((s) => s.addedDatabases);
   const mainConnection = useGraftStore((s) => s.connection);
@@ -112,10 +109,7 @@ function usePaletteEntries(): PaletteEntry[] {
         label: "New diagnostics zone",
         detail: "running queries, locks, sizes, unused indexes",
         icon: <Stethoscope size={ICON_SIZE} />,
-        run: () => {
-          const zoneId = actions().addDiagnosticsZone();
-          if (zoneId) showNodes([zoneId]);
-        },
+        run: () => void actions().addDiagnosticsZone(),
       },
       {
         id: "schema-diagram",
@@ -131,7 +125,7 @@ function usePaletteEntries(): PaletteEntry[] {
         label: "Open schema as SQL",
         detail: "every table and view, rebuilt in one script block",
         icon: <FileCode2 size={ICON_SIZE} />,
-        run: openSchemaDump,
+        run: () => void actions().addSchemaDumpBlock(),
       },
       ...comparableSavedConnections(savedConnections, connection).map((saved) => ({
         id: `compare-schema-${saved.id}`,
@@ -139,7 +133,7 @@ function usePaletteEntries(): PaletteEntry[] {
         label: `Compare schema with ${savedConnectionLabel(saved)}`,
         detail: "differences listed in a note",
         icon: <GitCompare size={ICON_SIZE} />,
-        run: () => void compareWith(saved.connection, savedConnectionLabel(saved)),
+        run: () => void actions().compareSchemaWith(saved.connection, savedConnectionLabel(saved)),
       })),
       ...(connection?.engine === "sqlite"
         ? [
@@ -392,7 +386,7 @@ function usePaletteEntries(): PaletteEntry[] {
     }));
 
     return [...transactionCommands, ...historyCommands, ...databaseCommands, ...arrangementCommands, ...commands, ...blocks, ...notes, ...favorites];
-  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, canUndoCanvas, canRedoCanvas, isAutoSaveEnabled, goToNode, showNodes, openSchemaDump, compareWith, compareWithSqliteFile, connection, mainConnection, addedDatabases, activeDatabaseId, savedConnections, actions]);
+  }, [nodes, pages, activePageId, snippets, focusedBlockId, isInTransaction, canUndoCanvas, canRedoCanvas, isAutoSaveEnabled, goToNode, connection, mainConnection, addedDatabases, activeDatabaseId, savedConnections, actions]);
 }
 
 /** ⌘K / Ctrl+K: run a command, jump to a block, or use a favorite. */

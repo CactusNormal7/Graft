@@ -6,8 +6,10 @@ import {
   boundsOf,
   centreOf,
   isInView,
+  isWhollyInView,
   nearestToPaneCentre,
   viewportFitting,
+  viewportNudgedTo,
   viewportReading,
   zoomStepFrom,
   zoomedAround,
@@ -44,6 +46,27 @@ describe("viewportReading", () => {
   it("shrinks a large block to fit, but never past half its size", () => {
     expect(viewportReading({ ...BLOCK, height: 800 }, PANE, 1).zoom).toBeCloseTo(0.7);
     expect(viewportReading({ ...BLOCK, height: 5000 }, PANE, 1).zoom).toBe(0.5);
+  });
+});
+
+describe("viewportNudgedTo", () => {
+  const AT_ORIGIN: Viewport = { x: 0, y: 0, zoom: 1 };
+
+  it("pushes a block cut by the edge just inside, on that side only", () => {
+    const block = { x: 800, y: 100, width: 520, height: 300 };
+    expect(isWhollyInView(block, AT_ORIGIN, PANE)).toBe(false);
+    const viewport = viewportNudgedTo(block, AT_ORIGIN, PANE)!;
+    expect(isWhollyInView(block, viewport, PANE)).toBe(true);
+    expect(viewport).toEqual({ x: 1000 - 24 - 1320, y: 0, zoom: 1 });
+  });
+
+  it("brings back what is cut on the top left", () => {
+    const viewport = viewportNudgedTo({ x: -50, y: -10, width: 100, height: 100 }, AT_ORIGIN, PANE);
+    expect(viewport).toEqual({ x: 74, y: 34, zoom: 1 });
+  });
+
+  it("gives up on what is larger than the pane", () => {
+    expect(viewportNudgedTo({ x: 0, y: 0, width: 990, height: 300 }, AT_ORIGIN, PANE)).toBeNull();
   });
 });
 

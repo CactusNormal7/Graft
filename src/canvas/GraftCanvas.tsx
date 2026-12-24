@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -44,6 +44,7 @@ import { shortcutLabel } from "../components/shortcuts";
 import { ARRANGEMENT_LABEL, type Arrangement } from "../domain/nodeArrangement";
 import { useBlockKeyboardNavigation } from "./useBlockKeyboardNavigation";
 import { useCanvasEditShortcuts } from "./useCanvasEditShortcuts";
+import { registerCanvasView } from "./canvasView";
 import { useCanvasNavigation } from "./useCanvasNavigation";
 import { useHandTool } from "./useHandTool";
 import { usePageViewport } from "./usePageViewport";
@@ -87,7 +88,7 @@ export function GraftCanvas() {
   const showDependencyLinks = useGraftStore((s) => s.showDependencyLinks);
   const actions = useGraftStore.getState;
   const { getIntersectingNodes, getInternalNode, screenToFlowPosition } = useReactFlow();
-  const { centreOnPoint, fitPage, goToNode } = useCanvasNavigation();
+  const { centreOnPoint, fitPage, goToNode, newNodePosition, revealNodes } = useCanvasNavigation();
   const canvasRef = useRef<HTMLDivElement>(null);
   const isHandActive = useHandTool(canvasRef);
   useBlockKeyboardNavigation();
@@ -95,6 +96,7 @@ export function GraftCanvas() {
   usePageViewport();
   usePinchGesture(canvasRef);
   useWheelRouting(canvasRef);
+  useEffect(() => registerCanvasView({ newNodePosition, revealNodes }), [newNodePosition, revealNodes]);
 
   const dependencyLinks = useDependencyLinks(storedLinks, showDependencyLinks);
   const foreignKeyLinks = useForeignKeyLinks();

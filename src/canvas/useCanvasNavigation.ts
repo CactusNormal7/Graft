@@ -5,9 +5,11 @@ import {
   boundsOf,
   canvasPointAtPaneCentre,
   isInView,
+  isWhollyInView,
   nearestToPaneCentre,
   viewportCentredOn,
   viewportFitting,
+  viewportNudgedTo,
   viewportReading,
   zoomStepFrom,
   zoomedAround,
@@ -15,7 +17,7 @@ import {
   type Viewport,
   type ZoomDirection,
 } from "../domain/canvasViewport";
-import { BLOCK_SIZE, isGroupNode, nodeArea, type AnyNode, type Size } from "../store/canvasModel";
+import { isGroupNode, nodeArea, type AnyNode, type Size } from "../store/canvasModel";
 import { useGraftStore } from "../store/useGraftStore";
 import { endFlight, flightDestination, startFlight } from "./canvasFlight";
 
@@ -39,7 +41,7 @@ function nodesToCentre(nodes: AnyNode[], focusedBlockId: string | null): AnyNode
 
 /**
  * Every move of the canvas made by a command rather than by a gesture. All of
- * them centre what they show, and last the same time.
+ * them last the same time, and centre what they show, except `revealNodes`.
  */
 export function useCanvasNavigation() {
   const { setViewport, getViewport } = useReactFlow();
@@ -77,7 +79,7 @@ export function useCanvasNavigation() {
       flyTo(viewport, MOVE_DURATION_MS);
     };
 
-    const showNodes = (ids: string[]) => showArea(state().nodes.filter((node) => ids.includes(node.id)));
+    const nodesOf = (ids: string[]) => state().nodes.filter((node) => ids.includes(node.id));
 
     const stepZoom = (direction: ZoomDirection) => {
       const { width, height } = paneSize();
@@ -89,12 +91,22 @@ export function useCanvasNavigation() {
     return {
       currentViewport,
       jumpTo,
-      showNodes,
 
-      /** Where to put a new node so that it lands in the middle of the view. */
-      newNodePosition: (size: Size = BLOCK_SIZE): Point => {
+      newNodePosition: (size: Size): Point => {
         const centre = canvasPointAtPaneCentre(currentViewport(), paneSize());
         return { x: centre.x - size.width / 2, y: centre.y - size.height / 2 };
+      },
+
+      /** A block the edge of the pane cuts is only pushed inside, to keep the
+       *  surroundings in place; one that is elsewhere is brought to the centre. */
+      revealNodes: (ids: string[]) => {
+        const nodes = nodesOf(ids);
+        const bounds = boundsOf(nodes.map(areaOf));
+        const viewport = currentViewport();
+        if (!bounds || isWhollyInView(bounds, viewport, paneSize())) return;
+        const nudged = isInView(bounds, viewport, paneSize()) && viewportNudgedTo(bounds, viewport, paneSize());
+        if (nudged) flyTo(nudged, MOVE_DURATION_MS);
+        else showArea(nodes);
       },
 
       showIfOutOfView: (id: string) => {
@@ -123,7 +135,7 @@ export function useCanvasNavigation() {
         // Leave the editor or button the jump came from: keys now act on the target.
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         state().selectOnlyBlock(nodeId);
-        showNodes([nodeId]);
+        showArea(nodesOf([nodeId]));
       },
 
       recentre: () => {
