@@ -13,6 +13,11 @@ export function rememberProjectFileContents(contents: string) {
   knownContents = contents;
 }
 
+/** The file as Graft last read or wrote it: the common base of a merge. */
+export function knownProjectFileContents(): string | null {
+  return knownContents;
+}
+
 export function forgetProjectFileContents() {
   knownContents = null;
 }

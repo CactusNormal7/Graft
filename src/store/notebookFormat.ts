@@ -101,7 +101,7 @@ function defaultSizeFor(kind: AnyNode["type"]): { width: number; height: number 
   return BLOCK_SIZE;
 }
 
-function deserializeNodes(rawNodes: NotebookNode[] | undefined): AnyNode[] {
+export function deserializeNodes(rawNodes: NotebookNode[] | undefined): AnyNode[] {
   return sortGroupsFirst(
     (rawNodes ?? []).map((raw) => {
       const kind = raw.type ?? "sqlBlock";

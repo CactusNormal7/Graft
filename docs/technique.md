@@ -393,9 +393,15 @@ Graft/
     └── src/
         ├── main.rs           # appelle graft_lib::run()
         ├── bin/graft-mcp.rs  # serveur MCP pour Claude (stdio) : graft_lib::mcp::serve_stdio(projets)
+        ├── bridge.rs         # pont en direct app ↔ graft-mcp (127.0.0.1 + jeton, bridge.json)
         ├── mcp/
-        │   ├── mod.rs        # tools MCP en lecture seule (projets, schéma, blocs, run_query)
-        │   └── project.rs    # lecture des .graft (toutes versions) côté Rust + tests
+        │   ├── mod.rs        # tools MCP (projets, schéma, blocs, requêtes en lecture seule, édition de blocs)
+        │   ├── project.rs    # lecture des .graft (toutes versions) côté Rust + tests
+        │   ├── blocks.rs     # create_block / update_block sur le JSON du .graft
+        │   ├── prompts.rs    # prompts MCP (migration, plan, documentation)
+        │   ├── resources.rs  # resources MCP (schéma, SQL des blocs)
+        │   ├── sql_text.rs   # favoris {{nom}}, paramètres :nom, EXPLAIN
+        │   └── inserts.rs    # génération d'INSERT (portage de orm.ts)
         ├── lib.rs            # Builder Tauri, commandes, garde fermeture/quit si non sauvegardé
         ├── db/
         │   ├── mod.rs        # ConnectionConfig, commandes execute_sql / execute_parameterized_sql / introspect_schema / test_connection, run_read_only (MCP) + tests
@@ -604,7 +610,16 @@ oui.
   fenêtre (`useProjectFileWatch`, monté dans l'espace projet) et au début de
   `saveProject` (qui n'écrit pas si le projet vient d'être rechargé). Comparer
   le contenu plutôt qu'une date évite toute fausse alerte après nos propres
-  écritures. C'est l'étape (a) de la synchronisation prévue avec un serveur MCP.
+  écritures. Aussi déclenché par l'événement Tauri `bridge-project-changed`
+  du pont en direct (§ Intégration Claude).
+- **Blocs écrits par Claude, fusionnés sans question**
+  (`src/domain/externalMerge.ts`) : avant de proposer de recharger,
+  `checkProjectFileOnDisk` tente une fusion à trois versions (dernier texte
+  connu, disque, canvas). Elle n'accepte que des blocs SQL ajoutés et des
+  changements de SQL / titre / type d'un bloc que l'utilisateur n'a pas touché ;
+  toute autre différence (suppression, conflit, autre champ) rend `null` et on
+  retombe sur la question *Reload*. Les modifications non sauvegardées du
+  canvas sont gardées.
 
 ### Projets récents
 Liste persistée dans **`localStorage`** (`graft.recentProjects`, max 12) :
@@ -1599,6 +1614,19 @@ peut écrire des blocs, jamais les exécuter.**
   `START TRANSACTION READ ONLY`, l'instruction, `ROLLBACK`. Testé sur les trois
   moteurs (INSERT, DELETE, CREATE TABLE, `COMMIT; DELETE` refusés).
 - Mots de passe lus dans le trousseau, comme l'app ; jamais dans une réponse.
+- `.graft` réécrit avec ses clés dans l'ordre d'origine (`serde_json` avec
+  `preserve_order`) et des positions entières : un diff Git ne montre que ce
+  que Claude a changé.
+- **Pont en direct** (`src-tauri/src/bridge.rs`) : tant que l'app tourne, elle
+  écoute sur `127.0.0.1` (port au hasard) et écrit
+  `<données utilisateur>/Graft/bridge.json` `{ port, token }` (jeton aléatoire
+  de 32 octets via `getrandom`, fichier en `0600` sur Unix, supprimé à la
+  sortie s'il est toujours le sien). Après chaque écriture, `graft-mcp` envoie
+  une ligne JSON `{ token, project }` ; l'app répond `ok` et émet
+  `bridge-project-changed`, puis relit elle-même son fichier ouvert (fusion
+  ci-dessus). Seul « ce fichier a changé » passe par le socket ; jeton
+  comparé en temps constant, message limité à 64 Ko, 500 ms au plus. App
+  fermée : rien n'écoute, l'écriture du fichier suffit.
 
 **Deux formes, à phaser :**
 
@@ -1634,9 +1662,10 @@ pendant que l'app l'affiche, les deux versions divergent (aujourd'hui la
 sauvegarde de l'app écraserait les changements de Claude). Étapes :
 (a) l'app **surveille** le fichier ouvert et propose de recharger (fait :
 voir *Changement du fichier hors de Graft*) ;
-(b) plus tard, un **pont local** (socket localhost authentifié par jeton, exposé
+(b) un **pont local** (socket localhost authentifié par jeton, exposé
 par l'app Tauri) auquel le serveur MCP parle quand l'app est ouverte, pour que
-les blocs créés par Claude apparaissent **en direct** sur le canvas.
+les blocs créés par Claude apparaissent **en direct** sur le canvas (fait :
+voir *Pont en direct* ci-dessus).
 
 **Garde-fous (non négociables pour une audience DBA) :**
 - `run_query` **en lecture seule par défaut** (connexion SQLite ouverte en
@@ -1651,9 +1680,9 @@ les blocs créés par Claude apparaissent **en direct** sur le canvas.
   secrets vivent dans le trousseau de l'OS.
 
 **Phasage :** serveur MCP stdio en lecture seule, trois moteurs (fait) →
-surveillance de fichier dans l'app (faite) → édition de blocs → écritures
-opt-in → binaire livré en sidecar + « Installer dans Claude Desktop » → pont
-live → connecteur distant si une brique cloud voit le jour.
+surveillance de fichier dans l'app (faite) → édition de blocs (faite) → pont
+live (fait) → binaire livré en sidecar + « Installer dans Claude Desktop » →
+écritures opt-in → connecteur distant si une brique cloud voit le jour.
 
 > Distinct de l'autre direction possible — **Claude dans Graft** (panneau
 > assistant appelant l'API Claude depuis l'app) — qui peut venir en complément

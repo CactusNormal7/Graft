@@ -206,7 +206,10 @@ mod tests {
             "SELECT :id, :name, x::int, ':skip', \"a:b\", $$ :body $$ -- :comment\nWHERE y = :id";
         assert_eq!(parameter_names(sql), ["id", "name"]);
         assert!(parameter_names("SET @x := 1").is_empty());
-        assert_eq!(parameter_names("SELECT 'été', \"crème\" FROM t WHERE c = :città"), ["citt"]);
+        assert_eq!(
+            parameter_names("SELECT 'été', \"crème\" FROM t WHERE c = :città"),
+            ["citt"]
+        );
     }
 
     #[test]

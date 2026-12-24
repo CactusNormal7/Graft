@@ -183,9 +183,18 @@ fn position_below(nodes: &[Value]) -> Value {
         bottom = bottom.max(y + height);
     }
     if bottom == f64::NEG_INFINITY {
-        return json!({ "x": 0.0, "y": 0.0 });
+        return json!({ "x": 0, "y": 0 });
     }
-    json!({ "x": left, "y": bottom + PLACEMENT_GAP })
+    json!({ "x": json_number(left), "y": json_number(bottom + PLACEMENT_GAP) })
+}
+
+/// A whole number written without `.0`, as the app writes positions.
+fn json_number(value: f64) -> Value {
+    if value.fract() == 0.0 && value.abs() < i64::MAX as f64 {
+        Value::from(value as i64)
+    } else {
+        Value::from(value)
+    }
 }
 
 /// Unique enough within a file: the app's own ids are `block-<time>-<n>`.
@@ -232,7 +241,7 @@ mod tests {
         assert_eq!(placed.page, "Audit");
         let node = &file["pages"][0]["nodes"][2];
         assert_eq!(node["id"], placed.id.as_str());
-        assert_eq!(node["position"], json!({ "x": 100.0, "y": 940.0 }));
+        assert_eq!(node["position"], json!({ "x": 100, "y": 940 }));
         assert_eq!(node["data"]["blockType"], "migration");
         assert_eq!(node["data"]["title"], DEFAULT_TITLE);
         assert_eq!(node["data"]["databaseId"], "database-1");
@@ -244,7 +253,7 @@ mod tests {
         create_block(&mut file, new_block(Some("empty"))).unwrap();
         assert_eq!(
             file["pages"][1]["nodes"][0]["position"],
-            json!({ "x": 0.0, "y": 0.0 })
+            json!({ "x": 0, "y": 0 })
         );
     }
 

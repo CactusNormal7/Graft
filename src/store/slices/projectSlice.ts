@@ -19,9 +19,9 @@ import {
 import { confirmDialog, pickProjectFile, pickSqliteFile } from "../../native";
 import type { DbSchema, EnumInfo, NotebookFile, RecentProject, RoutineInfo, SequenceInfo } from "../../types";
 import type { GraftState, SliceCreator } from "../graftState";
-import { createId, type Page } from "../canvasModel";
-import { deserializeProject, serializeProject } from "../notebookFormat";
-import { activeConnection, snapshotProject } from "../projectSnapshot";
+import { createId, sortGroupsFirst, type Page } from "../canvasModel";
+import { deserializeNodes, deserializeProject, serializeProject } from "../notebookFormat";
+import { activeConnection, pagesWithActiveCommitted, snapshotProject } from "../projectSnapshot";
 import { loadRecentProjects, withRecentProject, withoutRecentProject } from "../recentProjects";
 import {
   loadSavedConnections,
@@ -32,7 +32,13 @@ import {
   type SavedConnection,
 } from "../savedConnections";
 import { buildSampleCanvas } from "../sampleCanvas";
-import { forgetProjectFileContents, readOutsideChange, rememberProjectFileContents } from "../projectFileSync";
+import {
+  forgetProjectFileContents,
+  knownProjectFileContents,
+  readOutsideChange,
+  rememberProjectFileContents,
+} from "../projectFileSync";
+import { mergeExternalBlocks } from "../../domain/externalMerge";
 import { describeSchemaChanges, diffSchemas, hasSchemaChanges, summarizeSchemaChanges } from "../../domain/schemaChanges";
 import { compareSchemas } from "../../domain/schemaCompare";
 import {
@@ -249,6 +255,36 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     set({ isDirty: false });
   };
 
+  /** Merge the blocks Claude created or edited in the file (graft-mcp) into
+   *  the open project, unsaved edits kept. False when the change is anything
+   *  else, or conflicts: the caller then offers to reload. */
+  const mergeOutsideBlockChanges = (changedContents: string): boolean => {
+    const baseContents = knownProjectFileContents();
+    if (baseContents === null) return false;
+    let base: NotebookFile;
+    let theirs: NotebookFile;
+    try {
+      base = JSON.parse(baseContents) as NotebookFile;
+      theirs = JSON.parse(changedContents) as NotebookFile;
+    } catch {
+      return false; // Not JSON any more: the reload question reports it.
+    }
+    const hadUnsavedChanges = hasUnsavedChanges(get());
+    const merged = mergeExternalBlocks(base, theirs, pagesWithActiveCommitted(get()), (node) =>
+      deserializeNodes([node])[0],
+    );
+    if (!merged) return false;
+    const pages = merged.map((page) => ({ ...page, nodes: sortGroupsFirst(page.nodes) }));
+    const activePage = pages.find((page) => page.id === get().activePageId) ?? pages[0];
+    set({ pages, nodes: activePage.nodes, edges: activePage.edges });
+    rememberProjectFileContents(changedContents);
+    // Without local edits the project now matches the file; otherwise it stays
+    // unsaved, and the next save writes the merged result.
+    if (!hadUnsavedChanges) markProjectSaved(get());
+    set({ isDirty: hasUnsavedChanges(get()) });
+    return true;
+  };
+
   return {
     view: "home",
     ...EMPTY_PROJECT,
@@ -330,6 +366,10 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       try {
         const changedContents = await readOutsideChange(projectPath);
         if (changedContents === null) return false;
+        if (mergeOutsideBlockChanges(changedContents)) {
+          get().notify("info", "Blocks changed outside Graft (by Claude) are on the canvas.");
+          return true;
+        }
         if (hasUnsavedChanges(get()) && !(await confirmReloadOverUnsavedChanges(get()))) {
           // Keeping the open version: the next save replaces the outside one, as chosen.
           rememberProjectFileContents(changedContents);

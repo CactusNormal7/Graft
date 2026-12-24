@@ -299,7 +299,7 @@ impl GraftServer {
         description = "Add a SQL block to a project, below the others on its page. It is saved to \
                        the project file and shown on the canvas; it is never run here."
     )]
-    fn create_block(
+    async fn create_block(
         &self,
         Parameters(args): Parameters<CreateBlockArgs>,
     ) -> Result<String, String> {
@@ -316,14 +316,14 @@ impl GraftServer {
                 database_id,
             },
         )?;
-        project::write_project_json(&project.path, &file)?;
+        save_and_show(&project.path, &file).await?;
         to_json(&serde_json::json!({ "id": placed.id, "page": placed.page }))
     }
 
     #[tool(
         description = "Change a block's SQL, title or type. Saved to the project file; never run here."
     )]
-    fn update_block(
+    async fn update_block(
         &self,
         Parameters(args): Parameters<UpdateBlockArgs>,
     ) -> Result<String, String> {
@@ -335,7 +335,7 @@ impl GraftServer {
             block_type: args.block_type,
         };
         blocks::update_block(&mut file, &args.block_id, patch)?;
-        project::write_project_json(&project.path, &file)?;
+        save_and_show(&project.path, &file).await?;
         to_json(&serde_json::json!({ "id": args.block_id }))
     }
 }
@@ -486,6 +486,18 @@ fn describe_location(connection: &ConnectionConfig) -> String {
             server.user, server.host, server.port, server.database
         ),
     }
+}
+
+/// Save the edited project and, when the app has it open, have it show the
+/// change at once (live bridge). A closed app is fine: it reads the file when
+/// it next opens it.
+async fn save_and_show(path: &std::path::Path, file: &serde_json::Value) -> Result<(), String> {
+    project::write_project_json(path, file)?;
+    if let Some(bridge_file) = crate::bridge::default_path() {
+        let project_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        crate::bridge::notify(&bridge_file, &project_path).await;
+    }
+    Ok(())
 }
 
 /// `sql` run read-only on `database`, its first rows only.

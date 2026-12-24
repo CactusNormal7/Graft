@@ -1250,6 +1250,32 @@ describe("project file changed outside Graft", () => {
     expect(JSON.parse(files.get("/p/a.graft")!).name).toBe("a");
   });
 
+  it("merges blocks Claude added to the file, keeping unsaved edits and without asking", async () => {
+    const mineId = store.getState().addBlock("query");
+    await store.getState().saveProject();
+    store.getState().updateSql(mineId, "SELECT 'my unsaved edit'");
+
+    // graft-mcp rewrites the file: a new block, keys in its own order.
+    const file = JSON.parse(files.get("/p/a.graft")!);
+    file.pages[0].nodes.push({
+      data: { sql: "CREATE INDEX i ON t (c);", blockType: "migration", title: "Index from Claude" },
+      position: { y: 400, x: 0 },
+      type: "sqlBlock",
+      id: "block-claude-1",
+    });
+    files.set("/p/a.graft", JSON.stringify(file, null, 2));
+
+    expect(await store.getState().checkProjectFileOnDisk()).toBe(true);
+    expect(confirmDialog).not.toHaveBeenCalled();
+    const sqls = store.getState().nodes.map((node) => node.data.sql);
+    expect(sqls).toEqual(["SELECT 'my unsaved edit'", "CREATE INDEX i ON t (c);"]);
+    expect(unsaved()).toBe(true);
+
+    await store.getState().saveProject();
+    const saved = JSON.parse(files.get("/p/a.graft")!);
+    expect(saved.pages[0].nodes.map((node: { id: string }) => node.id)).toEqual([mineId, "block-claude-1"]);
+  });
+
   it("checks before saving, so a save never overwrites an outside change unseen", async () => {
     store.getState().addBlock("query");
     changeOnDisk("pulled");

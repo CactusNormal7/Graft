@@ -774,6 +774,9 @@ Claude peut ensuite :
 - générer des `INSERT` à partir des lignes d'une requête ;
 - **créer ou modifier des blocs** (une migration, une correction) : ils sont
   enregistrés dans le projet et apparaissent sur le canvas, sans être exécutés.
+  Si Graft a le projet ouvert, ils s'y affichent tout de suite, à côté de tes
+  modifications non sauvegardées (qui sont gardées) ; si tu modifiais le même
+  bloc, Graft te demande quelle version garder.
 
 Dans Claude, trois prompts sont proposés : écrire une migration, expliquer un
 plan d'exécution, documenter le schéma. Les mots de passe restent dans le

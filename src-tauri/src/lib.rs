@@ -1,3 +1,4 @@
+mod bridge;
 mod credentials;
 mod db;
 mod dialogs;
@@ -58,6 +59,10 @@ pub fn run() {
         .manage(FileScope::default())
         .manage(db::SessionStore::default())
         .manage(UnsavedChanges::default())
+        .setup(|app| {
+            bridge::start(app.handle());
+            Ok(())
+        })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if has_unsaved_changes(window.app_handle()) {
@@ -106,6 +111,7 @@ pub fn run() {
     app.run(|app, event| {
         if let RunEvent::Exit = event {
             db::close_ssh_tunnels();
+            bridge::stop(app);
         }
         // App-level quit (e.g. Cmd+Q on macOS) bypasses the window close event.
         // `code: None` means a user/OS-initiated exit, not `app.exit(code)`.
