@@ -35,3 +35,29 @@ describe("unknown tables", () => {
     expect(unknownNames("SELECT * FROM users WHERE id IN (SELECT user_id FROM payments)")).toEqual(["payments"]);
   });
 });
+
+describe("unknown tables, read from the tokens", () => {
+  it("underlines a whole qualified name and skips strings with escapes", () => {
+    const sql = "SELECT E'it\\'s FROM ghosts' FROM sales.ordres";
+    expect(findUnknownTables(sql, known)).toEqual([
+      { from: sql.indexOf("sales.ordres"), to: sql.length, name: "ordres" },
+    ]);
+  });
+
+  it("knows a CTE with a column list, and scopes it to its statement", () => {
+    expect(unknownNames("WITH totals(n) AS (SELECT count(*) FROM orders) SELECT n FROM totals")).toEqual([]);
+    expect(unknownNames("WITH totals AS (SELECT 1) SELECT * FROM totals; SELECT * FROM totals")).toEqual(["totals"]);
+  });
+
+  it("flags a misspelt table in a routine body and after IS DISTINCT FROM", () => {
+    expect(unknownNames("DO $$ BEGIN DELETE FROM userz; END $$")).toEqual(["userz"]);
+    expect(unknownNames("SELECT * FROM users WHERE a IS DISTINCT FROM b")).toEqual([]);
+  });
+});
+
+describe("unknown tables and INTO", () => {
+  it("flags the table of an INSERT, not a PL/pgSQL variable", () => {
+    expect(unknownNames("INSERT IGNORE INTO userz VALUES (1)")).toEqual(["userz"]);
+    expect(unknownNames("DO $$ DECLARE n int; BEGIN SELECT count(*) INTO n FROM users; END $$")).toEqual([]);
+  });
+});

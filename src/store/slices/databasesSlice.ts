@@ -26,6 +26,10 @@ export interface DatabasesSlice {
    *  keychain (null: keep the saved one). Resolves to its id, or null. */
   addDatabase: (name: string, connection: DbConnection, password: string | null) => Promise<string | null>;
   renameDatabase: (id: string, name: string) => void;
+  /** Point an added database somewhere else (another file, server, account);
+   *  its blocks follow it. The password typed is kept in the keychain (null
+   *  keeps the saved one). Its session is closed first. */
+  changeDatabaseConnection: (id: string, connection: DbConnection, password: string | null) => Promise<boolean>;
   /** Remove a database, after asking when blocks run on it; they then wait
    *  for another database rather than run on a wrong one. */
   removeDatabase: (id: string) => Promise<void>;
@@ -41,21 +45,36 @@ export const createDatabasesSlice: SliceCreator<DatabasesSlice> = (set, get) => 
       .flatMap((page) => page.nodes)
       .filter((node) => isSqlNode(node) && node.data.databaseId === databaseId).length;
 
+  /** The connection to keep, its password in the keychain; null when the
+   *  keychain refused it (the user is told). */
+  const withSavedPassword = async (connection: DbConnection, password: string | null) => {
+    if (connection.engine === "sqlite" || password === null) return connection;
+    try {
+      return await rememberPassword(connection, password);
+    } catch (error) {
+      get().notify("error", "Could not save the password in the keychain.", String(error));
+      return null;
+    }
+  };
+
+  /** A database leaving the project, or moving, must not keep its session
+   *  (and a transaction left open in it) alive behind the user's back. */
+  const closeSessionOf = async (database: ProjectDatabase) => {
+    try {
+      await resetSession(database.connection);
+    } catch (error) {
+      get().notify("error", `Could not close the session on ${database.name}.`, String(error));
+    }
+  };
+
   return {
     addedDatabases: [],
     activeDatabaseId: null,
     mainDbSchema: [],
 
     addDatabase: async (name, connection, password) => {
-      let saved = connection;
-      if (connection.engine !== "sqlite" && password !== null) {
-        try {
-          saved = await rememberPassword(connection, password);
-        } catch (error) {
-          get().notify("error", "Could not save the password in the keychain.", String(error));
-          return null;
-        }
-      }
+      const saved = await withSavedPassword(connection, password);
+      if (!saved) return null;
       const database: ProjectDatabase = {
         id: createId("database"),
         name: uniqueDatabaseName(get().addedDatabases, name),
@@ -75,6 +94,28 @@ export const createDatabasesSlice: SliceCreator<DatabasesSlice> = (set, get) => 
       });
     },
 
+    changeDatabaseConnection: async (id, connection, password) => {
+      const database = get().addedDatabases.find((candidate) => candidate.id === id);
+      if (!database) return false;
+      const saved = await withSavedPassword(connection, password);
+      if (!saved) return false;
+      await closeSessionOf(database);
+      set({
+        addedDatabases: get().addedDatabases.map((candidate) =>
+          candidate.id === id ? { ...candidate, connection: saved } : candidate,
+        ),
+      });
+      // The explorer shows it at its new place; its old structure would mislead.
+      if (get().activeDatabaseId === id) {
+        set({ dbSchema: [], dbRoutines: [], dbEnums: [], dbSequences: [], schema: {} });
+        await get().refreshSchema();
+      } else {
+        await get().exploreDatabase(id);
+      }
+      await get().refreshTransactionState();
+      return true;
+    },
+
     removeDatabase: async (id) => {
       const database = get().addedDatabases.find((candidate) => candidate.id === id);
       if (!database) return;
@@ -91,11 +132,7 @@ export const createDatabasesSlice: SliceCreator<DatabasesSlice> = (set, get) => 
       }
       if (get().activeDatabaseId === id) await get().exploreDatabase(null);
       set({ addedDatabases: get().addedDatabases.filter((candidate) => candidate.id !== id) });
-      try {
-        await resetSession(database.connection);
-      } catch (error) {
-        get().notify("error", `Could not close the session on ${database.name}.`, String(error));
-      }
+      await closeSessionOf(database);
     },
 
     exploreDatabase: async (id) => {

@@ -339,7 +339,7 @@ Graft/
 │   │   ├── sampleCanvas.ts   # canvas d'exemple proposé à la création (schéma → seed → rapport)
 │   │   └── slices/           # un slice par responsabilité
 │   │       ├── projectSlice.ts      # cycle de vie du projet, base de données, schéma, sauvegarde
-│   │       ├── databasesSlice.ts    # bases ajoutées au projet : ajout, renommage, retrait, base explorée, base d'un bloc
+│   │       ├── databasesSlice.ts    # bases ajoutées au projet : ajout, renommage, changement de connexion, retrait, base explorée, base d'un bloc
 │   │       ├── pagesSlice.ts        # pages (onglets) : ajout, renommage, duplication, suppression
 │   │       ├── blocksSlice.ts       # nœuds : blocs SQL, blocs résultat, zones
 │   │       ├── linksSlice.ts        # liens stockés (flow, result) : tracé, légende, inversion
@@ -362,7 +362,7 @@ Graft/
 │   │   ├── CommandPalette.tsx       # ⌘K : commandes, recherche plein texte dans le SQL de tous les blocs (toutes pages), favoris
 │   │   ├── NewProjectModal.tsx      # création : nom, dossier, base nouvelle/existante, canvas d'exemple
 │   │   ├── ProjectSettingsModal.tsx # renommer, voir/changer la base principale, fermer le projet
-│   │   ├── ProjectDatabasesSection.tsx # réglages : autres bases du projet (liste, renommer, explorer, retirer, ajouter)
+│   │   ├── ProjectDatabasesSection.tsx # réglages : autres bases du projet (liste, renommer, changer la connexion, explorer, retirer, ajouter)
 │   │   ├── ServerConnectionEditor.tsx # formulaire de connexion serveur partagé (base principale, base ajoutée)
 │   │   ├── DatabaseSwitcher.tsx # sidebar : base montrée par l'explorateur (dès deux bases)
 │   │   ├── ReplaceInBlocksModal.tsx # chercher / remplacer dans le SQL de tous les blocs (pagesSlice.replaceInAllBlocks)
@@ -535,6 +535,11 @@ par exemple une base de reporting à côté de la base applicative.
   sur une autre : il échoue avec un message tant qu'on ne lui en choisit pas
   une (puce de base dans son en-tête, `setBlockDatabase`). Retirer une base
   utilisée par des blocs demande confirmation et ferme sa session.
+- **Changer la connexion d'une base ajoutée** (`changeDatabaseConnection`,
+  crayon de sa ligne dans les réglages, même formulaire que l'ajout) : elle
+  garde son id et son nom, donc ses blocs la suivent ; le mot de passe saisi
+  va au trousseau, l'ancienne session est fermée et l'explorateur la montre à
+  sa nouvelle adresse.
 - **Base explorée** (`activeDatabaseId`, null : la principale ; jamais
   sauvegardée) : c'est elle que décrivent `dbSchema`, `dbRoutines`, `dbEnums`,
   `dbSequences`, `schema` et `dbStatus`. `refreshSchema` introspecte
@@ -675,8 +680,9 @@ sans effet tant qu'aucun bloc ne crée ce nom). Ces liens ne sont **jamais sauve
 quand un lien `flow` relie déjà les deux blocs dans le même sens. Affichage
 basculable (toolbar, menu du canvas, palette ; préférence mémorisée).
 L'analyse sert à **montrer**, jamais à décider d'une action sur la base.
-`unknownTables.ts` (soulignement des tables inconnues) garde ses propres motifs
-pour l'instant.
+Le soulignement des tables inconnues (`unknownTables.ts`) lit les mêmes
+positions (`findTableReferences` : tables de `FROM`, `JOIN`, `INSERT INTO`,
+`UPDATE`, hors CTE ; un `SELECT … INTO x` de PL/pgSQL n'est pas une table).
 
 
 ### Éditeur SQL & autocomplétion

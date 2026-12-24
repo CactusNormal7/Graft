@@ -1311,6 +1311,31 @@ describe("several databases in one project", () => {
     expect(store.getState().nodes.find((node) => node.id === blockId)?.data.databaseId).toBe(reportingId);
   });
 
+  it("moves an added database elsewhere, its blocks and password with it", async () => {
+    const reportingId = await addReportingDatabase();
+    const blockId = store.getState().addBlock("query");
+    await store.getState().exploreDatabase(null);
+    const resetsBefore = sessionResets;
+    const server = {
+      engine: "postgres" as const,
+      host: "db",
+      port: 5432,
+      database: "reporting",
+      user: "ana",
+      sslMode: "prefer" as const,
+    };
+
+    expect(await store.getState().changeDatabaseConnection(reportingId, server, "secret")).toBe(true);
+    const moved = store.getState().addedDatabases[0];
+    expect(moved).toMatchObject({ id: reportingId, name: "Reporting", connection: server });
+    expect(keychain.get(moved.connection.engine === "postgres" ? moved.connection.credentialId! : "")).toBe("secret");
+    expect(sessionResets).toBe(resetsBefore + 1);
+    expect(store.getState().activeDatabaseId).toBe(reportingId);
+
+    await store.getState().runBlock(blockId);
+    expect(executedOn[executedOn.length - 1]).toMatchObject(server);
+  });
+
   it("never runs a block of a removed database on another one", async () => {
     const reportingId = await addReportingDatabase();
     const blockId = store.getState().addBlock("query");

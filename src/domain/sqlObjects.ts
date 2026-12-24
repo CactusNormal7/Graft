@@ -39,6 +39,24 @@ export function normalizeObjectName(rawName: string): string {
     .toLowerCase();
 }
 
+/** A table the SQL reads or writes as a query does (`FROM`, `JOIN`, `INTO`,
+ *  `UPDATE`), at its place in the text. CTEs are left out. */
+export interface TableReference {
+  /** Last segment, normalized like `normalizeObjectName`. */
+  name: string;
+  /** The segment before it (`schema` of `schema.table`), lowercase, if any. */
+  qualifier: string | null;
+  /** Offsets of the whole name, qualifier included, in the SQL. */
+  from: number;
+  to: number;
+}
+
+export function findTableReferences(sql: string): TableReference[] {
+  const analysis = new SqlAnalysis(tokenizeSql(sql));
+  analysis.run();
+  return analysis.tableReferences;
+}
+
 export function analyzeSqlObjects(sql: string): SqlObjects {
   const analysis = new SqlAnalysis(tokenizeSql(sql));
   analysis.run();
@@ -78,6 +96,9 @@ const OBJECT_KINDS = wordSet("table view materialized index trigger procedure fu
 const DROPPED_OBJECT_PREFIX = [...OBJECT_KINDS, "if", "exists", "only", "concurrently"];
 /** What may stand between `INTO` and the table (or PL/pgSQL variable). */
 const INTO_MODIFIERS = ["only", "strict", "temp", "temporary", "unlogged", "table"];
+/** Verbs whose `INTO` names a table, and what MySQL allows between them. */
+const INSERT_VERBS = wordSet("insert replace merge");
+const INSERT_MODIFIERS = wordSet("ignore low_priority delayed high_priority");
 /** At most this many modifiers between `CREATE` and the object kind
  *  (`CREATE OR REPLACE TEMPORARY RECURSIVE VIEW`, MySQL `DEFINER = …`). */
 const MAX_CREATE_MODIFIERS = 12;
@@ -94,6 +115,10 @@ const SEQUENCE_FUNCTIONS = new Set(["nextval", "currval", "setval", "lastval"]);
 interface QualifiedName {
   /** The last segment, normalized. */
   name: string;
+  /** The segment before the last one, lowercase, if any. */
+  qualifier: string | null;
+  from: number;
+  to: number;
   /** Index of the first token after the name. */
   next: number;
 }
@@ -108,9 +133,11 @@ class SqlAnalysis {
   readonly creates: string[] = [];
   readonly uses: string[] = [];
   readonly calls: string[] = [];
+  readonly tableReferences: TableReference[] = [];
   private readonly closingParenthesis: number[];
   /** Uses of the statement being read, kept until its CTE names are known. */
   private statementUses: string[] = [];
+  private statementTableReferences: TableReference[] = [];
   private statementCteNames = new Set<string>();
 
   constructor(private readonly tokens: readonly SqlToken[]) {
@@ -163,7 +190,7 @@ class SqlAnalysis {
       case "join":
         return this.readTableReference(index + 1);
       case "into":
-        return this.readUse(this.skipWords(index + 1, INTO_MODIFIERS));
+        return this.readInto(index);
       case "references":
       case "copy":
         return this.readUse(this.skipWords(index + 1, ["only"]));
@@ -251,7 +278,7 @@ class SqlAnalysis {
       this.calls.push(table.name);
       return table.next;
     }
-    if (!NOT_AN_OBJECT.has(table.name)) this.statementUses.push(table.name);
+    if (!NOT_AN_OBJECT.has(table.name)) this.noteQueryTable(table);
     const afterInheritanceStar = isPunctuation(this.tokens[table.next], "*") ? table.next + 1 : table.next;
     return this.skipAlias(afterInheritanceStar);
   }
@@ -269,7 +296,7 @@ class SqlAnalysis {
     const previous = this.tokens[index - 1];
     const isLockOrTriggerEvent = previous?.kind === "word" && NOT_A_STATEMENT_BEFORE_UPDATE.has(previous.value);
     if (isLockOrTriggerEvent) return index + 1;
-    return this.readUse(this.skipWords(index + 1, ["only", "low_priority", "ignore"]));
+    return this.readQueryTable(this.skipWords(index + 1, ["only", "low_priority", "ignore"]));
   }
 
   private readCall(index: number): number {
@@ -321,6 +348,33 @@ class SqlAnalysis {
     return index;
   }
 
+  /** `INSERT INTO t` names a table; `SELECT … INTO x` names a PL/pgSQL
+   *  variable or a table it creates, which only the links care about. */
+  private readInto(index: number): number {
+    const target = this.skipWords(index + 1, INTO_MODIFIERS);
+    return this.isInsertInto(index) ? this.readQueryTable(target) : this.readUse(target);
+  }
+
+  private isInsertInto(intoIndex: number): boolean {
+    let index = intoIndex - 1;
+    while (this.tokens[index]?.kind === "word" && INSERT_MODIFIERS.has(this.tokens[index].value)) index -= 1;
+    return this.tokens[index]?.kind === "word" && INSERT_VERBS.has(this.tokens[index].value);
+  }
+
+  /** The table of an `INSERT INTO` or an `UPDATE`. */
+  private readQueryTable(index: number): number {
+    const table = this.readQualifiedName(index);
+    if (!table) return index;
+    this.noteQueryTable(table);
+    return table.next;
+  }
+
+  private noteQueryTable(table: QualifiedName): void {
+    this.statementUses.push(table.name);
+    const { name, qualifier, from, to } = table;
+    this.statementTableReferences.push({ name, qualifier, from, to });
+  }
+
   private readUse(index: number): number {
     const used = this.readQualifiedName(index);
     if (!used) return index;
@@ -335,14 +389,24 @@ class SqlAnalysis {
     while (isPunctuation(this.tokens[last + 1], ".") && this.tokens[last + 2] && isIdentifier(this.tokens[last + 2])) {
       last += 2;
     }
-    return { name: this.tokens[last].value.toLowerCase(), next: last + 1 };
+    return {
+      name: this.tokens[last].value.toLowerCase(),
+      qualifier: last > index ? this.tokens[last - 2].value.toLowerCase() : null,
+      from: this.tokens[index].from,
+      to: this.tokens[last].to,
+      next: last + 1,
+    };
   }
 
   private endStatement(): void {
     for (const name of this.statementUses) {
       if (!this.statementCteNames.has(name)) this.uses.push(name);
     }
+    for (const reference of this.statementTableReferences) {
+      if (!this.statementCteNames.has(reference.name)) this.tableReferences.push(reference);
+    }
     this.statementUses = [];
+    this.statementTableReferences = [];
     this.statementCteNames = new Set();
   }
 

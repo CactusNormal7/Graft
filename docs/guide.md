@@ -323,6 +323,9 @@ comme pour la principale).
 - La complétion et les tables soulignées suivent la base explorée : un bloc
   d'une autre base n'est pas souligné à tort. Les liens de dépendance ne relient
   que des blocs d'une même base.
+- Pour déplacer une base ajoutée (autre fichier, autre serveur, autre compte),
+  clique sur le crayon de sa ligne dans les réglages : ses blocs la suivent,
+  son nom ne change pas, et sa session repart de zéro.
 - Retirer une base (réglages, corbeille) ne touche pas à la base elle-même.
   Ses blocs restent sur le canvas mais refusent de tourner, avec un message,
   tant que tu ne leur en choisis pas une autre : jamais d'exécution sur la
