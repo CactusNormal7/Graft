@@ -1,9 +1,11 @@
 import type { Snippet } from "../types";
 
-/** Matches a `{{ name }}` favorite-block reference. */
-const SNIPPET_REF = /\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g;
+/** Matches a `{{ name }}` favorite-block reference (its name captured), or a
+ *  comment or string literal: braces in there are the user's own text, and a
+ *  value written as a literal must reach the database untouched. */
+const SNIPPET_REF = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g;
 
-/** Characters a favorite name may NOT contain (complement of SNIPPET_REF's). */
+/** Characters a favorite name may NOT contain (complement of the reference's). */
 const INVALID_NAME_CHARS = /[^A-Za-z0-9_.-]+/g;
 
 /** Turn a free-form label ("Recent users 2") into a name `{{…}}` can reference
@@ -31,7 +33,8 @@ export function expandSnippets(
   depth = 0,
 ): string {
   if (depth > 10) return sql;
-  return sql.replace(SNIPPET_REF, (match, rawName: string) => {
+  return sql.replace(SNIPPET_REF, (match, rawName: string | undefined) => {
+    if (rawName === undefined) return match; // a comment or a string
     const name = rawName.trim();
     if (seen.has(name)) return match; // cycle → leave as written
     const snippet = snippets.find((s) => s.name === name);

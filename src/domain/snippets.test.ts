@@ -23,6 +23,12 @@ describe("expandSnippets", () => {
     expect(expandSnippets("{{nope}}", s)).toBe("{{nope}}");
     expect(expandSnippets("{{c}}", s)).toBe("({{c}})");
   });
+
+  it("leaves braces written in a string or a comment alone", () => {
+    const s = [snippet("a", "SELECT 1")];
+    const sql = "-- {{a}}\nUPDATE t SET x = 'it''s {{a}}' /* {{a}} */ WHERE y IN ";
+    expect(expandSnippets(`${sql}{{a}}`, s)).toBe(`${sql}(SELECT 1)`);
+  });
 });
 
 describe("toSnippetName", () => {
