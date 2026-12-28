@@ -87,6 +87,11 @@ export function describeConnection(connection: DbConnection | null): string {
   return connection.ssh ? `${target} via ${connection.ssh.host}` : target;
 }
 
+/** Label that tells two databases apart: two SQLite files may share a name. */
+export function describeTarget(connection: DbConnection): string {
+  return connection.engine === "sqlite" ? connection.path : describeConnection(connection);
+}
+
 /** What is missing before a server connection can be tried, or null. */
 export function findMissingServerField(connection: ServerConnection): string | null {
   if (!connection.host.trim()) return "Enter the server host.";
@@ -129,6 +134,14 @@ export function isSameServerTarget(first: ServerConnection, second: ServerConnec
     first.database.trim() === second.database.trim() &&
     first.user.trim() === second.user.trim()
   );
+}
+
+/** Whether both reach the same database. */
+export function isSameTarget(first: DbConnection, second: DbConnection): boolean {
+  if (first.engine === "sqlite" || second.engine === "sqlite") {
+    return first.engine === "sqlite" && second.engine === "sqlite" && first.path === second.path;
+  }
+  return isSameServerTarget(first, second);
 }
 
 /** A connection picked from the saved list shares its keychain entry with

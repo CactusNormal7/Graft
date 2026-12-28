@@ -49,6 +49,8 @@ export interface ResultSource {
   sql: string;
   /** The project database it ran on; absent: the main one. */
   databaseId?: string;
+  /** Where that database was then: the project may point it elsewhere since. */
+  connection: DbConnection;
 }
 
 /** The rows one statement of a script returned. */

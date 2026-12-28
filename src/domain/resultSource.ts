@@ -9,14 +9,16 @@
  *
  * Pure module: no React, no store, no Tauri.
  */
-import type { DbSchema, QueryResult, TableInfo } from "../types";
+import type { DbSchema, QueryResult, ResultSource, TableInfo } from "../types";
 import type { DbEngine } from "./connections";
 import { tokenizeSql, type SqlToken } from "./sqlLexer";
 
 export type SourceTable = { ok: true; table: TableInfo } | { ok: false; reason: string };
 
 /** What finding the source of a result takes. */
-export type SourcedResult = Pick<QueryResult, "source" | "statement_results" | "shown_statement_result">;
+export type SourcedResult = Pick<QueryResult, "statement_results" | "shown_statement_result"> & {
+  source?: Pick<ResultSource, "sql">;
+};
 
 const refused = (reason: string): SourceTable => ({ ok: false, reason });
 

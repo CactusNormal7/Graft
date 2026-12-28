@@ -3,7 +3,14 @@
  * Chains follow flow links (source before target) and stop at the first error,
  * like a migration run would.
  */
-import { applyRowChanges, cancelQuery, executeParameterizedSql, executeSql, readSqlError, transactionState } from "../../database";
+import {
+  applyRowChanges,
+  cancelQuery,
+  executeParameterizedSql,
+  executeSql,
+  readSqlError,
+  transactionState,
+} from "../../database";
 import { planBlockRun } from "../../domain/queryParameters";
 import { confirmDialog } from "../../native";
 import { findDownstreamBlocks, findUpstreamBlocks, orderForExecution } from "../../domain/links";
@@ -27,7 +34,7 @@ import { expandSnippets } from "../../domain/snippets";
 import { locateSqlError } from "../../domain/sqlErrorLocation";
 import { withRunRecord, type RunRecord } from "../../domain/runHistory";
 import { mayModifyDatabase } from "../../domain/sqlStatements";
-import { describeConnection, isServerConnection, type DbConnection } from "../../domain/connections";
+import { describeConnection, describeTarget, isServerConnection, type DbConnection } from "../../domain/connections";
 import { databaseChoices, findDatabaseConnection, findDatabaseName } from "../../domain/projectDatabases";
 import { relativeTime } from "../../domain/relativeTime";
 import { cutAfterStatements, hasEveryStatement, holdsRowChanges, isAsWritten } from "../../domain/rowChanges";
@@ -36,6 +43,7 @@ import { isTransactionScript } from "../../domain/transactionScript";
 import {
   countRowEditsReplacedByRun,
   findEditsReviewedIn,
+  isReadFrom,
   pendingChangesText,
   withoutRowEditsOf,
 } from "../pendingRowEdits";
@@ -308,7 +316,7 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
         : runPlan.kind === "parameterized"
           ? await executeParameterizedSql(connection, runPlan.statement, MAX_FETCH_ROWS)
           : await executeSql(connection, sql, MAX_FETCH_ROWS, isTransactionScript(sql));
-      const source = { sql, databaseId: block.data.databaseId };
+      const source = { sql, databaseId: block.data.databaseId, connection };
       writeOutcome(get, set, id, { status: "success", result: { ...result, source }, error: null });
       recordRun(get, set, id, {
         ranAt: ranAt.toISOString(),
@@ -327,7 +335,7 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
         void get().refreshSchema({ reportChangesSince: schemaBeforeRun });
       }
       if (isWhole && holdsRowChanges(block.data)) recordRowChangesApplied(get, set, block, ranAt);
-      if (mayModifyDatabase(sql)) await settleReviewedEdits(id, isWhole ? block.data.sql : typedSql);
+      if (mayModifyDatabase(sql)) await settleReviewedEdits(id, isWhole ? block.data.sql : typedSql, connection);
       return true;
     } catch (rejection) {
       const { message, position } = readSqlError(rejection);
@@ -359,10 +367,18 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
 
   /** A review block just ran: the changes it held are in the database, so
    *  they stop being pending and the table reads its rows again. */
-  const settleReviewedEdits = async (reviewBlockId: string, ranSql: string) => {
+  const settleReviewedEdits = async (reviewBlockId: string, ranSql: string, ranOn: DbConnection) => {
     const reviewed = findEditsReviewedIn(get(), reviewBlockId);
     if (!reviewed) return;
     const { holder, resultSetIndex, review } = reviewed;
+    if (holder.data.result && !isReadFrom(holder.data.result, ranOn)) {
+      get().notify(
+        "info",
+        "The table keeps its pending changes.",
+        `They were applied to ${describeTarget(ranOn)}, not to the database its rows come from.`,
+      );
+      return;
+    }
     if (ranSql !== review.sql) {
       get().notify(
         "info",
@@ -424,18 +440,29 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
   const rowChangesConcern = ({ id, selection }: BlockRun): RunConcern | null => {
     const block = findSqlBlock(get(), id);
     if (!block || !holdsRowChanges(block.data) || !mayModifyDatabase(typedSqlOf(block, selection))) return null;
+    const connection = connectionOfBlock(get(), block.data);
+    if (!connection) return null; // Nothing will run: the block says why.
     const { title, rowChanges } = block.data;
+    const target = describeTarget(connection);
     if (rowChanges?.appliedAt) {
       return {
         title: "Apply these changes again?",
-        message: `"${title}" was already applied (${relativeTime(rowChanges.appliedAt)}). Running it again writes the same changes a second time: the rows it adds could be there twice.`,
+        message: `"${title}" was already applied (${relativeTime(rowChanges.appliedAt)}). Running it again writes its changes to ${target}: the rows it adds could be there twice.`,
         okLabel: "Apply again",
       };
     }
-    if (findEditsReviewedIn(get(), id)) return null;
+    const editedResult = findEditsReviewedIn(get(), id)?.holder.data.result;
+    if (editedResult && isReadFrom(editedResult, connection)) return null;
+    if (editedResult?.source) {
+      return {
+        title: "Apply these changes to another database?",
+        message: `The changes of "${title}" were made on rows read from ${describeTarget(editedResult.source.connection)}. Running it writes them to ${target}, where the same keys may be other rows.`,
+        okLabel: "Apply",
+      };
+    }
     return {
       title: "Apply these changes?",
-      message: `No table shows the changes of "${title}" as pending any more: they were discarded, or the project was closed since. Running it still writes them.`,
+      message: `No table shows the changes of "${title}" as pending any more: they were discarded, or the project was closed since. Running it still writes them, to ${target}.`,
       okLabel: "Apply",
     };
   };

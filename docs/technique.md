@@ -603,7 +603,9 @@ par exemple une base de reporting à côté de la base applicative.
   crayon de sa ligne dans les réglages, même formulaire que l'ajout) : elle
   garde son id et son nom, donc ses blocs la suivent ; le mot de passe saisi
   va au trousseau, l'ancienne session est fermée et l'explorateur la montre à
-  sa nouvelle adresse.
+  sa nouvelle adresse. Comme `changeConnection` pour la base principale (réglages
+  et *Choose a SQLite file…*), elle demande d'abord (`confirmMovingDatabase`) si des
+  modifications de lignes seraient perdues ; un refus ne change rien.
 - **Base explorée** (`activeDatabaseId`, null : la principale ; jamais
   sauvegardée) : c'est elle que décrivent `dbSchema`, `dbRoutines`, `dbEnums`,
   `dbSequences`, `schema` et `dbStatus`. `refreshSchema` introspecte
@@ -1562,9 +1564,20 @@ sa position affichée : tri, filtre et pages n'y changent rien.
   protection.
 - **Perte acceptée** : `withoutRowEditsOf` (`store/pendingRowEdits.ts`) oublie les
   modifications et vide leur bloc (`NO_CHANGES_SQL`), sur toutes les pages :
-  nouvelle exécution (`writeOutcome`), changement ou retrait de la base. Un SQL
+  nouvelle exécution (`writeOutcome`), changement de connexion, changement ou
+  retrait de la base. Un SQL
   modifié à la main est gardé, et son lancement demande confirmation, puisque
   plus aucun tableau ne porte ces changements.
+- **Base d'origine** : `result.source.connection` garde la connexion d'où
+  viennent les lignes. `isSameTarget` (`domain/connections.ts`) la compare à
+  l'actuelle : même fichier, ou même serveur, base, utilisateur et bastion ; le mot
+  de passe et TLS ne comptent pas. Différente, `rowTargetOf` refuse
+  l'édition jusqu'à la prochaine exécution, le bloc de relecture demande avant
+  d'écrire ailleurs et ne vide alors pas les modifications. C'est le filet pour
+  les chemins sans question propre : bloc de relecture pointé sur une autre
+  base, bloc supprimé puis ramené par l'annulation. Un projet relu du disque
+  repart sans résultat, et la fusion externe refuse un fichier dont la connexion
+  a changé.
 - Une cellule peut être refusée seule : `rowRefusal` (clé NULL ou connue par sa
   seule étiquette, toute la ligne), `columnRefusal` (colonne calculée),
   étiquette. `useRowEditing.cellRefusalOf` réunit les trois pour le tableau, les

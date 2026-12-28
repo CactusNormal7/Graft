@@ -9,12 +9,15 @@ import { uniqueDatabaseName, type ProjectDatabase } from "../../domain/projectDa
 import { confirmDialog } from "../../native";
 import type { DbSchema } from "../../types";
 import type { SliceCreator } from "../graftState";
-import { createId, isResultNode, isSqlNode, patchNodeData } from "../canvasModel";
+import { createId, isSqlNode, patchNodeData } from "../canvasModel";
 import {
   allNodes,
   confirmLosingRowEdits,
+  confirmMovingDatabase,
   countRowEditsIn,
+  resultHoldersOn,
   thereArePendingChanges,
+  withoutRowEditsLeftBehind,
   withoutRowEditsOf,
 } from "../pendingRowEdits";
 import { rememberPassword } from "./projectSlice";
@@ -34,7 +37,9 @@ export interface DatabasesSlice {
   renameDatabase: (id: string, name: string) => void;
   /** Point an added database somewhere else (another file, server, account);
    *  its blocks follow it. The password typed is kept in the keychain (null
-   *  keeps the saved one). Its session is closed first. */
+   *  keeps the saved one). Its session is closed first. Asks before losing
+   *  pending changes to the rows of the database left. Resolves to whether
+   *  the connection changed. */
   changeDatabaseConnection: (id: string, connection: DbConnection, password: string | null) => Promise<boolean>;
   /** Remove a database, after asking when blocks run on it (they then wait
    *  for another database rather than run on a wrong one) or when changes to
@@ -51,12 +56,6 @@ export interface DatabasesSlice {
 export const createDatabasesSlice: SliceCreator<DatabasesSlice> = (set, get) => {
   const countBlocksOn = (databaseId: string) =>
     allNodes(get()).filter((node) => isSqlNode(node) && node.data.databaseId === databaseId).length;
-
-  /** The nodes showing a result read from this database. */
-  const resultHoldersOn = (databaseId: string) =>
-    allNodes(get()).filter(
-      (node) => (isSqlNode(node) || isResultNode(node)) && node.data.result?.source?.databaseId === databaseId,
-    );
 
   /** The connection to keep, its password in the keychain; null when the
    *  keychain refused it (the user is told). */
@@ -109,10 +108,11 @@ export const createDatabasesSlice: SliceCreator<DatabasesSlice> = (set, get) => 
 
     changeDatabaseConnection: async (id, connection, password) => {
       const database = get().addedDatabases.find((candidate) => candidate.id === id);
-      if (!database) return false;
+      if (!database || !(await confirmMovingDatabase(get(), id, connection))) return false;
       const saved = await withSavedPassword(connection, password);
       if (!saved) return false;
       await closeSessionOf(database);
+      set(withoutRowEditsLeftBehind(get(), id, saved));
       set({
         addedDatabases: get().addedDatabases.map((candidate) =>
           candidate.id === id ? { ...candidate, connection: saved } : candidate,
@@ -133,7 +133,7 @@ export const createDatabasesSlice: SliceCreator<DatabasesSlice> = (set, get) => 
       const database = get().addedDatabases.find((candidate) => candidate.id === id);
       if (!database) return;
       const blockCount = countBlocksOn(id);
-      const editCount = countRowEditsIn(resultHoldersOn(id));
+      const editCount = countRowEditsIn(resultHoldersOn(get(), id));
       const consequences = [
         blockCount > 0 &&
           `${blockCount} block(s) run on it. They won't run until you pick another database for them.`,
@@ -143,7 +143,7 @@ export const createDatabasesSlice: SliceCreator<DatabasesSlice> = (set, get) => 
         const isConfirmed = await confirmDialog(`Remove ${database.name}?`, consequences.join("\n\n"), "Remove");
         if (!isConfirmed) return;
       }
-      set(withoutRowEditsOf(get(), new Set(resultHoldersOn(id).map((node) => node.id))));
+      set(withoutRowEditsOf(get(), new Set(resultHoldersOn(get(), id).map((node) => node.id))));
       if (get().activeDatabaseId === id) await get().exploreDatabase(null);
       set({ addedDatabases: get().addedDatabases.filter((candidate) => candidate.id !== id) });
       await closeSessionOf(database);

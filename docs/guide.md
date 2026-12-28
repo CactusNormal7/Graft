@@ -346,13 +346,22 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      dans la barre d'état, exécute `SET autocommit = 1`, puis relance le bloc.
 
      **Ne rien perdre** : relancer la requête (bouton, raccourci, chaîne,
-     zone, *Run all*), changer la base du bloc, retirer cette base du projet,
-     supprimer la page, fermer le projet ou quitter Graft demande confirmation
+     zone, *Run all*), changer la base du bloc, **changer la connexion** de
+     cette base ou la retirer du projet, supprimer la page, fermer le projet ou quitter Graft demande confirmation
      tant que des changements attendent. Si tu acceptes de les perdre, leur bloc
      est vidé : il ne peut plus les écrire. S'il a été modifié à la main, son SQL
      est gardé, et le lancer demande confirmation. Changer de page les garde. Supprimer le bloc ne demande rien :
      l'annulation du canvas le ramène avec eux. Ils ne sont **pas enregistrés
      dans le `.graft`**.
+
+     **Jamais dans la mauvaise base** : quand la connexion pointe vers une autre
+     base (préproduction → production, autre fichier SQLite), les lignes déjà
+     affichées viennent de l'ancienne : elles ne se modifient plus tant que la
+     requête n'est pas relancée. Une autre façon d'atteindre la même base (mot de
+     passe, TLS, nom, marque *production*) ne coûte rien. Et quand lancer un bloc
+     de changements demande confirmation, la question nomme la base où il va
+     écrire ; si ce n'est pas celle d'où viennent ses lignes, elle est toujours
+     posée.
    - **Arrêter une session** (PostgreSQL, MySQL) : sur une ligne qui montre
      une session (*Running queries*, *Blocked sessions*, *Open transactions*
      des diagnostics, ou toute requête avec une colonne `pid`, `blocking_pid`,
@@ -383,7 +392,8 @@ comme pour la principale).
   que des blocs d'une même base.
 - Pour déplacer une base ajoutée (autre fichier, autre serveur, autre compte),
   clique sur le crayon de sa ligne dans les réglages : ses blocs la suivent,
-  son nom ne change pas, et sa session repart de zéro.
+  son nom ne change pas, et sa session repart de zéro. Des modifications de
+  lignes en attente demandent confirmation avant d'être perdues.
 - Retirer une base (réglages, corbeille) ne touche pas à la base elle-même.
   Ses blocs restent sur le canvas mais refusent de tourner, avec un message,
   tant que tu ne leur en choisis pas une autre : jamais d'exécution sur la

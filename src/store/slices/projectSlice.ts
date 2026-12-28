@@ -22,6 +22,7 @@ import type { GraftState, SliceCreator } from "../graftState";
 import { createId, sortGroupsFirst, type Page } from "../canvasModel";
 import { deserializeNodes, deserializeProject, serializeProject } from "../notebookFormat";
 import { activeConnection, pagesWithActiveCommitted, snapshotProject } from "../projectSnapshot";
+import { confirmMovingDatabase, withoutRowEditsLeftBehind } from "../pendingRowEdits";
 import { loadRecentProjects, withRecentProject, withoutRecentProject } from "../recentProjects";
 import {
   loadSavedConnections,
@@ -431,6 +432,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     },
 
     changeConnection: async (connection, password) => {
+      if (!(await confirmMovingDatabase(get(), null, connection))) return;
       let next = connection;
       if (connection.engine !== "sqlite" && password !== null) {
         try {
@@ -441,6 +443,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
         }
       }
       await closeDatabaseSession(get());
+      set(withoutRowEditsLeftBehind(get(), null, next));
       // The explorer follows the main database to its new place.
       set({ connection: next, activeDatabaseId: null, mainDbSchema: [] });
       await get().refreshSchema();

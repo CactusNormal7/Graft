@@ -1,6 +1,8 @@
 /** Reading the row edits that wait on the canvas, and asking before an action
  *  loses them. The edits themselves live beside the result, in its node. */
 import { confirmDialog } from "../native";
+import { describeTarget, isSameTarget, type DbConnection } from "../domain/connections";
+import { findDatabaseConnection } from "../domain/projectDatabases";
 import { plural, totalRowEdits, type RowEditsReview } from "../domain/rowEdits";
 import { rowChangesWrittenAs } from "../domain/rowChanges";
 import { NO_CHANGES_SQL } from "../domain/rowEditsSql";
@@ -8,7 +10,13 @@ import { resolveRowTarget, type RowTargetResult } from "../domain/rowSql";
 import type { QueryResult } from "../types";
 import { isResultNode, isSqlNode, type AnyNode, type ResultNode, type SqlNode } from "./canvasModel";
 import type { GraftState } from "./graftState";
-import { connectionOfBlock, dialectOfBlock, isOnActiveDatabase, pagesWithActiveCommitted, withChangedNodes } from "./projectSnapshot";
+import {
+  connectionOfBlock,
+  dialectOfBlock,
+  isOnActiveDatabase,
+  pagesWithActiveCommitted,
+  withChangedNodes,
+} from "./projectSnapshot";
 
 /** A node that shows a result: the block itself, or its result block. */
 export type ResultHolder = SqlNode | ResultNode;
@@ -26,13 +34,22 @@ export function shownResultSetIndex(result: QueryResult): number {
 /** Where the result's rows can be written back, or why they can't. */
 export function rowTargetOf(state: GraftState, result: QueryResult): RowTargetResult {
   const databaseId = result.source?.databaseId;
-  if (!connectionOfBlock(state, { databaseId })) {
-    return { ok: false, reason: "This result's database was removed from the project." };
+  const connection = connectionOfBlock(state, { databaseId });
+  if (!connection) return { ok: false, reason: "This result's database was removed from the project." };
+  if (result.source && !isReadFrom(result, connection)) {
+    const readFrom = describeTarget(result.source.connection);
+    return { ok: false, reason: `These rows were read from ${readFrom}: run the query again to edit the current ones.` };
   }
   if (!isOnActiveDatabase(state, { databaseId })) {
     return { ok: false, reason: "Show this result's database in the explorer to edit its rows." };
   }
   return resolveRowTarget(result, state.dbSchema, dialectOfBlock(state, { databaseId }));
+}
+
+/** Whether the rows shown come from this database: the project may point
+ *  elsewhere since they were read, where the same keys are other rows. */
+export function isReadFrom({ source }: QueryResult, connection: DbConnection): boolean {
+  return !source || isSameTarget(source.connection, connection);
 }
 
 /** Pending changes in the results of these nodes. */
@@ -49,6 +66,40 @@ export function countRowEditsInProject(state: GraftState): number {
 
 export function allNodes(state: GraftState): AnyNode[] {
   return pagesWithActiveCommitted(state).flatMap((page) => page.nodes);
+}
+
+/** The nodes showing a result read from this project database (null: the main one). */
+export function resultHoldersOn(state: GraftState, databaseId: string | null): ResultHolder[] {
+  return allNodes(state).filter((node): node is ResultHolder => {
+    if (!isSqlNode(node) && !isResultNode(node)) return false;
+    const source = node.data.result?.source;
+    return source !== undefined && (source.databaseId ?? null) === databaseId;
+  });
+}
+
+/** The nodes whose pending edits are lost when this database (null: the main
+ *  one) moves to `next`: written there, they would change other rows. None
+ *  when it stays the same database, reached with another password for example. */
+function holdersLeftBehind(state: GraftState, databaseId: string | null, next: DbConnection): ResultHolder[] {
+  const current = findDatabaseConnection(state.connection, state.addedDatabases, databaseId);
+  return current && isSameTarget(current, next) ? [] : resultHoldersOn(state, databaseId);
+}
+
+/** Ask before `databaseId` (null: the main database) moves to `next` and
+ *  loses its pending edits. */
+export async function confirmMovingDatabase(
+  state: GraftState,
+  databaseId: string | null,
+  next: DbConnection,
+): Promise<boolean> {
+  const editCount = countRowEditsIn(holdersLeftBehind(state, databaseId, next));
+  const consequence = "They belong to the current database: changing its connection loses them.";
+  return confirmLosingRowEdits(editCount, consequence, "Change connection");
+}
+
+/** Forget the pending edits that don't follow `databaseId` to `next`. */
+export function withoutRowEditsLeftBehind(state: GraftState, databaseId: string | null, next: DbConnection) {
+  return withoutRowEditsOf(state, new Set(holdersLeftBehind(state, databaseId, next).map((node) => node.id)));
 }
 
 /** The nodes whose result a run of this block replaces. */

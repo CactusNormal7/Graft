@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import type { ChartConfig, QueryResult, ResultView } from "../../types";
-import { dialectOfBlock } from "../../store/projectSnapshot";
+import { connectionOfBlock, dialectOfBlock } from "../../store/projectSnapshot";
 import { rowTargetOf, shownResultSetIndex } from "../../store/pendingRowEdits";
 import { useGraftStore } from "../../store/useGraftStore";
 import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
@@ -107,12 +107,13 @@ export const ResultTable = memo(function ResultTable({
   const databaseId = result.source?.databaseId;
   const dbSchema = useGraftStore((s) => s.dbSchema);
   const activeDatabaseId = useGraftStore((s) => s.activeDatabaseId);
+  const connection = useGraftStore((s) => connectionOfBlock(s, { databaseId }));
   const dialect = useGraftStore((s) => dialectOfBlock(s, { databaseId }));
   const actions = useGraftStore.getState;
   const target = useMemo(
     () => rowTargetOf(actions(), result),
     // What the answer reads in the store.
-    [actions, result, dbSchema, activeDatabaseId, dialect],
+    [actions, result, dbSchema, activeDatabaseId, connection],
   );
   const edits = rowEdits?.[shownResultSetIndex(result)] ?? NO_ROW_EDITS;
   const opaqueColumns = useMemo(() => opaqueColumnsByRow(result), [result]);

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SqlBlockData } from "../types";
+import type { DbConnection } from "../domain/connections";
 import { setCell, totalRowEdits } from "../domain/rowEdits";
 import { NO_CHANGES_SQL } from "../domain/rowEditsSql";
 import { col, table } from "../test/schema";
@@ -120,6 +121,7 @@ const store = useGraftStore;
 const { registerCanvasView } = await import("../canvas/canvasView");
 const { CANVAS_STEP_DELAY_MS } = await import("./slices/historySlice");
 const { isSqlNode } = await import("./canvasModel");
+const { rowTargetOf } = await import("./pendingRowEdits");
 const unsaved = () => hasUnsavedChanges(store.getState());
 
 function writeProject(path: string, name: string, extra: Record<string, unknown> = {}) {
@@ -1839,6 +1841,129 @@ describe("editing the rows of a result", () => {
     await store.getState().removeDatabase(databaseId);
     expect(pendingOn(id)).toBe(0);
     expect(dataOf(reviewId).sql).toBe(NO_CHANGES_SQL);
+    existingDatabases.delete(OTHER_DATABASE);
+  });
+
+  describe("when a database moves", () => {
+    const SERVER = {
+      engine: "postgres" as const,
+      host: "staging",
+      port: 5432,
+      database: "shop",
+      user: "ana",
+      sslMode: "prefer" as const,
+    };
+    const PRODUCTION = { ...SERVER, host: "production" };
+
+    /** Each kind of project database, with how its connection changes. */
+    const MOVES = [
+      {
+        kind: "main",
+        connect: async () => {
+          await store.getState().changeConnection(SERVER, "secret");
+          return null;
+        },
+        change: (_: string | null, connection: DbConnection, password: string | null) =>
+          store.getState().changeConnection(connection, password),
+        connectionOf: () => store.getState().connection,
+      },
+      {
+        kind: "added",
+        connect: () => store.getState().addDatabase("shop", SERVER, "secret"),
+        change: (id: string | null, connection: DbConnection, password: string | null) =>
+          store.getState().changeDatabaseConnection(id!, connection, password),
+        connectionOf: () => store.getState().addedDatabases[0].connection,
+      },
+    ];
+
+    /** The one change reviewed, on the database `connect` leads to. */
+    async function reviewedOn({ connect }: (typeof MOVES)[number]) {
+      introspectedTables = [people];
+      const databaseId = await connect();
+      const reviewed = await reviewedChange();
+      confirmDialog.mockClear();
+      return { databaseId, ...reviewed };
+    }
+
+    it.each(MOVES)("asks before the $kind one loses its pending changes, and keeps all when refused", async (move) => {
+      const { databaseId, id, reviewId, sql } = await reviewedOn(move);
+      await move.change(databaseId, PRODUCTION, null);
+      expect(confirmDialog).toHaveBeenCalledTimes(1);
+      expect((confirmDialog.mock.calls[0] as unknown[])[1]).toContain("There is 1 change not applied to the database.");
+      expect(move.connectionOf()).toMatchObject(SERVER);
+      expect(pendingOn(id)).toBe(1);
+      expect(dataOf(reviewId).sql).toBe(sql);
+    });
+
+    it.each(MOVES)("never writes the changes of the $kind one to its new place", async (move) => {
+      const { databaseId, id, reviewId } = await reviewedOn(move);
+      confirmDialog.mockResolvedValue(true);
+      await move.change(databaseId, PRODUCTION, null);
+      expect(move.connectionOf()).toMatchObject(PRODUCTION);
+      expect(pendingOn(id)).toBe(0);
+      expect(dataOf(reviewId).sql).toBe(NO_CHANGES_SQL);
+      await store.getState().runBlock(reviewId);
+      expect(appliedRowChanges).toEqual([]);
+
+      const rowTarget = () => rowTargetOf(store.getState(), dataOf(id).result!);
+      expect(rowTarget()).toMatchObject({ ok: false, reason: expect.stringContaining("staging") });
+      await store.getState().runBlock(id);
+      expect(rowTarget().ok).toBe(true);
+    });
+
+    it.each(MOVES)("keeps the changes of the $kind one when only its password or TLS changes", async (move) => {
+      const { databaseId, id, reviewId, sql } = await reviewedOn(move);
+      await move.change(databaseId, { ...SERVER, sslMode: "require" }, "new secret");
+      expect(confirmDialog).not.toHaveBeenCalled();
+      expect(move.connectionOf()).toMatchObject({ sslMode: "require" });
+      expect(pendingOn(id)).toBe(1);
+      await store.getState().runBlock(reviewId);
+      expect(confirmDialog).not.toHaveBeenCalled();
+      expect(appliedRowChanges.map((statements) => statements.join(""))).toEqual([sql]);
+    });
+  });
+
+  it("asks before relinking the project to another SQLite file", async () => {
+    const { id } = await reviewedChange();
+    await store.getState().changeConnection({ engine: "sqlite", path: OTHER_DATABASE }, null);
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(store.getState().connection).not.toMatchObject({ path: OTHER_DATABASE });
+    expect(pendingOn(id)).toBe(1);
+  });
+
+  it("names the database row changes are about to be written to", async () => {
+    const { reviewId } = await reviewedChange();
+    await store.getState().saveProject();
+    confirmDialog.mockResolvedValueOnce(true);
+    await store.getState().openProjectByPath("/p/a.graft");
+    await store.getState().changeConnection({ engine: "sqlite", path: OTHER_DATABASE }, null);
+    confirmDialog.mockClear();
+    await store.getState().runBlock(reviewId);
+    expect(confirmDialog).toHaveBeenCalledWith(
+      "Apply these changes?",
+      expect.stringContaining(OTHER_DATABASE),
+      "Apply",
+    );
+    expect(appliedRowChanges).toEqual([]);
+  });
+
+  it("asks before a review block pointed at another database writes there, and keeps the changes pending", async () => {
+    existingDatabases.add(OTHER_DATABASE);
+    const { id, reviewId } = await reviewedChange();
+    const databaseId = (await store.getState().addDatabase("other", { engine: "sqlite", path: OTHER_DATABASE }, null))!;
+    await store.getState().setBlockDatabase(reviewId, databaseId);
+    await store.getState().runBlock(reviewId);
+    expect(confirmDialog).toHaveBeenCalledWith(
+      "Apply these changes to another database?",
+      expect.stringContaining(OTHER_DATABASE),
+      "Apply",
+    );
+    expect(appliedRowChanges).toEqual([]);
+
+    confirmDialog.mockResolvedValue(true);
+    await store.getState().runBlock(reviewId);
+    expect(appliedRowChanges).toHaveLength(1);
+    expect(pendingOn(id)).toBe(1);
     existingDatabases.delete(OTHER_DATABASE);
   });
 
