@@ -83,9 +83,14 @@ export function revertRowCells(edits: RowEdits, rowIndex: number): RowEdits {
   return withChangedCells(edits, rowIndex, {});
 }
 
-export function addRow(edits: RowEdits, values: CellValues = {}, notCopiedColumns?: readonly number[]): RowEdits {
-  const lastNumber = Math.max(0, ...edits.addedRows.map((row) => Number(row.id.slice(ADDED_ROW_PREFIX.length))));
-  return { ...edits, addedRows: [...edits.addedRows, { id: `${ADDED_ROW_PREFIX}${lastNumber + 1}`, values, notCopiedColumns }] };
+export function addRow(
+  edits: RowEdits,
+  values: CellValues = {},
+  notCopiedColumns?: readonly number[],
+): RowEdits {
+  const usedNumbers = edits.addedRows.map((row) => Number(row.id.slice(ADDED_ROW_PREFIX.length)));
+  const id = `${ADDED_ROW_PREFIX}${Math.max(0, ...usedNumbers) + 1}`;
+  return { ...edits, addedRows: [...edits.addedRows, { id, values, notCopiedColumns }] };
 }
 
 const ADDED_ROW_PREFIX = "added-";
