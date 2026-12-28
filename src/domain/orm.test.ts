@@ -96,6 +96,14 @@ describe("generateInserts", () => {
     expect(warnings.join(" ")).toContain("No matching table");
   });
 
+  it("writes neither labels nor computed columns", () => {
+    const schema = [table("files", [col("name"), col("content", "BLOB"), { ...col("size"), computed: true }])];
+    const data = { ...result(["name", "content", "size"], [["<3 bytes>", "<3 bytes>", 3]]), opaque_cells: [[0, 1]] as [number, number][] };
+    const { sql, warnings } = generateInserts(data, schema, "sqlite");
+    expect(sql).toBe(`INSERT INTO "files" ("name", "content") VALUES ('<3 bytes>', NULL);\n`);
+    expect(warnings).toContain('Ignored columns computed by "files": size.');
+  });
+
   it("refuses an empty result", () => {
     expect(generateInserts(result(["a"], []), usersReviews, "sqlite").sql).toBe("");
   });

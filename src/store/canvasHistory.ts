@@ -28,6 +28,8 @@ const LIVE_DATA_FIELDS = [
   "errorRange",
   "history",
   "baseline",
+  "rowEdits",
+  "rowChanges",
   "appliedMigration",
   "linkedResultId",
   "emitToBlock",

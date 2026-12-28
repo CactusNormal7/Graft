@@ -9,9 +9,10 @@
  * Everything here is pure: no React, no store, no Tauri. That keeps the mapping
  * rules testable on their own.
  */
-import type { DbSchema, ForeignKey, QueryResult, TableInfo } from "../types";
+import type { ColumnInfo, DbSchema, ForeignKey, QueryResult, TableInfo } from "../types";
 import type { DbEngine } from "./connections";
 import { insertSql, quoteIdent, quoteTableName, sqlLiteral, type SqlValue } from "./sqlFormat";
+import { rowsWithoutLabels } from "./opaqueCells";
 import { buildNestedGroups, detectNestedShape } from "./resultShape";
 
 export interface InsertScript {
@@ -68,19 +69,33 @@ function primaryKeyOf(table: TableInfo): string | null {
   return table.columns.find((c) => c.pk)?.name ?? null;
 }
 
-/** Keep only the columns that actually exist on the target table. */
+/** Keep only the columns of the target table that can be given a value. */
 function keepKnown(
   columns: string[],
   table: TableInfo | null,
 ): { kept: string[]; dropped: string[] } {
   if (!table) return { kept: columns, dropped: [] };
-  const names = new Set(table.columns.map((c) => c.name.toLowerCase()));
+  const names = new Set(table.columns.filter((c) => !c.computed).map((c) => c.name.toLowerCase()));
   const kept: string[] = [];
   const dropped: string[] = [];
   for (const c of columns) {
     (names.has(c.toLowerCase()) ? kept : dropped).push(c);
   }
   return { kept, dropped };
+}
+
+/** Why columns were left out of the INSERTs into `table`. */
+export function ignoredColumnsWarnings(ignored: string[], table: TableInfo): string[] {
+  const computed = ignored.filter((name) => findColumnInfo(table, name)?.computed);
+  const unknown = ignored.filter((name) => !computed.includes(name));
+  return [
+    ...(unknown.length > 0 ? [`Ignored columns not in "${table.name}": ${unknown.join(", ")}.`] : []),
+    ...(computed.length > 0 ? [`Ignored columns computed by "${table.name}": ${computed.join(", ")}.`] : []),
+  ];
+}
+
+function findColumnInfo(table: TableInfo, name: string): ColumnInfo | undefined {
+  return table.columns.find((column) => column.name.toLowerCase() === name.toLowerCase());
 }
 
 /** A value that must be emitted verbatim (not quoted), e.g. a key subquery. */
@@ -153,7 +168,13 @@ export function generateInserts(
     );
   }
 
-  const shape = detectNestedShape(result);
+  const hiddenValueCount = result.opaque_cells?.length ?? 0;
+  if (hiddenValueCount > 0) {
+    warnings.push(`The result only has a label for ${hiddenValueCount} binary or special value(s): written as NULL.`);
+  }
+  const writable: QueryResult = { ...result, rows: rowsWithoutLabels(result) };
+
+  const shape = detectNestedShape(writable);
 
   if (shape) {
     const parentCols = shape.parentIndexes.map((i) => result.columns[i]);
@@ -174,20 +195,12 @@ export function generateInserts(
 
       const parentKept = keepKnown(parentCols, parentTable);
       const childKept = keepKnown(childCols, childTable);
-      if (parentKept.dropped.length) {
-        warnings.push(
-          `Ignored columns not in "${parentTable.name}": ${parentKept.dropped.join(", ")}.`,
-        );
-      }
-      if (childKept.dropped.length) {
-        warnings.push(
-          `Ignored columns not in "${childTable.name}": ${childKept.dropped.join(", ")}.`,
-        );
-      }
+      warnings.push(...ignoredColumnsWarnings(parentKept.dropped, parentTable));
+      warnings.push(...ignoredColumnsWarnings(childKept.dropped, childTable));
 
       const pk = primaryKeyOf(parentTable);
       const colIndex = new Map(result.columns.map((c, i) => [c, i]));
-      const groups = buildNestedGroups(result, shape);
+      const groups = buildNestedGroups(writable, shape);
       const out: string[] = [];
 
       for (const group of groups) {
@@ -241,11 +254,9 @@ export function generateInserts(
     warnings.push(`Mapped rows → "${table.name}".`);
   }
   const { kept, dropped } = keepKnown(result.columns, table);
-  if (dropped.length) {
-    warnings.push(`Ignored columns not in "${name}": ${dropped.join(", ")}.`);
-  }
+  if (table) warnings.push(...ignoredColumnsWarnings(dropped, table));
   const colIndex = new Map(result.columns.map((c, i) => [c, i]));
-  const out = result.rows.map((row) =>
+  const out = writable.rows.map((row) =>
     insertStatement(
       name,
       kept,

@@ -6,6 +6,8 @@ import type { RunRecord } from "./domain/runHistory";
 import type { MigrationApplication } from "./domain/migrationStatus";
 import type { RunCondition } from "./domain/runConditions";
 import type { ParameterValue } from "./domain/queryParameters";
+import type { RowChanges } from "./domain/rowChanges";
+import type { RowEditsByResultSet } from "./domain/rowEdits";
 
 /** The differentiated SQL block kinds Graft targets (see roadmap v1.0). */
 export type BlockType =
@@ -28,11 +30,27 @@ export interface QueryResult {
   total_rows?: number;
   /** True when the backend capped the returned rows. */
   truncated?: boolean;
+  /** `[row, column]` of the cells holding a label instead of their value
+   *  (see domain/opaqueCells); absent without any. */
+  opaque_cells?: [number, number][];
   /** Every statement of the script that returned rows, in order, when there
    *  are several (see domain/resultSets); the fields above show one of them. */
   statement_results?: ResultSet[];
   /** Index in `statement_results` of the result set shown above. */
   shown_statement_result?: number;
+  /** The run that produced it, noted by the store. */
+  source?: ResultSource;
+}
+
+/** What a result was read with: whether its rows can be written back, and
+ *  where to, depends on it. */
+export interface ResultSource {
+  /** The SQL sent, favorites expanded. */
+  sql: string;
+  /** The project database it ran on; absent: the main one. */
+  databaseId?: string;
+  /** Where that database was then: the project may point it elsewhere since. */
+  connection: DbConnection;
 }
 
 /** The rows one statement of a script returned. */
@@ -41,6 +59,7 @@ export interface ResultSet {
   rows: QueryResult["rows"];
   total_rows: number;
   truncated: boolean;
+  opaque_cells?: [number, number][];
 }
 
 /** Character offsets in a block's SQL, `from` included, `to` excluded. */
@@ -102,6 +121,10 @@ export interface SqlBlockData {
   history?: RunRecord[];
   /** A result kept to compare the next runs with (not saved in the file). */
   baseline?: QueryResult;
+  /** Changes waiting for review in the result's rows (not saved in the file). */
+  rowEdits?: RowEditsByResultSet;
+  /** Blocks written from changes made in a result's rows. */
+  rowChanges?: RowChanges;
   /** Migration blocks: when and where it last ran in full without error. */
   appliedMigration?: MigrationApplication;
   /** The added project database it runs on (see domain/projectDatabases); absent: the main one. */
@@ -140,6 +163,8 @@ export interface ResultBlockData {
   status: ExecStatus;
   result: QueryResult | null;
   error: string | null;
+  /** Changes waiting for review in the result's rows (not saved in the file). */
+  rowEdits?: RowEditsByResultSet;
   resultView?: ResultView;
   /** Plot configuration for the "chart" result view. */
   chartConfig?: ChartConfig;
@@ -193,6 +218,9 @@ export interface ColumnInfo {
   /** Default value as SQL (`'eu'`, `0`, `now()`); absent without one, for
    *  generated columns, and in schemas cached before defaults were read. */
   default?: string;
+  /** Its value can't be given: computed from other columns, or an identity
+   *  the database insists on assigning (`GENERATED ALWAYS`). */
+  computed?: boolean;
 }
 
 /** `column` in this table references `to_table(to_column)`. */

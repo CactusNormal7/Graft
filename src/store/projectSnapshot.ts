@@ -3,7 +3,7 @@ import type { DbConnection, DbEngine } from "../domain/connections";
 import { findDatabaseConnection } from "../domain/projectDatabases";
 import type { SqlBlockData } from "../types";
 import type { GraftState } from "./graftState";
-import type { Page } from "./canvasModel";
+import type { AnyNode, Page } from "./canvasModel";
 import type { ProjectSnapshot } from "./notebookFormat";
 
 /** All pages, with the active one refreshed from the working copy
@@ -12,6 +12,17 @@ export function pagesWithActiveCommitted(state: GraftState): Page[] {
   return state.pages.map((page) =>
     page.id === state.activePageId ? { ...page, nodes: state.nodes, edges: state.edges } : page,
   );
+}
+
+/** `change` applied to the nodes of every page. */
+export function withChangedNodes(
+  state: GraftState,
+  change: (nodes: AnyNode[]) => AnyNode[],
+): Pick<GraftState, "nodes" | "pages"> {
+  return {
+    nodes: change(state.nodes),
+    pages: state.pages.map((page) => ({ ...page, nodes: change(page.nodes) })),
+  };
 }
 
 export function snapshotProject(state: GraftState): ProjectSnapshot {

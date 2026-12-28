@@ -96,12 +96,17 @@ carte de survol et l'infobulle de l'explorateur.
 **Valeurs par défaut** : `ColumnInfo.default` est l'expression SQL telle que
 le moteur la donne : PostgreSQL `pg_get_expr(adbin)` (hors colonnes générées,
 et absente pour un `serial`, dont le `nextval` est sous-entendu par
-`generated`), SQLite `pragma_table_info.dflt_value`, MySQL
+`generated`), SQLite `pragma_table_xinfo.dflt_value`, MySQL
 `COLUMN_DEFAULT` remis en SQL par `default_as_sql` : MariaDB l'écrit déjà
 quoté, MySQL 8 écrit une chaîne sans guillemets (requotée selon le type) et
 marque une expression `DEFAULT_GENERATED` (mise entre parenthèses) ; un
 `DEFAULT NULL` explicite ne compte pas. Utilisée par le `CREATE TABLE`
 reconstruit et la carte de survol (`char(2) = 'eu'`, coupée à 24 caractères).
+
+**Colonnes calculées** : `ColumnInfo.computed` marque celles qui refusent toute
+valeur : `GENERATED ALWAYS AS (…)` sur les trois moteurs, identité `ALWAYS` sur
+PostgreSQL. En SQLite, seul `pragma_table_xinfo` les liste (`hidden` 2 ou 3) ;
+`table_info` les omet. Les INSERT générés les laissent de côté.
 
 **Définition des vues** : `TableInfo.definition` (vues seulement) donne un
 `CREATE` prêt à modifier : PostgreSQL `CREATE OR REPLACE VIEW` (ou `CREATE
@@ -143,12 +148,32 @@ fermeture de session, `executionSlice.refreshTransactionState` appelle
 cette base sous son verrou. PostgreSQL :
 `SELECT now() <> statement_timestamp()` en protocole simple (`now()` est figé au
 début de la transaction) ; l'erreur `25P02` d'une transaction avortée compte
-comme « ouverte ». MariaDB : `@@in_transaction`. MySQL n'expose rien (réponse
-`None`, rien n'est affiché). SQLite : un `BEGIN` refusé (« within a
+comme « ouverte ». MariaDB : `@@in_transaction`. MySQL n'a pas cette variable :
+Graft y pose un `SAVEPOINT` puis le libère, ce qui n'échoue (erreur 1305) que
+hors transaction ; avec `autocommit = 0`, la réponse est donc toujours
+« ouverte », et le refus d'un script-transaction explique comment en sortir
+(`AUTOCOMMIT_OFF_REFUSAL`). SQLite : un `BEGIN` refusé (« within a
 transaction ») signifie ouverte ; accepté, il est aussitôt annulé (`ROLLBACK`
 d'une transaction vide, sans verrou pris). La barre d'état affiche alors
 *Transaction open* avec **Commit** / **Rollback** (`endTransaction`, qui exécute
 `COMMIT` ou `ROLLBACK` sur la session).
+
+**Script-transaction** : un SQL qui est une transaction de bout en bout
+(`isTransactionScript`, `src/domain/transactionScript.ts` : `BEGIN; … COMMIT;`
+sans autre début ni fin) part avec `isTransaction: true`. `session.rs`
+(`SqlToRun::Transaction`) l'applique alors en entier ou pas du tout : refus si
+la session est déjà dans une transaction (elle appartient à l'utilisateur),
+`ROLLBACK` après un échec, et session fermée si ce `ROLLBACK` ne peut pas être
+confirmé. Sans cela, l'échec laisserait la transaction ouverte avec les
+premières instructions, qu'un `COMMIT` ultérieur validerait.
+
+**Changements de lignes** (`SqlToRun::RowChanges`, commande `apply_row_changes`) :
+même garantie, avec un contrôle en plus. Les instructions arrivent séparées et
+sont exécutées une à une ; entre `BEGIN` et `COMMIT`, chacune doit toucher
+exactement une ligne, sinon `ROLLBACK` et une erreur qui cite l'instruction
+(`RunFailure::RowCount`), située dans le bloc. MySQL compte les lignes
+**trouvées** (`CLIENT_FOUND_ROWS`, posé par sqlx) : réécrire la même valeur
+n'est pas une erreur.
 
 **Annulation** : à l'ouverture, la session note son identifiant sur le serveur
 (`pg_backend_pid()`, `CONNECTION_ID()`) dans un `CancelTarget`. Pendant une
@@ -301,7 +326,13 @@ Graft/
 │   │   ├── wheelGesture.ts   # geste de molette : axe, fin de défilement, inertie du trackpad
 │   │   ├── nodeArrangement.ts # aligner / répartir une sélection (rectangles absolus → coins)
 │   │   ├── diagnostics.ts    # requêtes de santé DBA par moteur (sessions, verrous, tailles, index, clés, rôles…)
-│   │   ├── rowSql.ts         # SQL des actions par ligne (UPDATE / DELETE / dupliquer / ouvrir)
+│   │   ├── resultSource.ts   # table lue par un résultat, d'après son SQL, ou la raison d'un refus
+│   │   ├── rowSql.ts         # où réécrire les lignes d'un résultat (clé, colonnes), valeur saisie, condition de clé
+│   │   ├── rowEdits.ts       # modifications en attente sur un résultat : cellules, lignes ajoutées / supprimées
+│   │   ├── rowEditsSql.ts    # ces modifications en une transaction, une instruction par ligne, sans conflit évitable
+│   │   ├── rowChanges.ts     # bloc de changements de lignes : SQL d'origine ou modifié, appliqué ou non, découpe par instruction
+│   │   ├── opaqueCells.ts    # cellules dont le résultat n'a qu'une étiquette (`<3 bytes>`)
+│   │   ├── transactionScript.ts # reconnaît un script `BEGIN; … COMMIT;`
 │   │   ├── sessionControl.ts # colonnes d'identifiant de session d'un résultat, SQL pour arrêter une session
 │   │   ├── sqlFormat.ts      # quoteIdent / quoteTableName / sqlLiteral (échappement SQL centralisé)
 │   │   ├── sqlErrorLocation.ts # où une erreur SQL se situe dans le bloc (position PG, messages SQLite/MySQL)
@@ -334,6 +365,7 @@ Graft/
 │   │   ├── notebookFormat.ts # (dé)sérialisation du `.graft`, migration des anciennes versions
 │   │   ├── projectSnapshot.ts# vues en lecture seule partagées (pages à jour, instantané du projet, base explorée / base d'un bloc, dialectes)
 │   │   ├── unsavedChanges.ts # empreinte « dirty », confirmation avant abandon
+│   │   ├── pendingRowEdits.ts # modifications de lignes en attente sur le canvas : comptage, confirmation avant perte
 │   │   ├── projectFileSync.ts # dernier contenu connu du .graft, détection d'un changement extérieur
 │   │   ├── useProjectFileWatch.ts # vérifie le .graft quand la fenêtre revient au premier plan
 │   │   ├── recentProjects.ts # projets récents (localStorage)
@@ -346,6 +378,7 @@ Graft/
 │   │       ├── blocksSlice.ts       # nœuds : blocs SQL, blocs résultat, zones
 │   │       ├── linksSlice.ts        # liens stockés (flow, result) : tracé, légende, inversion
 │   │       ├── executionSlice.ts    # exécution : bloc, chaîne, « jusqu'ici », tout
+│   │       ├── rowEditsSlice.ts     # modifications des lignes d'un résultat, bloc de relecture
 │   │       ├── snippetsSlice.ts     # favoris {{nom}}
 │   │       ├── dataTransferSlice.ts # INSERT générés, import .json/.csv/.sql
 │   │       ├── autoRefreshSlice.ts  # relance périodique d'un bloc en lecture seule (session seulement)
@@ -449,9 +482,14 @@ Graft/
    instruction, plus les `WITH … DELETE/UPDATE/INSERT/MERGE`) passe d'abord
    par une confirmation native (`confirmDialog`). `runBlock` demande pour un
    bloc ; `runChain`, `runUpTo`, `runAll` et `runZone` demandent **une fois** pour toute
-   la série, puis exécutent via `executeBlock` (interne, sans question).
+   la série, puis exécutent via `executeBlock` (interne, sans question). La même
+   question (`confirmRun`) couvre les lignes modifiées qu'une exécution
+   remplacerait, et un bloc de changements lancé à contretemps (déjà appliqué, ou
+   que plus aucun tableau ne porte) : un seul dialogue, même quand plusieurs
+   raisons s'ajoutent. Les lancements groupés passent par `runConfirmedSequence`,
+   qui en écarte d'abord les blocs de changements (`holdsRowChanges`).
 2. Le store passe le bloc en `running` et appelle la commande Tauri
-   `execute_sql` avec `{ connection, sql, maxRows: MAX_FETCH_ROWS }`
+   `execute_sql` avec `{ connection, sql, maxRows: MAX_FETCH_ROWS, isTransaction }`
    (`src/database.ts`). Si le SQL (favoris développés) contient des
    paramètres `:nom`, `planBlockRun` (`domain/queryParameters.ts`) le découpe
    autour d'eux et appelle à la place `execute_parameterized_sql` avec
@@ -482,7 +520,12 @@ Graft/
    les précédentes arrivent dans `earlier_result_sets` (19 au plus, les plus
    récentes ; absent pour un résultat unique). Sur SQLite, un résultat vide
    garde ses **noms de colonnes** (lus via `prepare`) pour afficher les
-   en-têtes.
+   en-têtes. Une valeur que le JSON ne porte pas (octets non textuels en SQLite et
+   MySQL, nombre infini…) devient une étiquette (`<3 bytes>`) dont la place est
+   notée dans `opaque_cells` (`[ligne, colonne]`, absent sans aucune) : un vrai
+   texte `<3 bytes>` reste un texte. `domain/opaqueCells.ts` s'en sert pour ne
+   jamais réécrire une étiquette (édition, copie de ligne, INSERT générés) ; le
+   serveur MCP suit la même règle.
 4. Le résultat (`QueryResult { columns, rows, rows_affected, elapsed_ms,
    total_rows, truncated }`) passe par `withStatementResults`
    (`domain/resultSets.ts`) : s'il y a plusieurs jeux de résultats, il les
@@ -553,12 +596,16 @@ par exemple une base de reporting à côté de la base applicative.
   `connectionOfBlock`. Un bloc dont la base a été retirée **ne bascule jamais**
   sur une autre : il échoue avec un message tant qu'on ne lui en choisit pas
   une (puce de base dans son en-tête, `setBlockDatabase`). Retirer une base
-  utilisée par des blocs demande confirmation et ferme sa session.
+  utilisée par des blocs, ou dont des lignes ont des modifications en attente,
+  demande confirmation ; les modifications sont alors abandonnées et sa session
+  fermée.
 - **Changer la connexion d'une base ajoutée** (`changeDatabaseConnection`,
   crayon de sa ligne dans les réglages, même formulaire que l'ajout) : elle
   garde son id et son nom, donc ses blocs la suivent ; le mot de passe saisi
   va au trousseau, l'ancienne session est fermée et l'explorateur la montre à
-  sa nouvelle adresse.
+  sa nouvelle adresse. Comme `changeConnection` pour la base principale (réglages
+  et *Choose a SQLite file…*), elle demande d'abord (`confirmMovingDatabase`) si des
+  modifications de lignes seraient perdues ; un refus ne change rien.
 - **Base explorée** (`activeDatabaseId`, null : la principale ; jamais
   sauvegardée) : c'est elle que décrivent `dbSchema`, `dbRoutines`, `dbEnums`,
   `dbSequences`, `schema` et `dbStatus`. `refreshSchema` introspecte
@@ -581,6 +628,11 @@ par exemple une base de reporting à côté de la base applicative.
   transactions ouvertes.
 
 ### Modifications non sauvegardées
+Fermer, changer ou recharger un projet et quitter Graft comptent aussi les
+modifications de lignes en attente (`unsavedWork`) : le `.graft` ne les contient
+jamais (`notebookFormat` retire `rowEdits`), donc elles ne rendent pas le projet
+« dirty », mais les perdre se confirme.
+
 Le projet est **« dirty »** quand ce qui serait écrit sur disque diffère de ce
 qui a été sauvegardé ou ouvert en dernier. Plutôt que de marquer chaque action,
 le store compare une **empreinte** (`fingerprint` = `serializeNotebook` en JSON,
@@ -824,11 +876,12 @@ positions (`findTableReferences` : tables de `FROM`, `JOIN`, `INSERT INTO`,
 
 | Commande | Signature | Rôle |
 |----------|-----------|------|
-| `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
+| `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>, is_transaction: Option<bool>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; `is_transaction` : tout ou rien (voir « Script-transaction ») ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
 | `execute_parameterized_sql` | `(connection: ConnectionConfig, statement: { fragments: Vec<String>, values: Vec<Option<String>> }, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute **une** instruction aux paramètres `:nom` découpée par le front (`fragments.len() == values.len() + 1`, au moins une valeur) ; les valeurs sont liées, jamais insérées dans le SQL (voir Sécurité) |
-| `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines, enums, sequences }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`) ; **enums** PostgreSQL (`pg_enum`, valeurs dans l'ordre `enumsortorder`, absent si aucun ; ceux d'extensions exclus) ; **sequences** PostgreSQL (`pg_sequence` : type, pas, colonne propriétaire via `pg_depend` pour `serial` / `identity`, absent si aucune ; celles d'extensions exclues). Une vue matérialisée est une `view` avec `materialized: true`. PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
+| `apply_row_changes` | `(connection: ConnectionConfig, statements: Vec<String>) -> Result<QueryResult, SqlError>` | applique les changements d'un bloc de relecture : `BEGIN`, une instruction par ligne, `COMMIT` ; chacune touche exactement une ligne, ou tout est annulé (voir « Changements de lignes »). Mises bout à bout, les instructions sont le SQL du bloc : `position` s'y rapporte |
+| `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines, enums, sequences }` : tables/vues avec colonnes (type, notnull, pk, `generated`, `computed`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`) ; **enums** PostgreSQL (`pg_enum`, valeurs dans l'ordre `enumsortorder`, absent si aucun ; ceux d'extensions exclus) ; **sequences** PostgreSQL (`pg_sequence` : type, pas, colonne propriétaire via `pg_depend` pour `serial` / `identity`, absent si aucune ; celles d'extensions exclues). Une vue matérialisée est une `view` avec `materialized: true`. PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
 | `reset_session` | `(connection: Option<ConnectionConfig>) -> Result<(), String>` | ferme la session de cette base, ou toutes sans argument (transaction en cours annulée) |
-| `transaction_state` | `(connection: ConnectionConfig) -> Result<Option<bool>, String>` | la session de cette base est-elle dans une transaction ? (`None` : le moteur ne sait pas le dire, MySQL) |
+| `transaction_state` | `(connection: ConnectionConfig) -> Result<Option<bool>, String>` | la session de cette base est-elle dans une transaction ? (`None` : la session n'a pas pu répondre) |
 | `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours, quelle que soit sa base (tous moteurs) ; `false` si rien ne s'exécute |
 | `test_connection` | `(connection: ConnectionConfig, password: Option<String>) -> Result<String, String>` | vérifie une connexion avant de l'enregistrer ; renvoie la version du serveur |
 | `save_password` / `delete_password` / `has_password` | `(credential_id, …)` | mot de passe d'une connexion dans le trousseau du système (jamais relu par le webview) |
@@ -970,6 +1023,10 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
           "appliedAt": "2026-12-17T10:00:00.000Z",
           "target": "billing.db",          // describeConnection() de la base visée
           "sqlFingerprint": "3f2a9c1e"     // FNV-1a du SQL, espaces normalisés
+        },
+        "rowChanges": {                    // blocs écrits depuis un tableau de résultat ; absent sinon
+          "sqlFingerprint": "9be41d07",    // SQL écrit par Graft, pour reconnaître une modification à la main
+          "appliedAt": "2026-12-17T10:00:00.000Z" // dernière exécution réussie ; absent avant
         },
         "emitToBlock": false,              // si true : résultat routé vers un bloc lié
         "linkedResultId": null,            // id du bloc résultat lié (si spawn)
@@ -1213,7 +1270,9 @@ touchent aucune ligne. Le `CREATE TABLE` (`createTableSql`) est reconstruit
 depuis `TableInfo` : types, `NOT NULL`, valeurs par défaut (`ColumnInfo.default`),
 PK, FK, contraintes `CHECK` (`TableInfo.checks`) et index hors PK. SQLite ne
 liste pas ses `CHECK` : le commentaire de tête (`rebuiltSchemaHeader`) le dit
-alors. `checks` vient de
+alors. Il nomme aussi les colonnes calculées (`ColumnInfo.computed`), écrites
+comme des colonnes ordinaires : l'introspection ne lit pas leur expression.
+`checks` vient de
 `pg_get_constraintdef` (PostgreSQL) et de `information_schema.CHECK_CONSTRAINTS`
 joint à `TABLE_CONSTRAINTS` (MySQL 8.0.16+, MariaDB ; un serveur plus ancien
 n'a pas cette table et donne une liste vide plutôt qu'une erreur).
@@ -1345,7 +1404,7 @@ changement de `nodes`/`edges`, de page ou de projet. Une étape se ferme après
 `CANVAS_STEP_DELAY_MS` (400 ms) d'immobilité : un glisser fait une seule
 étape. Elle n'est empilée que si `structureSignature` change, c'est-à-dire la
 structure sans les données « vivantes » (`sql`, `text`, statut, résultat,
-historique, référence, vue de résultat…). `restoreStructure` remet la
+historique, référence, vue de résultat, modifications de lignes…). `restoreStructure` remet la
 structure d'une étape en gardant ces données vivantes pour les nœuds encore
 là (un nœud supprimé revient tel qu'il était) et la sélection actuelle.
 Historique par page (50 étapes), remis à zéro au changement de page ou de
@@ -1472,24 +1531,73 @@ menu de ligne de `ResultTable` propose une entrée par identifiant entier
 et ouvre `stopSessionSql` dans un bloc `script` : annulation de l'instruction,
 fin de session en commentaire.
 
-**Actions par ligne (`rowSql.ts`)** — les entrées « Edit value / Set NULL /
-Open row / Duplicate row / Delete row » du menu contextuel **génèrent du SQL dans un
-nouveau bloc `script`** (`store.openSqlBlock`) au lieu de modifier la base
-directement : pour une audience DBA, une écriture se relit avant d'être
-exécutée. *Edit value* remplace la cellule par un champ (`CellEditor`, état
-`editedCell` de `ResultTable`, effacé quand les colonnes changent) ;
-`editedCellValue` garde un nombre en nombre si le texte en est un, sinon le
-littéral est une chaîne échappée (`sqlLiteral`) que la base convertit. `resolveRowTarget(columns, dbSchema)` n'accepte une cible que si
-elle est sûre : pas de nom de colonne dupliqué, **toutes** les colonnes du
-résultat appartiennent à une seule table (vues exclues ; à égalité, la table
-ayant exactement ces colonnes, sinon refus « ambiguë »), table avec clé
-primaire déclarée, et **toute** la clé (composite comprise) présente dans le
-résultat. Sinon l'action est grisée et `hint` (infobulle) en donne la raison —
-`ContextMenu` (`components/ui/`) utilise `aria-disabled` plutôt que `disabled` pour que
-l'infobulle reste visible. La clé d'une ligne est comparée avec `sqlEquals`
-(`IS NULL` pour une clé nulle). La duplication omet une clé
-`INTEGER PRIMARY KEY` (alias de rowid, assignée par SQLite) et recopie toute
-autre clé avec un commentaire demandant de la modifier.
+**Édition groupée des lignes** — les cellules modifiées, lignes ajoutées et
+lignes supprimées attendent dans `rowEdits`, à côté du résultat (données du bloc
+ou du bloc résultat), **par jeu de résultats** ; `result.rows` garde les valeurs
+de la base. Une ligne est désignée par son indice dans `result.rows`, jamais par
+sa position affichée : tri, filtre et pages n'y changent rien.
+- `resultSource.ts` lit le SQL exécuté (`result.source`) pour savoir de quelle
+  table viennent les lignes. Les noms de colonnes ne suffisent pas : une
+  jointure peut renvoyer exactement `id, name`. Tout ce qui n'est pas la lecture
+  simple d'une table (jointure, regroupement, `UNION`, sous-requête, vue,
+  colonne calculée ou renommée) est refusé avec sa raison.
+- `rowSql.ts` (`resolveRowTarget`) exige en plus la clé primaire **entière** et
+  non binaire. `editedCellValue` garde un nombre en nombre ou un booléen en
+  booléen d'après le type de la colonne ; au-delà de 15 chiffres, le texte est
+  gardé tel quel pour ne rien arrondir. Côté Rust, un entier hors de ±2^53
+  arrive lui aussi en texte (`integer_to_json`), sinon deux clés voisines se
+  confondraient.
+- `rowEditsSql.ts` écrit la transaction. La clé du `WHERE` est l'ancienne ; une
+  colonne non renseignée d'une ligne ajoutée est omise (valeur par défaut). Une
+  instruction passe avant une autre quand elle libère une valeur unique ou une
+  référence de la table à elle-même. Deux lignes qui **échangent** une valeur
+  unique n'ont pas d'ordre possible : la base refuse, tout est annulé.
+- `rowEditsSlice.reviewRowEdits` ouvre le bloc de relecture ; `editRows` le
+  réécrit à chaque changement tant que son SQL est celui généré (`review.sql`),
+  jamais s'il a été modifié à la main. Quand ce SQL exact a réussi,
+  `settleReviewedEdits` vide les modifications et relance la requête source.
+- Le bloc de relecture porte `rowChanges` (`domain/rowChanges.ts`), sauvegardé
+  dans le `.graft` et gardé par ses copies. `executeBlock` envoie son SQL à
+  `apply_row_changes` tant que c'est celui écrit par Graft (`isAsWritten`) ;
+  modifié à la main, il part comme un script-transaction ordinaire, sans
+  contrôle du nombre de lignes. Un succès du bloc entier note `appliedAt`.
+  Aucun lancement groupé ne l'exécute ; un lancement direct demande s'il est
+  déjà appliqué. Il n'est ni découpé ni fusionné : ses morceaux perdraient cette
+  protection.
+- **Perte acceptée** : `withoutRowEditsOf` (`store/pendingRowEdits.ts`) oublie les
+  modifications et vide leur bloc (`NO_CHANGES_SQL`), sur toutes les pages :
+  nouvelle exécution (`writeOutcome`), changement de connexion, changement ou
+  retrait de la base. Un SQL
+  modifié à la main est gardé, et son lancement demande confirmation, puisque
+  plus aucun tableau ne porte ces changements.
+- **Base d'origine** : `result.source.connection` garde la connexion d'où
+  viennent les lignes. `isSameTarget` (`domain/connections.ts`) la compare à
+  l'actuelle : même fichier, ou même serveur, base, utilisateur et bastion ; le mot
+  de passe et TLS ne comptent pas. Différente, `rowTargetOf` refuse
+  l'édition jusqu'à la prochaine exécution, le bloc de relecture demande avant
+  d'écrire ailleurs et ne vide alors pas les modifications. C'est le filet pour
+  les chemins sans question propre : bloc de relecture pointé sur une autre
+  base, bloc supprimé puis ramené par l'annulation. Un projet relu du disque
+  repart sans résultat, et la fusion externe refuse un fichier dont la connexion
+  a changé.
+- Une cellule peut être refusée seule : `rowRefusal` (clé NULL ou connue par sa
+  seule étiquette, toute la ligne), `columnRefusal` (colonne calculée),
+  étiquette. `useRowEditing.cellRefusalOf` réunit les trois pour le tableau, les
+  menus et Tab, qui saute ces cellules.
+- `cellBeingEdited` (store) est la cellule ouverte : avec les modifications en
+  attente, elle suspend le rafraîchissement automatique.
+
+Côté rendu : `ResultTable` (données, vues, pages) → `ResultGrid` (tableau),
+`CellEditor` (champ), `RowEditBar` (compteur, *Discard all*, *Review SQL*, raison
+d'un refus), `rowMenus.ts` (menus), `useRowEditing` (gestes). Une entrée de menu
+indisponible utilise `aria-disabled` plutôt que `disabled` pour que son
+infobulle, la raison, reste visible.
+
+La page *All* peut montrer 5 000 lignes : `ResultRow` est mémoïsé, et un geste
+ne refait que les lignes qu'il touche. Pour cela, `withPendingChanges` garde le
+même objet pour une ligne sans modification, `useRowEditing` et les menus
+gardent leur identité pendant l'édition, et la cellule ouverte arrive par
+`openColumnIndex`, dans sa seule ligne.
 
 Structure du rendu : `.sql-block__result` (colonne flex, **sans** scroll) →
 `.result-view` → `.result-view__body` (**le** conteneur scrollable) puis
@@ -1817,8 +1925,8 @@ Clarifier l'intention exacte avant de planifier quoi que ce soit.
   — l'essentiel de la v0.2 est donc déjà là.
 - **Ergonomie éditeur classique** : sidebar avec schéma live (recherche, arbre
   tables/colonnes, double-clic pour insérer au curseur), actions par bloc
-  (renommer, dupliquer, supprimer), table de résultats numérotée avec copie
-  cellule au double-clic.
+  (renommer, dupliquer, supprimer), table de résultats numérotée, modifiable au
+  double-clic (copie de la cellule quand elle ne l'est pas).
 - **SQLite, PostgreSQL et MySQL** sont branchés. PostgreSQL : tous les schémas
   utilisateur sont introspectés (tables et routines hors `search_path`
   qualifiées), avec les types énumérés, les vues matérialisées et les séquences.

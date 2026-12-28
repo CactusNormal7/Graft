@@ -9,6 +9,7 @@
 import { confirmDialog } from "../native";
 import type { GraftState } from "./graftState";
 import { serializeProject } from "./notebookFormat";
+import { countRowEditsInProject, pendingChangesText } from "./pendingRowEdits";
 import { snapshotProject } from "./projectSnapshot";
 
 /** Serialized content as last saved/opened; null while no project is open. */
@@ -34,13 +35,24 @@ export function stopTrackingProject() {
   savedFingerprint = null;
 }
 
-/** Ask before discarding unsaved changes. Resolves to true to go ahead. */
+/** What leaving or reloading the project would lose, as a list of words to put
+ *  in a question: unsaved edits, and row changes the file never holds. */
+export function unsavedWork(state: GraftState): string[] {
+  const rowEditCount = countRowEditsInProject(state);
+  return [
+    ...(hasUnsavedChanges(state) ? ["unsaved changes"] : []),
+    ...(rowEditCount > 0 ? [pendingChangesText(rowEditCount)] : []),
+  ];
+}
+
+/** Ask before discarding unsaved work. Resolves to true to go ahead. */
 export async function confirmDiscardChanges(state: GraftState): Promise<boolean> {
-  if (!hasUnsavedChanges(state)) return true;
+  const lostWork = unsavedWork(state);
+  if (lostWork.length === 0) return true;
   const name = state.projectName ?? "The current project";
   return confirmDialog(
     "Unsaved changes",
-    `"${name}" has unsaved changes that will be lost.`,
+    `"${name}" has ${lostWork.join(" and ")} that will be lost.`,
     "Discard changes",
   );
 }

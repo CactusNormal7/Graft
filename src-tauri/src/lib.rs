@@ -37,7 +37,7 @@ fn has_unsaved_changes<R: Runtime>(app: &AppHandle<R>) -> bool {
 fn confirm_discard<R: Runtime>(app: &AppHandle<R>, proceed: impl FnOnce() + Send + 'static) {
     let handle = app.clone();
     app.dialog()
-        .message("The project has unsaved changes. Quit without saving?")
+        .message("The project has unsaved changes, or changes in results not applied to the database. Quit without saving?")
         .title("Unsaved changes")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
@@ -78,6 +78,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             db::execute_sql,
+            db::apply_row_changes,
             db::execute_parameterized_sql,
             db::introspect_schema,
             db::test_connection,

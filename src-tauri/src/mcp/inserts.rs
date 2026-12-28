@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use crate::db::{ConnectionConfig, ForeignKey, QueryResult, TableInfo};
+use crate::db::{ColumnInfo, ConnectionConfig, ForeignKey, QueryResult, TableInfo};
 
 /// Minimum share of result columns a table must have to be the target.
 const MATCH_THRESHOLD: f64 = 0.6;
@@ -65,6 +65,13 @@ pub fn generate_inserts(
             result.rows.len()
         ));
     }
+    if !result.opaque_cells.is_empty() {
+        warnings.push(format!(
+            "The result only has a label for {} binary or special value(s): written as NULL.",
+            result.opaque_cells.len()
+        ));
+    }
+    let result = &without_labels(result);
     if let Some(shape) = detect_nested_shape(result) {
         if let Some(sql) = relational_inserts(result, &shape, tables, dialect, &mut warnings) {
             return InsertScript { sql, warnings };
@@ -76,6 +83,16 @@ pub fn generate_inserts(
     }
     let sql = flat_inserts(result, tables, dialect, &mut warnings);
     InsertScript { sql, warnings }
+}
+
+/// The result with NULL in place of the labels standing for values it doesn't
+/// have (see `QueryResult::opaque_cells`).
+fn without_labels(result: &QueryResult) -> QueryResult {
+    let mut result = result.clone();
+    for &(row, column) in &result.opaque_cells {
+        result.rows[row][column] = Value::Null;
+    }
+    result
 }
 
 fn flat_inserts(
@@ -232,8 +249,8 @@ pub fn match_table<'a>(columns: &[String], tables: &'a [TableInfo]) -> Option<&'
         .map(|(table, _)| table)
 }
 
-/// The result columns among `indexes` that `table` has; the others are named
-/// in a warning. Without a table, all are kept.
+/// The result columns among `indexes` that `table` has and can be given a
+/// value for; the others are named in a warning. Without a table, all are kept.
 fn keep_known(
     result: &QueryResult,
     indexes: &[usize],
@@ -244,12 +261,21 @@ fn keep_known(
     let Some(table) = table else {
         return indexes.to_vec();
     };
-    let (kept, dropped): (Vec<usize>, Vec<usize>) = indexes
+    let (kept, dropped): (Vec<usize>, Vec<usize>) = indexes.iter().partition(|&&index| {
+        find_column(table, &result.columns[index]).is_some_and(|column| !column.computed)
+    });
+    let (computed, unknown): (Vec<usize>, Vec<usize>) = dropped
         .iter()
         .partition(|&&index| has_column(table, &result.columns[index]));
-    if !dropped.is_empty() {
-        let names = column_names(result, &dropped).join(", ");
+    if !unknown.is_empty() {
+        let names = column_names(result, &unknown).join(", ");
         warnings.push(format!("Ignored columns not in \"{table_name}\": {names}."));
+    }
+    if !computed.is_empty() {
+        let names = column_names(result, &computed).join(", ");
+        warnings.push(format!(
+            "Ignored columns computed by \"{table_name}\": {names}."
+        ));
     }
     kept
 }
@@ -261,11 +287,15 @@ fn find_foreign_key<'a>(child: &'a TableInfo, parent: &TableInfo) -> Option<&'a 
         .find(|key| key.to_table.eq_ignore_ascii_case(&parent.name))
 }
 
-fn has_column(table: &TableInfo, name: &str) -> bool {
+fn find_column<'a>(table: &'a TableInfo, name: &str) -> Option<&'a ColumnInfo> {
     table
         .columns
         .iter()
-        .any(|column| column.name.eq_ignore_ascii_case(name))
+        .find(|column| column.name.eq_ignore_ascii_case(name))
+}
+
+fn has_column(table: &TableInfo, name: &str) -> bool {
+    find_column(table, name).is_some()
 }
 
 fn column_names(result: &QueryResult, indexes: &[usize]) -> Vec<String> {
@@ -445,7 +475,6 @@ fn literal(dialect: Dialect, value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::ColumnInfo;
     use serde_json::json;
 
     fn table(name: &str, kind: &str, columns: &[&str]) -> TableInfo {
@@ -462,6 +491,7 @@ mod tests {
                     notnull: false,
                     pk: false,
                     generated: false,
+                    computed: false,
                     default: None,
                 })
                 .collect(),
@@ -476,6 +506,7 @@ mod tests {
 
     fn result(columns: &[&str], rows: Vec<Vec<Value>>) -> QueryResult {
         QueryResult {
+            opaque_cells: Vec::new(),
             columns: columns.iter().map(|column| column.to_string()).collect(),
             total_rows: rows.len(),
             rows,
@@ -581,6 +612,23 @@ mod tests {
         assert!(mysql.starts_with(
             "INSERT INTO `audit.users` (`id`, `name`, `active`) VALUES (1, 'O''Hara \\\\o/', 1);"
         ));
+    }
+
+    #[test]
+    fn writes_neither_labels_nor_computed_columns() {
+        let mut files = table("files", "table", &["name", "content", "size"]);
+        files.columns[2].computed = true;
+        let row = vec![json!("<3 bytes>"), json!("<3 bytes>"), json!(3)];
+        let mut data = result(&["name", "content", "size"], vec![row]);
+        data.opaque_cells = vec![(0, 1)];
+        let script = generate_inserts(&data, &[files], Dialect::Sqlite);
+        assert_eq!(
+            script.sql,
+            "INSERT INTO \"files\" (\"name\", \"content\") VALUES ('<3 bytes>', NULL);\n"
+        );
+        assert!(script
+            .warnings
+            .contains(&"Ignored columns computed by \"files\": size.".to_string()));
     }
 
     #[test]

@@ -38,9 +38,9 @@ export function ContextMenu({ x, y, actions, onClose }: Props) {
     const el = ref.current;
     if (!el) return;
     const { innerWidth: vw, innerHeight: vh } = window;
-    const rect = el.getBoundingClientRect();
-    const nx = Math.min(x, vw - rect.width - 8);
-    const ny = Math.min(y, vh - rect.height - 8);
+    // Its layout size: the opening animation shrinks what is measured on screen.
+    const nx = Math.min(x, vw - el.offsetWidth - 8);
+    const ny = Math.min(y, vh - el.offsetHeight - 8);
     setPos({ x: Math.max(4, nx), y: Math.max(4, ny) });
   }, [x, y]);
 

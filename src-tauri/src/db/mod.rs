@@ -104,12 +104,16 @@ impl ServerConnection {
 }
 
 /// Result of running a block's SQL.
-#[derive(Serialize, Debug, Default)]
+#[derive(Serialize, Debug, Default, Clone)]
 pub struct QueryResult {
     /// Column names (empty for statements that return no rows).
     pub columns: Vec<String>,
     /// Row values, each cell serialized to a JSON value. Capped at `max_rows`.
     pub rows: Vec<Vec<serde_json::Value>>,
+    /// Row and column of the cells whose text only says what is there
+    /// (`<16 bytes>`) and is not the value.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub opaque_cells: Vec<(usize, usize)>,
     /// Rows affected, for INSERT/UPDATE/DELETE/DDL statements.
     pub rows_affected: u64,
     /// Wall-clock execution time in milliseconds.
@@ -125,10 +129,13 @@ pub struct QueryResult {
 }
 
 /// The rows one statement of a script returned.
-#[derive(Serialize, Debug, Default, PartialEq)]
+#[derive(Serialize, Debug, Default, PartialEq, Clone)]
 pub struct ResultSet {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<serde_json::Value>>,
+    /// See [`QueryResult::opaque_cells`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub opaque_cells: Vec<(usize, usize)>,
     pub total_rows: usize,
     pub truncated: bool,
 }
@@ -165,6 +172,9 @@ pub struct ColumnInfo {
     /// True when the database fills the value itself (SQLite rowid alias,
     /// PostgreSQL serial/identity, MySQL AUTO_INCREMENT).
     pub generated: bool,
+    /// True when the database refuses any value written in it (`GENERATED
+    /// ALWAYS`, as an expression or a PostgreSQL identity).
+    pub computed: bool,
     /// The default value as SQL (`'eu'`, `0`, `now()`); absent without one,
     /// and for generated columns.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -322,15 +332,22 @@ fn group_index_columns(rows: Vec<IndexColumnRow>) -> HashMap<String, Vec<IndexIn
 }
 
 /// Execute a block's SQL on the project's session. `max_rows` caps how many
-/// rows are returned (defaults to `DEFAULT_MAX_ROWS`). Errors come back as
-/// display strings.
+/// rows are returned (defaults to `DEFAULT_MAX_ROWS`). `is_transaction` marks a
+/// script that opens and commits its own transaction (see
+/// [`SqlToRun::Transaction`]). Errors come back as display strings.
 #[tauri::command]
 pub async fn execute_sql(
     sessions: State<'_, SessionStore>,
     connection: ConnectionConfig,
     sql: String,
     max_rows: Option<usize>,
+    is_transaction: Option<bool>,
 ) -> Result<QueryResult, SqlError> {
+    let work = if is_transaction.unwrap_or(false) {
+        SqlToRun::Transaction(&sql)
+    } else {
+        SqlToRun::Script(&sql)
+    };
     let max_rows = max_rows.unwrap_or(DEFAULT_MAX_ROWS).max(1);
     let resolve_password = || match &connection {
         ConnectionConfig::Sqlite { .. } => Ok(None),
@@ -339,12 +356,28 @@ pub async fn execute_sql(
         }
     };
     sessions
-        .run(
-            &connection,
-            resolve_password,
-            SqlToRun::Script(&sql),
-            max_rows,
-        )
+        .run(&connection, resolve_password, work, max_rows)
+        .await
+}
+
+/// Apply the changes made in a result's rows, entirely or not at all (see
+/// [`SqlToRun::RowChanges`]). The statements put end to end are the block's
+/// SQL: an error is located in it.
+#[tauri::command]
+pub async fn apply_row_changes(
+    sessions: State<'_, SessionStore>,
+    connection: ConnectionConfig,
+    statements: Vec<String>,
+) -> Result<QueryResult, SqlError> {
+    let resolve_password = || match &connection {
+        ConnectionConfig::Sqlite { .. } => Ok(None),
+        ConnectionConfig::Postgres(server) | ConnectionConfig::Mysql(server) => {
+            server.resolve_password(None)
+        }
+    };
+    let work = SqlToRun::RowChanges(&statements);
+    sessions
+        .run(&connection, resolve_password, work, DEFAULT_MAX_ROWS)
         .await
 }
 
@@ -404,6 +437,13 @@ fn integer_value(value: &str) -> Option<i64> {
 pub(crate) enum SqlToRun<'a> {
     /// A whole script, possibly several statements, sent as is.
     Script(&'a str),
+    /// A script that begins with `BEGIN` and ends with `COMMIT`: refused when
+    /// the session is already inside a transaction, rolled back when it fails.
+    Transaction(&'a str),
+    /// The changes made in a result's rows: a transaction cut after each `;`,
+    /// from `BEGIN` to `COMMIT`. Every statement between them must change
+    /// exactly one row, or none of them is applied.
+    RowChanges(&'a [String]),
     /// One statement with bound `:name` parameters.
     Parameterized(&'a ParameterizedStatement),
 }
@@ -445,7 +485,7 @@ pub async fn cancel_query(sessions: State<'_, SessionStore>) -> Result<bool, Str
 }
 
 /// Whether the session on this database is inside a transaction (None: the
-/// engine cannot tell).
+/// session could not answer).
 #[tauri::command]
 pub async fn transaction_state(
     sessions: State<'_, SessionStore>,

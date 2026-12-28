@@ -7,11 +7,13 @@
  * A refresh stops on its own when it can no longer run safely or usefully:
  * the block is gone (deleted, another page or project), its SQL may now
  * write, or a run failed. A tick is skipped while the block is already
- * running or the window is hidden.
+ * running, the window is hidden, or its result holds pending changes, which a
+ * new result would replace.
  */
 import { mayModifyDatabase } from "../../domain/sqlStatements";
 import type { GraftState, SliceCreator } from "../graftState";
 import { isSqlNode } from "../canvasModel";
+import { isResultBeingEdited } from "../pendingRowEdits";
 
 export interface AutoRefreshSlice {
   /** Seconds between two runs, per refreshing block. */
@@ -58,7 +60,7 @@ export const createAutoRefreshSlice: SliceCreator<AutoRefreshSlice> = (set, get)
     if (!block) return stop(id, "gone");
     if (mayModifyDatabase(block.data.sql)) return stop(id, "writes");
     const isBusy = block.data.status === "running" || block.data.status === "queued";
-    if (isBusy || isWindowHidden()) return;
+    if (isBusy || isResultBeingEdited(get(), id) || isWindowHidden()) return;
     const hasSucceeded = await get().runBlock(id);
     if (!hasSucceeded && timers.has(id)) stop(id, "failed");
   };

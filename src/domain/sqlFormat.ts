@@ -32,8 +32,21 @@ export function sqlLiteral(value: SqlValue, dialect: DbEngine): string {
     if (dialect === "postgres") return value ? "TRUE" : "FALSE";
     return value ? "1" : "0";
   }
-  const escaped = dialect === "mysql" ? String(value).replace(/\\/g, "\\\\") : String(value);
-  return `'${escaped.replace(/'/g, "''")}'`;
+  if (value.includes("\r")) return literalWithCarriageReturns(value, dialect);
+  const escaped = dialect === "mysql" ? value.replace(/\\/g, "\\\\") : value;
+  return quoteText(escaped);
+}
+
+function quoteText(text: string): string {
+  return `'${text.replace(/'/g, "''")}'`;
+}
+
+/** The SQL editor only keeps `\n` line endings: a bare `\r` in a literal
+ *  would be lost there, so it is spelled out. */
+function literalWithCarriageReturns(value: string, dialect: DbEngine): string {
+  if (dialect === "sqlite") return `(${value.split("\r").map(quoteText).join(" || char(13) || ")})`;
+  const escaped = quoteText(value.replace(/\\/g, "\\\\").replace(/\r/g, "\\r"));
+  return dialect === "postgres" ? `E${escaped}` : escaped;
 }
 
 /** `ident = literal`, or `ident IS NULL` for a null value — `= NULL` never

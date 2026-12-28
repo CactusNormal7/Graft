@@ -38,7 +38,7 @@ export function tableStatementSql(table: TableInfo, statement: TableStatement, d
     case "delete":
       return deleteTemplateSql(table, dialect);
     case "create":
-      return `${rebuiltSchemaHeader(dialect)}\n${createTableSql(table, dialect)}`;
+      return `${rebuiltSchemaHeader([table], dialect)}\n${createTableSql(table, dialect)}`;
   }
 }
 
@@ -62,7 +62,7 @@ function valueLine(column: ColumnInfo, isLast: boolean): string {
 }
 
 function updateTemplateSql(table: TableInfo, dialect: DbEngine): string {
-  const nonKeyColumns = table.columns.filter((column) => !column.pk);
+  const nonKeyColumns = table.columns.filter((column) => !column.pk && !column.computed);
   const setColumns = nonKeyColumns.length > 0 ? nonKeyColumns : table.columns;
   // Each line ends with a comment, so its comma goes before it.
   const assignments = setColumns.map((column, index) => {
@@ -106,12 +106,20 @@ export function createTableSql(table: TableInfo, dialect: DbEngine): string {
   return [createTable, ...indexStatements(table, dialect)].join("\n");
 }
 
-/** The comment that opens rebuilt SQL: SQLite does not list its CHECK
- *  constraints, so it warns that they are missing. */
-export function rebuiltSchemaHeader(dialect: DbEngine): string {
-  return dialect === "sqlite"
-    ? "-- Rebuilt from the schema: CHECK constraints are not included."
-    : "-- Rebuilt from the schema.";
+/** The comment that opens rebuilt SQL, with what the schema doesn't tell:
+ *  SQLite's CHECK constraints, and how computed columns get their value. */
+export function rebuiltSchemaHeader(tables: TableInfo[], dialect: DbEngine): string {
+  const header =
+    dialect === "sqlite"
+      ? "-- Rebuilt from the schema: CHECK constraints are not included."
+      : "-- Rebuilt from the schema.";
+  const computedColumns = tables.flatMap((table) =>
+    table.columns
+      .filter((column) => column.computed)
+      .map((column) => `${quoteTableName(table.name, dialect)}.${quoteIdent(column.name, dialect)}`),
+  );
+  if (computedColumns.length === 0) return header;
+  return `${header}\n-- Written as ordinary columns, though the database computes them: ${computedColumns.join(", ")}.`;
 }
 
 function columnDefinition(column: ColumnInfo, dialect: DbEngine): string {

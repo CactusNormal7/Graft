@@ -137,12 +137,14 @@ export function ResultBlockNode({ id, data, selected }: NodeProps<ResultNode>) {
           {data.result.columns.length > 0 && (
             <div className="block-result">
               <ResultTable
+                holderId={id}
                 result={data.result}
+                rowEdits={data.rowEdits}
+                isAboutToChange={data.status === "running"}
                 view={resultView}
                 chartConfig={data.chartConfig}
                 onChartConfigChange={handleChartConfig}
                 baseline={sourceBaseline}
-                databaseId={sourceDatabaseId}
               />
             </div>
           )}

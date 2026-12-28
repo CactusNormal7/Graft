@@ -29,6 +29,12 @@ describe("sqlFormat", () => {
     expect(insertSql("t", [], [], "postgres")).toBe('INSERT INTO "t" DEFAULT VALUES;');
   });
 
+  it("spells out a carriage return, which the SQL editor would drop", () => {
+    expect(sqlLiteral("a\r\nb's", "sqlite")).toBe("('a' || char(13) || '\nb''s')");
+    expect(sqlLiteral("a\r\\", "mysql")).toBe("'a\\r\\\\'");
+    expect(sqlLiteral("a\r\\", "postgres")).toBe("E'a\\r\\\\'");
+  });
+
   it("quotes each part of a PostgreSQL table outside the search_path", () => {
     expect(quoteTableName("archive.orders", "postgres")).toBe('"archive"."orders"');
     expect(insertSql("archive.orders", [], [], "postgres")).toBe('INSERT INTO "archive"."orders" DEFAULT VALUES;');

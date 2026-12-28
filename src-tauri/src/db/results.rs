@@ -16,12 +16,33 @@ use super::{QueryResult, ResultSet};
 /// stays readable, a generated script of thousands of SELECTs stays cheap.
 const MAX_EARLIER_RESULT_SETS: usize = 19;
 
+/// One cell of a result, as the webview receives it.
+pub enum Cell {
+    Value(Value),
+    /// The value itself can't be shown (bytes, an infinite number): text that
+    /// says what is there. Reported in `opaque_cells`, so that nobody writes
+    /// the text back in place of the value.
+    Label(String),
+}
+
+impl From<Value> for Cell {
+    fn from(value: Value) -> Self {
+        Self::Value(value)
+    }
+}
+
+/// The label of bytes that are not text.
+pub fn bytes_label(length: usize) -> Cell {
+    Cell::Label(format!("<{length} bytes>"))
+}
+
 pub struct ResultCollector {
     max_rows: usize,
     started: Instant,
     earlier_result_sets: Vec<ResultSet>,
     columns: Vec<String>,
     rows: Vec<Vec<Value>>,
+    opaque_cells: Vec<(usize, usize)>,
     total_rows: usize,
     rows_affected: u64,
     /// A statement ended since the last row, so the next row starts a new
@@ -37,6 +58,7 @@ impl ResultCollector {
             earlier_result_sets: Vec::new(),
             columns: Vec::new(),
             rows: Vec::new(),
+            opaque_cells: Vec::new(),
             total_rows: 0,
             rows_affected: 0,
             is_between_statements: false,
@@ -48,7 +70,7 @@ impl ResultCollector {
     pub fn add_row(
         &mut self,
         columns: impl FnOnce() -> Vec<String>,
-        cells: impl FnOnce() -> Vec<Value>,
+        cells: impl FnOnce() -> Vec<Cell>,
     ) {
         if self.is_between_statements {
             self.set_aside_current_result_set();
@@ -58,9 +80,24 @@ impl ResultCollector {
             self.columns = columns();
         }
         if self.total_rows < self.max_rows {
-            self.rows.push(cells());
+            self.keep_row(cells());
         }
         self.total_rows += 1;
+    }
+
+    fn keep_row(&mut self, cells: Vec<Cell>) {
+        let row_index = self.rows.len();
+        let mut row = Vec::with_capacity(cells.len());
+        for (column_index, cell) in cells.into_iter().enumerate() {
+            row.push(match cell {
+                Cell::Value(value) => value,
+                Cell::Label(label) => {
+                    self.opaque_cells.push((row_index, column_index));
+                    Value::from(label)
+                }
+            });
+        }
+        self.rows.push(row);
     }
 
     fn set_aside_current_result_set(&mut self) {
@@ -68,6 +105,7 @@ impl ResultCollector {
             truncated: self.total_rows > self.rows.len(),
             columns: std::mem::take(&mut self.columns),
             rows: std::mem::take(&mut self.rows),
+            opaque_cells: std::mem::take(&mut self.opaque_cells),
             total_rows: self.total_rows,
         };
         self.total_rows = 0;
@@ -104,6 +142,7 @@ impl ResultCollector {
             truncated: self.total_rows > self.rows.len(),
             columns: self.columns,
             rows: self.rows,
+            opaque_cells: self.opaque_cells,
             // A SELECT reports how many rows it read, not rows it changed.
             rows_affected: if has_rows { 0 } else { self.rows_affected },
             elapsed_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -120,7 +159,7 @@ pub fn text_cell_to_json(text: &str, type_name: &str) -> Value {
     let type_name = type_name.to_ascii_uppercase();
     if is_integer_type(&type_name) {
         if let Ok(number) = text.parse::<i64>() {
-            return Value::from(number);
+            return integer_to_json(number);
         }
     }
     if is_float_type(&type_name) {
@@ -136,6 +175,18 @@ pub fn text_cell_to_json(text: &str, type_name: &str) -> Value {
         }
     }
     Value::from(text)
+}
+
+/// Largest integer a JavaScript number holds exactly (2^53 - 1).
+const MAX_EXACT_INTEGER: u64 = (1 << 53) - 1;
+
+/// An integer the webview would round stays text: a rounded key would point
+/// at another row.
+pub fn integer_to_json(number: i64) -> Value {
+    if number.unsigned_abs() > MAX_EXACT_INTEGER {
+        return Value::from(number.to_string());
+    }
+    Value::from(number)
 }
 
 fn is_integer_type(type_name: &str) -> bool {
@@ -180,10 +231,10 @@ mod tests {
     fn keeps_the_last_result_set_and_sums_changes() {
         let mut collector = ResultCollector::new(10);
         collector.end_statement(2); // INSERT of two rows
-        collector.add_row(|| vec!["a".into()], || vec![Value::from(1)]);
+        collector.add_row(|| vec!["a".into()], || vec![Value::from(1).into()]);
         collector.end_statement(0);
-        collector.add_row(|| vec!["b".into()], || vec![Value::from(2)]);
-        collector.add_row(|| vec!["b".into()], || vec![Value::from(3)]);
+        collector.add_row(|| vec!["b".into()], || vec![Value::from(2).into()]);
+        collector.add_row(|| vec!["b".into()], || vec![Value::from(3).into()]);
         collector.end_statement(0);
 
         let result = collector.finish();
@@ -194,10 +245,27 @@ mod tests {
     }
 
     #[test]
+    fn reports_labels_per_result_set() {
+        let mut collector = ResultCollector::new(10);
+        let row = || vec![Value::from(1).into(), bytes_label(3)];
+        collector.add_row(|| vec!["a".into(), "b".into()], row);
+        collector.end_statement(0);
+        collector.add_row(
+            || vec!["c".into()],
+            || vec![Value::from("<3 bytes>").into()],
+        );
+
+        let result = collector.finish();
+        assert_eq!(result.earlier_result_sets[0].opaque_cells, vec![(0, 1)]);
+        assert_eq!(result.earlier_result_sets[0].rows[0][1], "<3 bytes>");
+        assert!(result.opaque_cells.is_empty(), "this one is real text");
+    }
+
+    #[test]
     fn caps_rows_but_counts_them_all() {
         let mut collector = ResultCollector::new(1);
         for value in 0..3 {
-            collector.add_row(|| vec!["n".into()], || vec![Value::from(value)]);
+            collector.add_row(|| vec!["n".into()], || vec![Value::from(value).into()]);
         }
         let result = collector.finish();
         assert_eq!(result.rows.len(), 1);
@@ -217,6 +285,15 @@ mod tests {
     fn restores_numbers_and_booleans_from_text() {
         assert_eq!(text_cell_to_json("42", "INT4"), Value::from(42));
         assert_eq!(text_cell_to_json("42", "INT UNSIGNED"), Value::from(42));
+        assert_eq!(
+            text_cell_to_json("9007199254740991", "INT8"),
+            Value::from(9_007_199_254_740_991_i64)
+        );
+        assert_eq!(
+            text_cell_to_json("-9007199254740993", "INT8"),
+            Value::from("-9007199254740993"),
+            "JavaScript would round it"
+        );
         assert_eq!(text_cell_to_json("1.5", "NUMERIC"), Value::from(1.5));
         assert_eq!(text_cell_to_json("t", "BOOL"), Value::Bool(true));
         assert_eq!(

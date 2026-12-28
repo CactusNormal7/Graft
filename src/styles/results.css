@@ -111,24 +111,115 @@
 .result-table tr.is-removed td { color: var(--muted); text-decoration: line-through; }
 .result-table tr.is-removed td.result-table__rownum { text-decoration: none; }
 
+/* Changes made here and not written yet. Each kind differs by more than its
+   color: a mark on the cell, a "+" for its number, or a struck-through row. */
+.result-table td.is-edited {
+  position: relative;
+  background: var(--data-row-modified-bg);
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--accent-text);
+}
+.result-table tr.is-pending-add td { background: var(--data-row-inserted-bg); }
+.result-table tr.is-pending-delete td {
+  background: var(--data-row-deleted-bg);
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.result-table tr.is-pending-add td.result-table__rownum { color: var(--success); font-weight: 600; }
+.result-table tr.is-pending-delete td.result-table__rownum { color: var(--error); text-decoration: none; }
+.result-table td.is-required em { color: var(--warning-text); }
+
+.result-table__revert {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  display: none;
+  padding: 2px 4px;
+  transform: translateY(-50%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text-2);
+  line-height: 0;
+}
+.result-table td.is-edited:hover .result-table__revert { display: block; }
+.result-table__revert:hover { background: var(--panel-3); color: var(--text); }
+
 /* A cell being edited: the field takes the cell's place without resizing the row. */
-.result-table td.result-table__editing { padding: 0; }
-.result-table__cell-input {
-  width: 100%;
+.result-table td.result-table__editing { padding: 1px 2px; }
+.cell-editor {
+  display: flex;
+  align-items: flex-start;
+  gap: 3px;
+}
+.cell-editor__input {
+  flex: 1;
   min-width: 120px;
-  padding: 3px 5px;
+  padding: 2px 5px;
+  resize: none;
   font: inherit;
+  line-height: 1.4;
   color: var(--text);
   background: var(--editor-bg);
   border: 1px solid var(--accent);
   border-radius: var(--radius-sm);
   outline: none;
 }
+.cell-editor__input::placeholder { color: var(--data-null-text); font-style: italic; }
+.cell-editor__choice {
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+.cell-editor__choice:hover { background: var(--panel-3); color: var(--text); }
+
+/* Under the rows: adding one, and what is pending. */
+.row-edit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 4px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  font-size: var(--text-xs);
+}
+.row-edit-bar.has-changes { background: var(--data-row-modified-bg); }
+.row-edit-bar .chip-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: var(--text-xs);
+}
+.row-edit-bar__count {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--accent-dim);
+  color: var(--accent-text);
+}
+.row-edit-bar__details {
+  flex: 1 1 60px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-edit-bar__details svg { vertical-align: -2px; }
 
 .result-table th.result-table__rownum,
 .result-table td.result-table__rownum {
   color: var(--muted-2);
   background: var(--data-header-bg);
+  /* Only as wide as the number: the extra room goes to the values. */
+  width: 1%;
   text-align: right;
   padding: 4px 8px;
   border-right: 1px solid var(--panel-2);
@@ -136,7 +227,23 @@
   font-size: var(--text-xs);
 }
 
-.result-table tbody tr:hover td:not(.result-table__rownum) {
+/* The row number gives way to its action when the row is pointed at. */
+.result-table__row-action {
+  display: none;
+  padding: 2px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-2);
+  line-height: 0;
+}
+.result-table__row-action:hover { background: var(--panel-3); color: var(--text); }
+.is-editable tbody tr:hover .result-table__row-action,
+.result-table__row-action:focus-visible { display: inline-block; }
+.is-editable tbody tr:hover .result-table__rownum-label { display: none; }
+.is-editable td.result-table__rownum { min-width: 30px; }
+
+.result-table tbody tr:not([class]):hover td:not(.result-table__rownum, .is-edited) {
   background: var(--panel-2);
 }
 
@@ -368,6 +475,16 @@
 .chip-button:hover:not(:disabled) {
   background: var(--panel-3);
   color: var(--text);
+}
+
+.chip-button.is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--panel);
+}
+.chip-button.is-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  color: var(--panel);
 }
 
 /* ---------------------------------------------------------------------------

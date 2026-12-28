@@ -19,6 +19,7 @@ import {
   type TableNode,
 } from "../canvasModel";
 import { pagesWithActiveCommitted } from "../projectSnapshot";
+import { confirmLosingRowEdits, countRowEditsIn } from "../pendingRowEdits";
 import { countMatches, replaceMatches, type TextQuery } from "../../domain/textReplace";
 
 export interface PagesSlice {
@@ -31,7 +32,8 @@ export interface PagesSlice {
   addPage: () => void;
   renamePage: (id: string, name: string) => void;
   duplicatePage: (id: string) => void;
-  deletePage: (id: string) => void;
+  /** Asks first when the page's results hold pending changes. */
+  deletePage: (id: string) => Promise<void>;
   switchPage: (id: string) => void;
   /** A new page drawing every table of the database, joined by its foreign keys. */
   openSchemaDiagram: () => void;
@@ -75,6 +77,8 @@ function clonePage(page: Page, name: string): Page {
         id: renamed(node.id),
         selected: false,
         ...(node.parentId ? { parentId: renamed(node.parentId) } : {}),
+        // Kept in one place only, or the same changes could be applied twice.
+        data: { ...node.data, rowEdits: undefined },
       } as AnyNode;
       if (isSqlNode(copy) && copy.data.linkedResultId) {
         copy.data = { ...copy.data, linkedResultId: renamed(copy.data.linkedResultId) };
@@ -142,7 +146,10 @@ export const createPagesSlice: SliceCreator<PagesSlice> = (set, get) => {
       openPage([...pages.slice(0, insertAt), copy, ...pages.slice(insertAt)], copy);
     },
 
-    deletePage: (id) => {
+    deletePage: async (id) => {
+      const doomedPage = pagesWithActiveCommitted(get()).find((page) => page.id === id);
+      const editCount = countRowEditsIn(doomedPage?.nodes ?? []);
+      if (editCount > 0 && !(await confirmLosingRowEdits(editCount, "Deleting the page loses them.", "Delete page"))) return;
       const state = get();
       if (state.pages.length <= 1) return;
       const pages = pagesWithActiveCommitted(state).filter((page) => page.id !== id);

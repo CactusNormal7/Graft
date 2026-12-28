@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   describeConnection,
+  describeTarget,
   detachCredentialIfRetargeted,
   findMissingServerField,
   isSameServerTarget,
+  isSameTarget,
   type ServerConnection,
 } from "./connections";
 
@@ -23,6 +25,17 @@ describe("server targets", () => {
       isSameServerTarget(picked, { ...picked, host: "DB.Internal", sslMode: "require", credentialId: undefined }),
     ).toBe(true);
     expect(isSameServerTarget(picked, { ...picked, port: 3307 })).toBe(false);
+  });
+
+  it("tells two databases apart whatever the engine", () => {
+    const file = { engine: "sqlite" as const, path: "/staging/app.db" };
+    const sameNameElsewhere = { ...file, path: "/production/app.db" };
+    expect(isSameTarget(file, { ...file })).toBe(true);
+    expect(isSameTarget(file, sameNameElsewhere)).toBe(false);
+    expect(isSameTarget(file, picked)).toBe(false);
+    expect(isSameTarget(picked, { ...picked, sslMode: "require", credentialId: "graft-other" })).toBe(true);
+    expect(isSameTarget(picked, { ...picked, host: "db.production" })).toBe(false);
+    expect(describeTarget(file)).not.toBe(describeTarget(sameNameElsewhere));
   });
 
   it("keeps the shared password while the picked connection is only tweaked", () => {

@@ -21,8 +21,10 @@ import { recordApplication } from "../../domain/migrationStatus";
 import type { MigrationSource } from "../../domain/migrationFiles";
 import { migrationRollback } from "../../domain/migrationRollback";
 import { showStatementResult } from "../../domain/resultSets";
+import { holdsRowChanges } from "../../domain/rowChanges";
 import { migrationTargetOfBlock } from "../pendingMigrations";
 import { ENGINE_LABEL } from "../../domain/connections";
+import { countRowEditsIn, pendingChangesText } from "../pendingRowEdits";
 import { activeConnection, dialectOfBlock, sqlDialectOf } from "../projectSnapshot";
 import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
 import type { SliceCreator } from "../graftState";
@@ -519,6 +521,10 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
     splitBlockIntoStatements: (id) => {
       const block = get().nodes.find((node) => node.id === id);
       if (!block || !isSqlNode(block)) return;
+      if (holdsRowChanges(block.data)) {
+        get().notify("info", "Row changes can't be split.", "They are applied together or not at all.");
+        return;
+      }
       const split = splitScript(block.data.sql);
       if (!split.isSplittable) {
         get().notify("info", "This block can't be split.", split.reason);
@@ -569,6 +575,10 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       const selectedBlocks = nodes.filter((node): node is SqlNode => node.selected === true && isSqlNode(node));
       const selectedIds = new Set(selectedBlocks.map((node) => node.id));
       if (selectedIds.size < 2) return;
+      if (selectedBlocks.some((block) => holdsRowChanges(block.data))) {
+        get().notify("info", "Row changes can't be merged.", "Their block is launched on its own, once.");
+        return;
+      }
       const databaseIds = new Set(selectedBlocks.map((block) => block.data.databaseId ?? null));
       if (databaseIds.size > 1) {
         get().notify("info", "These blocks run on different databases: they can't be merged.");
@@ -620,6 +630,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
           error: null,
           errorRange: null,
           history: [],
+          rowEdits: undefined,
           linkedResultId: null,
           appliedMigration: undefined,
         },
@@ -643,6 +654,11 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         if (isResultNode(node) && !removedIds.has(node.data.sourceId)) {
           nodes = patchNodeData(nodes, node.data.sourceId, { linkedResultId: null, emitToBlock: false });
         }
+      }
+
+      const lostEditCount = countRowEditsIn(allNodes.filter((node) => removedIds.has(node.id)));
+      if (lostEditCount > 0) {
+        get().notify("info", `Deleted with ${pendingChangesText(lostEditCount)}.`, "Undo on the canvas brings them back.");
       }
 
       const focusedBlockId = get().focusedBlockId;

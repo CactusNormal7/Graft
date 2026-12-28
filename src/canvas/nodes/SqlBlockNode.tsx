@@ -59,7 +59,9 @@ import { BlockParameters } from "./BlockParameters";
 import { queryParameterNames } from "../../domain/queryParameters";
 import { expandSnippets } from "../../domain/snippets";
 import { resultExportActions } from "./resultExportActions";
+import { holdsRowChanges } from "../../domain/rowChanges";
 import {
+  AppliedChangesChip,
   BLOCK_TYPES,
   BLOCK_TYPE_LABEL,
   BlockTypeBadge,
@@ -73,6 +75,7 @@ import { useEditableTitle } from "./useEditableTitle";
 import { migrationState } from "../../domain/migrationStatus";
 import { explainAnalyzeRefusal } from "../../domain/explainPlan";
 import { migrationTarget } from "../../store/pendingMigrations";
+import { isResultBeingEdited } from "../../store/pendingRowEdits";
 import { mayModifyDatabase } from "../../domain/sqlStatements";
 import { AUTO_REFRESH_CHOICES_SECONDS, AUTO_REFRESH_WRITE_REFUSAL } from "../../store/slices/autoRefreshSlice";
 
@@ -111,6 +114,7 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
   const engine = useGraftStore((s) => dialectOfBlock(s, data));
   const isRunningBatch = useGraftStore((s) => s.isRunningBatch);
   const autoRefreshSeconds = useGraftStore((s) => s.autoRefreshSeconds[id]);
+  const isAutoRefreshPaused = useGraftStore((s) => s.autoRefreshSeconds[id] !== undefined && isResultBeingEdited(s, id));
   const hasLinksAfter = useGraftStore((s) =>
     s.edges.some((edge) => edge.source === id && edge.data?.kind === "flow"),
   );
@@ -373,15 +377,22 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
         )}
         <BlockDatabaseChip blockId={id} databaseId={data.databaseId} />
         {isMigration && <MigrationStateChip state={appliedState} application={data.appliedMigration} />}
+        {data.rowChanges?.appliedAt && holdsRowChanges(data) && (
+          <AppliedChangesChip appliedAt={data.rowChanges.appliedAt} />
+        )}
         <StatusPill status={data.status} />
         {autoRefreshSeconds !== undefined && (
           <button
             className="auto-refresh-chip nodrag"
-            title={`Refreshing every ${secondsLabel(autoRefreshSeconds)}: click to stop`}
+            title={
+              isAutoRefreshPaused
+                ? "Refresh paused while you edit the result: click to stop"
+                : `Refreshing every ${secondsLabel(autoRefreshSeconds)}: click to stop`
+            }
             onClick={() => actions().setAutoRefresh(id, null)}
           >
             <RefreshCw size={10} />
-            {secondsLabel(autoRefreshSeconds)}
+            {isAutoRefreshPaused ? "Paused" : secondsLabel(autoRefreshSeconds)}
           </button>
         )}
 
@@ -490,12 +501,13 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
                 />
               </div>
               <ResultTable
+                holderId={id}
                 result={data.result}
+                rowEdits={data.rowEdits}
                 view={resultView}
                 chartConfig={data.chartConfig}
                 onChartConfigChange={handleChartConfig}
                 baseline={data.baseline}
-                databaseId={data.databaseId}
               />
             </div>
           )}

@@ -243,8 +243,8 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      cochée) l'arrête. Réservé au SQL en lecture seule. Le rafraîchissement
      s'arrête de lui-même si une exécution échoue, si le SQL se met à écrire,
      ou si le bloc quitte le canvas (supprimé, autre page, autre projet). Il
-     saute un tour tant que le bloc tourne encore ou que la fenêtre est
-     cachée, et ne dure que la session : rouvrir un projet ne lance rien.
+     saute un tour tant que le bloc tourne encore, que la fenêtre est
+     cachée ou que tu modifies ses lignes (la pastille affiche *Paused*), et ne dure que la session : rouvrir un projet ne lance rien.
 5. **Résultats** : sous l'éditeur, avec trois vues au choix (**Table**, **JSON
    tree** pour les données imbriquées, **Chart**, et **Plan** quand le résultat
    est un plan d'exécution). Les résultats peuvent aussi
@@ -268,6 +268,8 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      ticket, une pull request ou un wiki.
      Le CSV s'ouvre dans un tableur ; NULL y devient une cellule vide. Seules les
      lignes récupérées (5 000 au plus) sont incluses, Graft le signale.
+     Ces copies, comme *Copy INSERTs*, donnent les valeurs lues dans la base :
+     les modifications en attente n'y sont pas.
    - **Comparer à une référence** : menu du bloc → *Keep this result as
      baseline* garde le résultat affiché ; aux exécutions suivantes, une ligne
      « Since baseline » résume l'écart (`+2 rows, −1 row, 3 changed`), les
@@ -284,19 +286,88 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      *Previous* / *Next* passent aux lignes voisines, dans l'ordre affiché (tri
      et filtre compris).
      Le même menu permet aussi de copier la valeur, la ligne (JSON, TSV,
-     INSERT), une clause `WHERE`, un modèle `UPDATE`… et des actions qui
-     **créent un bloc** pré-rempli : *Edit value → new block* (la cellule
-     devient un champ ; Entrée ouvre l'`UPDATE` correspondant, Échap annule),
-     *Set NULL → new block*, *Duplicate row → new block*, *Delete row → new
-     block*.
+     INSERT), une clause `WHERE`, un modèle `UPDATE`… et d'ouvrir la ligne
+     seule dans un bloc (*Open row in new block*).
 
-     Ces actions de modification ne s'activent que si le résultat correspond
-     **sans ambiguïté à une seule table** et **contient sa clé primaire**
-     (typiquement un `SELECT * FROM table`). Sinon elles sont grisées et leur
-     infobulle dit pourquoi (jointure, clé primaire non sélectionnée, table sans
-     clé primaire…).
+   - **Modifier les lignes dans le tableau** : change autant de cellules que
+     tu veux, ajoute et supprime des lignes, puis relis le tout dans **un seul
+     bloc**. Rien ne s'écrit en base tant que tu n'exécutes pas ce bloc.
+     - **Modifier** : double-clic sur une cellule. Entrée garde la valeur, Tab
+       passe à la cellule suivante, Maj+Entrée va à la ligne, Échap abandonne.
+       **NULL** et **Empty** (texte vide) sont deux boutons distincts. La
+       cellule est surlignée, l'ancienne valeur s'affiche au survol.
+     - **Ajouter** : *Add row* sous le tableau, ou clic droit → *Duplicate
+       row*. La nouvelle ligne est verte, en tête ; une colonne laissée à
+       *default* (ou *auto*) est remplie par la base, *required* signale une
+       colonne à renseigner.
+     - **Supprimer** : la corbeille à la place du numéro de ligne, au survol.
+       La ligne reste visible, barrée en rouge, jusqu'à l'exécution. Une ligne
+       modifiée puis supprimée est seulement supprimée.
+     - **Annuler** : la flèche ↶ d'une cellule ou d'une ligne annule ce seul
+       changement (retaper l'ancienne valeur aussi) ; *Discard all* les annule
+       tous, après confirmation.
+     - **Relire et exécuter** : *Review SQL* ouvre à côté un bloc « Changes to
+       … » : une transaction, un seul `UPDATE` par ligne modifiée. Il suit le
+       tableau tant que tu ne modifies pas son SQL à la main ; *Show SQL* y
+       ramène. Une fois exécuté, le tableau relit ses lignes. **Si une
+       instruction échoue** (doublon de clé…), aucun changement n'est appliqué,
+       et tes modifications restent dans le tableau pour les corriger.
+     - **Exactement ces changements** : Graft vérifie avant de valider que
+       chaque instruction a touché **une ligne et une seule**. Une ligne
+       supprimée entre-temps par quelqu'un d'autre annule tout, et l'erreur
+       montre l'instruction en cause. Même chose pour une clé `real` / `float`
+       que le résultat arrondit (`0.1`) : la base ne la retrouve pas. Autres
+       causes possibles : une autre suppression du même bloc a déjà emporté la
+       ligne (`ON DELETE CASCADE`, par exemple un parent et son enfant dans la
+       même table : ne supprime que le parent), ou un trigger l'a ignorée. Ce
+       contrôle ne vaut plus si tu modifies le SQL du bloc à la main.
+     - **Appliqué une seule fois** : le bloc affiche *Applied* et garde son SQL,
+       aussi après réouverture du projet. *Run all*, les chaînes et les zones
+       laissent toujours de côté un bloc de changements, appliqué ou non (un
+       message le dit) : il ne part que si tu le lances lui-même. Le relancer
+       demande confirmation, car les lignes ajoutées le seraient deux fois.
+     - Tri, filtre et pagination ne changent pas la ligne visée. Dans un script
+       à plusieurs résultats, chacun a ses propres modifications.
 
-     **Arrêter une session** (PostgreSQL, MySQL) : sur une ligne qui montre
+     Un résultat n'est modifiable que s'il lit **une seule table**, colonnes
+     telles quelles, **avec sa clé primaire** (typiquement
+     `SELECT * FROM table`). Sinon la barre sous le tableau affiche
+     *Read-only* et la raison : jointure, regroupement, colonne calculée, vue,
+     table sans clé primaire…
+
+     Dans un résultat modifiable, certaines cellules ne le sont pas ; l'infobulle
+     dit pourquoi :
+     - une **colonne calculée** par la base (`GENERATED ALWAYS AS`, identité
+       `ALWAYS`) : remplie toute seule (*auto*) dans une nouvelle ligne ;
+     - une **valeur binaire** affichée `<16 bytes>` (SQLite, MySQL) : le résultat
+       n'en a que l'étiquette. *Duplicate row* la laisse de côté et l'indique par
+       *not copied*. PostgreSQL envoie les octets eux-mêmes (`\x00ff`) : ils se
+       copient et se modifient ;
+     - toute une ligne dont la **clé est NULL** (possible en SQLite) : rien ne la
+       distingue des autres lignes sans clé. Un cadenas remplace la corbeille.
+
+     **MySQL avec `autocommit = 0`** : une transaction est toujours ouverte, donc
+     le bloc de changements est refusé. Pour en sortir : *Commit* ou *Rollback*
+     dans la barre d'état, exécute `SET autocommit = 1`, puis relance le bloc.
+
+     **Ne rien perdre** : relancer la requête (bouton, raccourci, chaîne,
+     zone, *Run all*), changer la base du bloc, **changer la connexion** de
+     cette base ou la retirer du projet, supprimer la page, fermer le projet ou quitter Graft demande confirmation
+     tant que des changements attendent. Si tu acceptes de les perdre, leur bloc
+     est vidé : il ne peut plus les écrire. S'il a été modifié à la main, son SQL
+     est gardé, et le lancer demande confirmation. Changer de page les garde. Supprimer le bloc ne demande rien :
+     l'annulation du canvas le ramène avec eux. Ils ne sont **pas enregistrés
+     dans le `.graft`**.
+
+     **Jamais dans la mauvaise base** : quand la connexion pointe vers une autre
+     base (préproduction → production, autre fichier SQLite), les lignes déjà
+     affichées viennent de l'ancienne : elles ne se modifient plus tant que la
+     requête n'est pas relancée. Une autre façon d'atteindre la même base (mot de
+     passe, TLS, nom, marque *production*) ne coûte rien. Et quand lancer un bloc
+     de changements demande confirmation, la question nomme la base où il va
+     écrire ; si ce n'est pas celle d'où viennent ses lignes, elle est toujours
+     posée.
+   - **Arrêter une session** (PostgreSQL, MySQL) : sur une ligne qui montre
      une session (*Running queries*, *Blocked sessions*, *Open transactions*
      des diagnostics, ou toute requête avec une colonne `pid`, `blocking_pid`,
      `session_id`…), clic droit → *Stop session 4242 (pid) → new block* ouvre
@@ -326,7 +397,8 @@ comme pour la principale).
   que des blocs d'une même base.
 - Pour déplacer une base ajoutée (autre fichier, autre serveur, autre compte),
   clique sur le crayon de sa ligne dans les réglages : ses blocs la suivent,
-  son nom ne change pas, et sa session repart de zéro.
+  son nom ne change pas, et sa session repart de zéro. Des modifications de
+  lignes en attente demandent confirmation avant d'être perdues.
 - Retirer une base (réglages, corbeille) ne touche pas à la base elle-même.
   Ses blocs restent sur le canvas mais refusent de tourner, avec un message,
   tant que tu ne leur en choisis pas une autre : jamais d'exécution sur la
@@ -344,7 +416,12 @@ open** en orange (avec le nom des bases concernées quand le projet en a
 plusieurs), avec deux boutons : **Commit** valide les changements,
 **Rollback** les annule. La palette propose aussi *Commit transaction* et
 *Roll back transaction* tant qu'elle est ouverte. Impossible d'oublier un `BEGIN` resté ouvert.
-(PostgreSQL, MariaDB et SQLite ; MySQL ne permet pas de le savoir.)
+
+Un bloc écrit comme **une transaction entière** (`BEGIN; … COMMIT;`) est
+appliqué en entier ou pas du tout : si une instruction échoue, Graft annule la
+transaction au lieu de la laisser ouverte. Si une transaction est **déjà**
+ouverte, un tel bloc refuse de tourner : ni ton `BEGIN` ni ton travail en cours
+ne sont validés ou annulés à ton insu.
 
 **Reset session** (réglages du projet, palette ⌘K ou menu *Block*) repart d'une
 session neuve : tables temporaires et réglages disparaissent, une transaction
@@ -391,7 +468,8 @@ Les liens donnent un **sens** au canvas : ils décrivent l'ordre d'exécution.
     successeurs, ou **⇧⌘↵ / Shift+Ctrl+Enter**) exécute le bloc puis tous ceux
     qui en dépendent ;
   - **Run up to here** exécute d'abord tous les blocs en amont, puis le bloc ;
-  - **Run all** (barre du haut) exécute tous les blocs de la page.
+  - **Run all** (barre du haut) exécute tous les blocs de la page, sauf les
+    blocs de changements de lignes (*Changes to …*), qui se lancent un par un.
 
   L'ordre suit les liens (un bloc passe toujours après ceux qui le précèdent),
   puis l'ordre de lecture (de haut en bas, de gauche à droite) pour les blocs
@@ -436,7 +514,8 @@ Le bouton **code** de la section *Schema* (à côté du diagramme), la palette
 avec tout le schéma reconstruit : les types énumérés (PostgreSQL), chaque `CREATE TABLE` (clés, `CHECK`, index)
 dans un ordre où une table passe avant celles qui la référencent, puis les vues.
 Rien n'est exécuté : c'est un point de départ pour recréer la base ailleurs, la
-versionner ou la relire. Les routines et triggers n'y sont pas : ouvre chacun
+versionner ou la relire. Les colonnes calculées, écrites comme des colonnes
+ordinaires, sont nommées en tête. Les routines et triggers n'y sont pas : ouvre chacun
 depuis l'explorateur (*Open definition*).
   **Double-clic sur son en-tête** ouvre un aperçu de ses lignes ; la corbeille
   la retire du canvas (la table reste dans la base).
@@ -493,7 +572,8 @@ affiche toute la sidebar.
   `DELETE` (filtrés sur la clé primaire ; tels quels ils ne touchent aucune
   ligne, `= NULL` ne correspondant à rien), et le `CREATE TABLE` reconstruit
   depuis le schéma (colonnes, valeurs par défaut, clés, contraintes `CHECK`,
-  index ; sur SQLite, sans les `CHECK`, que SQLite ne liste pas).
+  index ; sur SQLite, sans les `CHECK`, que SQLite ne liste pas). Une colonne
+  calculée y devient une colonne ordinaire : le commentaire de tête la nomme.
   Chacun s'ouvre dans un nouveau bloc, sans être exécuté. *Find blocks using
   it* ouvre la palette déjà filtrée sur le nom de la table, pour retrouver
   tous les blocs, de toutes les pages, qui la mentionnent.
@@ -692,8 +772,8 @@ Une requête avec jointures donne une vue imbriquée (*JSON tree*), et cette vue
   - un **`.csv`** (virgule, point-virgule ou tabulation, détectés seuls) devient
     des INSERT dans **une table** : celle qui porte le nom du fichier
     (`customers.csv` → `customers`), sinon celle dont les colonnes collent le
-    mieux à la première ligne. Les colonnes inconnues de la table sont
-    ignorées ; un champ vide devient `NULL`, un champ `""` une chaîne vide. Les
+    mieux à la première ligne. Les colonnes inconnues de la table, ou calculées
+    par elle, sont ignorées ; un champ vide devient `NULL`, un champ `""` une chaîne vide. Les
     valeurs sont écrites entre quotes et le serveur les convertit au type de la
     colonne. Jusqu'à 10 000 lignes, par INSERT de 100 lignes ;
   - un **`.sql`** est chargé tel quel dans un bloc pour relecture/exécution.

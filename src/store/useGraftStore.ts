@@ -14,9 +14,10 @@ import { createHistorySlice } from "./slices/historySlice";
 import { createLinksSlice } from "./slices/linksSlice";
 import { createPagesSlice } from "./slices/pagesSlice";
 import { createProjectSlice } from "./slices/projectSlice";
+import { createRowEditsSlice } from "./slices/rowEditsSlice";
 import { createSnippetsSlice } from "./slices/snippetsSlice";
 import { createUiSlice } from "./slices/uiSlice";
-import { hasUnsavedChanges, isProjectTracked } from "./unsavedChanges";
+import { hasUnsavedChanges, isProjectTracked, unsavedWork } from "./unsavedChanges";
 
 export type { GraftState } from "./graftState";
 export type { AnyNode, GroupNode, LinkEdge, NoteNode, Page, ResultNode, SqlNode, TableNode } from "./canvasModel";
@@ -34,6 +35,7 @@ export const useGraftStore = create<GraftState>()((...storeApi) => ({
   ...createUiSlice(...storeApi),
   ...createHistorySlice(...storeApi),
   ...createAutoRefreshSlice(...storeApi),
+  ...createRowEditsSlice(...storeApi),
 }));
 
 // Canvas undo: every change of the canvas may end a step; another page or
@@ -52,6 +54,18 @@ useGraftStore.subscribe((state, previous) => {
 const DIRTY_CHECK_DELAY_MS = 250;
 let pendingDirtyCheck: ReturnType<typeof setTimeout> | null = null;
 
+/** Mirrored to the backend, which guards window close and app quit. Row
+ *  changes count too: they are lost with the window, and never in the file. */
+let isQuitGuarded = false;
+
+function guardQuit(isGuarded: boolean) {
+  if (isGuarded === isQuitGuarded) return;
+  isQuitGuarded = isGuarded;
+  setUnsavedChanges(isGuarded).catch((error) =>
+    useGraftStore.getState().notify("error", "Could not sync the unsaved-changes guard.", String(error)),
+  );
+}
+
 useGraftStore.subscribe((state, previous) => {
   const hasContentChanged =
     state.nodes !== previous.nodes ||
@@ -68,15 +82,14 @@ useGraftStore.subscribe((state, previous) => {
     const current = useGraftStore.getState();
     const isDirty = hasUnsavedChanges(current);
     if (isDirty !== current.isDirty) useGraftStore.setState({ isDirty });
+    guardQuit(unsavedWork(current).length > 0);
   }, DIRTY_CHECK_DELAY_MS);
 });
 
-// Mirror the flag to the backend, which guards window close and app quit.
+// Saving, opening or closing a project settles the guard without waiting for the check.
 useGraftStore.subscribe((state, previous) => {
-  if (state.isDirty === previous.isDirty) return;
-  setUnsavedChanges(state.isDirty).catch((error) =>
-    useGraftStore.getState().notify("error", "Could not sync the unsaved-changes guard.", String(error)),
-  );
+  if (state.isDirty === previous.isDirty && state.projectPath === previous.projectPath) return;
+  guardQuit(unsavedWork(state).length > 0);
 });
 
 // Auto-save: write the project once its content has been still for a moment.

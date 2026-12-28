@@ -12,10 +12,12 @@ use std::collections::HashMap;
 
 use futures_util::TryStreamExt;
 use serde_json::Value;
-use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
+use sqlx::mysql::{
+    MySqlConnectOptions, MySqlConnection, MySqlDatabaseError, MySqlRow, MySqlSslMode,
+};
 use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, ValueRef};
 
-use super::results::{text_cell_to_json, ResultCollector};
+use super::results::{bytes_label, text_cell_to_json, Cell, ResultCollector};
 use super::{
     connect_with_timeout, group_index_columns, integer_value, ColumnInfo, DatabaseSchema,
     ForeignKey, IndexColumnRow, ParameterizedStatement, QueryResult, RoutineInfo, ServerConnection,
@@ -43,21 +45,21 @@ pub(super) async fn connect(
     connect_with_timeout(server, options.connect()).await
 }
 
-fn cell_to_json(row: &MySqlRow, index: usize) -> Value {
+fn cell_to_json(row: &MySqlRow, index: usize) -> Cell {
     let Ok(raw) = row.try_get_raw(index) else {
-        return Value::Null;
+        return Value::Null.into();
     };
     if raw.is_null() {
-        return Value::Null;
+        return Value::Null.into();
     }
     let type_name = raw.type_info().name().to_string();
     // Text-protocol values are raw bytes; binary columns may not be UTF-8.
     match row.try_get_unchecked::<Vec<u8>, _>(index) {
         Ok(bytes) => match String::from_utf8(bytes) {
-            Ok(text) => text_cell_to_json(&text, &type_name),
-            Err(error) => Value::from(format!("<{} bytes>", error.into_bytes().len())),
+            Ok(text) => text_cell_to_json(&text, &type_name).into(),
+            Err(error) => bytes_label(error.into_bytes().len()),
         },
-        Err(_) => Value::from(format!("<{type_name}>")),
+        Err(_) => Cell::Label(format!("<{type_name}>")),
     }
 }
 
@@ -243,13 +245,52 @@ pub(super) async fn connection_id(connection: &mut MySqlConnection) -> Result<u6
         .map_err(|error| error.to_string())
 }
 
-/// Whether `connection` is inside a transaction. Only MariaDB exposes it
-/// (`@@in_transaction`); MySQL answers None, as unknown.
+/// Whether `connection` is inside a transaction. MariaDB says it
+/// (`@@in_transaction`); MySQL has no such variable and is asked indirectly.
 pub(super) async fn is_in_transaction(connection: &mut MySqlConnection) -> Option<bool> {
-    let row = connection.fetch_one("SELECT @@in_transaction").await.ok()?;
-    // MariaDB types it as an unsigned or signed integer depending on the version.
-    let in_transaction = row.try_get_unchecked::<i64, _>(0).ok()?;
-    Some(in_transaction != 0)
+    match connection.fetch_one("SELECT @@in_transaction").await {
+        Ok(row) => {
+            // MariaDB types it as an unsigned or signed integer depending on the version.
+            let in_transaction = row.try_get_unchecked::<i64, _>(0).ok()?;
+            Some(in_transaction != 0)
+        }
+        Err(sqlx::Error::Database(_)) => keeps_savepoints(connection).await,
+        Err(_) => None,
+    }
+}
+
+/// Whether `connection` turned `autocommit` off: the server then opens a
+/// transaction again as soon as one ends.
+pub(super) async fn is_autocommit_off(connection: &mut MySqlConnection) -> bool {
+    match connection.fetch_one("SELECT @@autocommit = 0").await {
+        Ok(row) => row
+            .try_get_unchecked::<i64, _>(0)
+            .is_ok_and(|is_off| is_off != 0),
+        Err(_) => false,
+    }
+}
+
+/// MySQL error number for a savepoint that does not exist.
+const ER_SP_DOES_NOT_EXIST: u16 = 1305;
+
+/// Whether a savepoint outlives its statement, which only happens inside a
+/// transaction (always, then, with `autocommit` off). Leaves nothing behind.
+async fn keeps_savepoints(connection: &mut MySqlConnection) -> Option<bool> {
+    connection
+        .execute("SAVEPOINT graft_transaction_check")
+        .await
+        .ok()?;
+    match connection
+        .execute("RELEASE SAVEPOINT graft_transaction_check")
+        .await
+    {
+        Ok(_) => Some(true),
+        Err(sqlx::Error::Database(error)) => {
+            let number = error.try_downcast_ref::<MySqlDatabaseError>()?.number();
+            (number == ER_SP_DOES_NOT_EXIST).then_some(false)
+        }
+        Err(_) => None,
+    }
 }
 
 /// Interrupt the statement connection `connection_id` is running, leaving the
@@ -444,6 +485,13 @@ fn default_as_sql(
     Some(format!("'{}'", raw.replace('\'', "''")))
 }
 
+/// Whether `EXTRA` describes a `GENERATED ALWAYS AS` column (`VIRTUAL
+/// GENERATED`, `STORED GENERATED`), not an expression default
+/// (`DEFAULT_GENERATED`).
+fn is_computed(extra: &str) -> bool {
+    extra.to_ascii_uppercase().contains(" GENERATED")
+}
+
 async fn read_tables(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>, sqlx::Error> {
     let mut triggers_by_table = read_triggers(connection).await?;
     let mut checks_by_table = read_checks(connection).await;
@@ -530,7 +578,8 @@ async fn read_tables(connection: &mut MySqlConnection) -> Result<Vec<TableInfo>,
                         data_type: data_type.clone(),
                         notnull: *notnull != 0,
                         pk: *pk != 0,
-                        generated: *generated != 0,
+                        generated: *generated != 0 || is_computed(extra),
+                        computed: is_computed(extra),
                         default: default_as_sql(
                             default.as_deref(),
                             data_type,
@@ -660,7 +709,8 @@ mod tests {
             "CREATE TABLE graft_customers (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(50) NOT NULL, \
                vip BOOLEAN, country CHAR(2) DEFAULT 'eu' CHECK (country <> ''));\n\
              CREATE TABLE graft_orders (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, customer_id INT, \
-               total DECIMAL(10,2), placed_on DATE, \
+               total DECIMAL(10,2), placed_on DATE DEFAULT (CURRENT_DATE), \
+               doubled DECIMAL(12,2) GENERATED ALWAYS AS (total * 2) STORED, \
                FOREIGN KEY (customer_id) REFERENCES graft_customers(id));\n\
              INSERT INTO graft_customers (name, vip) VALUES ('Ada', TRUE), ('Linus', FALSE);\n\
              CREATE TRIGGER graft_orders_positive BEFORE INSERT ON graft_orders FOR EACH ROW \
@@ -762,6 +812,8 @@ mod tests {
             .find(|table| table.name == "graft_orders")
             .unwrap();
         assert!(orders.columns[0].pk && orders.columns[0].generated);
+        assert!(!orders.columns[0].computed && !orders.columns[3].computed);
+        assert!(orders.columns[4].computed && orders.columns[4].generated);
         assert!(orders.estimated_rows.is_some(), "TABLE_ROWS estimate");
         assert_eq!(orders.foreign_keys[0].to_table, "graft_customers");
         assert_eq!(orders.foreign_keys[0].to_column, "id");

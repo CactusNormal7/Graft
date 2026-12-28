@@ -12,7 +12,7 @@
  */
 import type { DbSchema, TableInfo } from "../types";
 import type { DbEngine } from "./connections";
-import { matchTable, type InsertScript } from "./orm";
+import { ignoredColumnsWarnings, matchTable, type InsertScript } from "./orm";
 import { quoteIdent, quoteTableName, sqlLiteral } from "./sqlFormat";
 
 /** A field: its text, or null when it was empty and unquoted. */
@@ -107,9 +107,13 @@ export function csvToInserts(text: string, fileName: string, schema: DbSchema, d
 
   const columnIndexes = header
     .map((name, index) => ({ name, index }))
-    .filter(({ name }) => !table || table.columns.some((column) => column.name.toLowerCase() === name.toLowerCase()));
+    .filter(
+      ({ name }) =>
+        !table ||
+        table.columns.some((column) => !column.computed && column.name.toLowerCase() === name.toLowerCase()),
+    );
   const ignored = header.filter((name) => !columnIndexes.some((kept) => kept.name === name));
-  if (ignored.length > 0) warnings.push(`Ignored columns not in "${tableName}": ${ignored.join(", ")}.`);
+  if (table) warnings.push(...ignoredColumnsWarnings(ignored, table));
   if (columnIndexes.length === 0) return { sql: "", warnings };
 
   const wellFormed = dataRows.filter((row) => row.length === header.length);

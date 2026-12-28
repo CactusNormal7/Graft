@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SqlBlockData } from "../types";
+import type { DbConnection } from "../domain/connections";
+import { setCell, totalRowEdits } from "../domain/rowEdits";
+import { NO_CHANGES_SQL } from "../domain/rowEditsSql";
+import { col, table } from "../test/schema";
 
 // The store talks to the backend through Tauri IPC and native dialogs: replace
 // both with in-memory fakes.
@@ -7,6 +11,10 @@ const files = new Map<string, string>();
 const existingDatabases = new Set<string>(["/tmp/x.db"]);
 const executedSql: string[] = [];
 const executedOn: unknown[] = [];
+/** The scripts the backend was asked to apply entirely or not at all. */
+const transactionScripts: string[] = [];
+/** The row changes the backend was asked to apply, statement by statement. */
+const appliedRowChanges: string[][] = [];
 const executedStatements: unknown[] = [];
 const keychain = new Map<string, string>();
 let failingSql: string | null = null;
@@ -19,6 +27,9 @@ let introspectedTables: unknown[] = [];
 const OTHER_DATABASE = "/tmp/other.db";
 let otherIntrospectedTables: unknown[] = [];
 const TWO_RESULTS_SCRIPT = "SELECT count(*) AS total FROM t; SELECT 1 AS x";
+
+/** Read by the row-edit tests. */
+const PEOPLE_QUERY = "SELECT * FROM people";
 
 const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
   switch (command) {
@@ -64,11 +75,23 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
     case "execute_parameterized_sql":
       executedStatements.push(args!.statement);
       return { columns: ["x"], rows: [[1]], rows_affected: 0, elapsed_ms: 1 };
+    case "apply_row_changes": {
+      const statements = args!.statements as string[];
+      const sql = statements.join("");
+      executedSql.push(sql);
+      appliedRowChanges.push(statements);
+      if (sql === failingSql) throw failure;
+      return { columns: [], rows: [], rows_affected: statements.length - 2, elapsed_ms: 1 };
+    }
     case "execute_sql": {
       const sql = args!.sql as string;
       executedSql.push(sql);
       executedOn.push(args!.connection);
+      if (args!.isTransaction) transactionScripts.push(sql);
       if (sql === failingSql) throw failure;
+      if (sql.includes(PEOPLE_QUERY)) {
+        return { columns: ["id", "name"], rows: [[1, "Ada"], [2, "Bob"]], rows_affected: 0, elapsed_ms: 1 };
+      }
       if (sql.startsWith(TWO_RESULTS_SCRIPT)) {
         const earlier_result_sets = [{ columns: ["total"], rows: [[3]], total_rows: 1, truncated: false }];
         return { columns: ["x"], rows: [[1]], rows_affected: 0, elapsed_ms: 1, earlier_result_sets };
@@ -98,6 +121,7 @@ const store = useGraftStore;
 const { registerCanvasView } = await import("../canvas/canvasView");
 const { CANVAS_STEP_DELAY_MS } = await import("./slices/historySlice");
 const { isSqlNode } = await import("./canvasModel");
+const { rowTargetOf } = await import("./pendingRowEdits");
 const unsaved = () => hasUnsavedChanges(store.getState());
 
 function writeProject(path: string, name: string, extra: Record<string, unknown> = {}) {
@@ -113,6 +137,8 @@ beforeEach(async () => {
   files.clear();
   executedSql.length = 0;
   executedOn.length = 0;
+  transactionScripts.length = 0;
+  appliedRowChanges.length = 0;
   executedStatements.length = 0;
   keychain.clear();
   failingSql = null;
@@ -1540,5 +1566,442 @@ describe("several databases in one project", () => {
       { engine: "sqlite", path: REPORTING_DATABASE },
     ]);
     isInTransaction = false;
+  });
+});
+
+describe("editing the rows of a result", () => {
+  const people = table("people", [col("id", "INTEGER", true), col("name")]);
+  const dataOf = (id: string) => store.getState().nodes.find((node) => node.id === id)!.data as SqlBlockData;
+  const pendingOn = (id: string) => totalRowEdits(dataOf(id).rowEdits);
+  const rename = (id: string, name: string, rowIndex = 0) =>
+    store.getState().editRows(id, (edits, rows) => setCell(edits, rowIndex, 1, name, rows));
+
+  function putInNewZone(blockId: string): string {
+    store.getState().addGroup({ x: 0, y: 0 });
+    const zoneId = store.getState().nodes.find((node) => node.type === "group")!.id;
+    store.getState().reparentNode(blockId, zoneId, { x: 20, y: 40 });
+    return zoneId;
+  }
+
+  /** A block showing the two people, the first one renamed. */
+  async function editedPeople(): Promise<string> {
+    store.setState({ dbSchema: [people] });
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, PEOPLE_QUERY);
+    await store.getState().runBlock(id);
+    rename(id, "Eve");
+    executedSql.length = 0;
+    return id;
+  }
+
+  it("runs nothing and keeps the changes out of the file", async () => {
+    const id = await editedPeople();
+    expect(pendingOn(id)).toBe(1);
+    expect(executedSql).toEqual([]);
+    await store.getState().saveProject();
+    expect(files.get("/p/a.graft")).not.toContain("Eve");
+    expect(unsaved()).toBe(false);
+  });
+
+  it("asks once before any run that replaces edited rows", async () => {
+    const id = await editedPeople();
+    const other = store.getState().addBlock("query");
+    store.getState().updateSql(other, "SELECT 1");
+    store.getState().connectBlocks({ source: id, target: other, sourceHandle: null, targetHandle: null });
+    const zoneId = putInNewZone(id);
+    const launches = [
+      () => store.getState().runBlock(id),
+      () => store.getState().runChain(id),
+      () => store.getState().runUpTo(other),
+      () => store.getState().runAll(),
+      () => store.getState().runZone(zoneId),
+    ];
+    for (const launch of launches) {
+      confirmDialog.mockClear();
+      await launch();
+      expect(confirmDialog).toHaveBeenCalledTimes(1);
+    }
+    expect(executedSql).toEqual([]);
+    expect(pendingOn(id)).toBe(1);
+    expect(dataOf(id).status).toBe("success");
+
+    confirmDialog.mockResolvedValue(true);
+    await store.getState().runBlock(id);
+    expect(executedSql).toEqual([PEOPLE_QUERY]);
+    expect(pendingOn(id)).toBe(0);
+  });
+
+  it("asks for the changes of a separate result block too", async () => {
+    store.setState({ dbSchema: [people] });
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, PEOPLE_QUERY);
+    store.getState().setResultInSeparateBlock(id, true);
+    await store.getState().runBlock(id);
+    const resultId = dataOf(id).linkedResultId!;
+    rename(resultId, "Eve");
+    await store.getState().runBlock(id);
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(pendingOn(resultId)).toBe(1);
+  });
+
+  it("holds auto-refresh back while a cell is open or changes are pending", async () => {
+    const id = await editedPeople();
+    vi.useFakeTimers();
+    try {
+      store.getState().setAutoRefresh(id, 5);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(executedSql).toEqual([]);
+      expect(confirmDialog).not.toHaveBeenCalled();
+
+      store.getState().openCell({ holderId: id, rowKey: 0, columnIndex: 1 });
+      rename(id, "Ada");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(executedSql).toEqual([]);
+
+      store.getState().closeCell(id);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(executedSql).toEqual([PEOPLE_QUERY]);
+      store.getState().setAutoRefresh(id, null);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("writes one block that follows the table, then reads the rows again once it ran", async () => {
+    const id = await editedPeople();
+    const reviewId = store.getState().reviewRowEdits(id)!;
+    rename(id, "Flo", 1);
+    expect(dataOf(reviewId).sql).toContain(`SET "name" = 'Flo' WHERE "id" = 2;`);
+    expect(store.getState().reviewRowEdits(id)).toBe(reviewId);
+    expect(executedSql).toEqual([]);
+
+    const { sql } = dataOf(reviewId);
+    await store.getState().runBlock(reviewId);
+    expect(appliedRowChanges.map((statements) => statements.join(""))).toEqual([sql]);
+    expect(appliedRowChanges[0]).toHaveLength(4);
+    expect(executedSql).toEqual([sql, PEOPLE_QUERY]);
+    expect(confirmDialog).not.toHaveBeenCalled();
+    expect(pendingOn(id)).toBe(0);
+  });
+
+  it("keeps the changes when their script fails", async () => {
+    const id = await editedPeople();
+    const reviewId = store.getState().reviewRowEdits(id)!;
+    failingSql = dataOf(reviewId).sql;
+    await store.getState().runBlock(reviewId);
+    expect(pendingOn(id)).toBe(1);
+    expect(executedSql).not.toContain(PEOPLE_QUERY);
+  });
+
+  it("never overwrites a review block edited by hand, nor trusts it with the changes", async () => {
+    const id = await editedPeople();
+    const reviewId = store.getState().reviewRowEdits(id)!;
+    store.getState().updateSql(reviewId, "SELECT 'mine'");
+    await store.getState().runBlock(reviewId);
+    expect(pendingOn(id)).toBe(1);
+
+    rename(id, "Flo", 1);
+    expect(dataOf(reviewId).sql).toBe("SELECT 'mine'");
+    expect(store.getState().reviewRowEdits(id)).not.toBe(reviewId);
+  });
+
+  it("asks before discarding every change, and before leaving the project or deleting the page", async () => {
+    const id = await editedPeople();
+    await store.getState().saveProject();
+    await store.getState().discardRowEdits(id);
+    await store.getState().openProjectByPath("/p/b.graft");
+    store.getState().addPage();
+    const editedPageId = store.getState().pages[0].id;
+    await store.getState().deletePage(editedPageId);
+    expect(confirmDialog).toHaveBeenCalledTimes(3);
+    expect(store.getState().projectName).toBe("a");
+
+    store.getState().switchPage(editedPageId);
+    expect(pendingOn(id)).toBe(1);
+    confirmDialog.mockResolvedValue(true);
+    await store.getState().discardRowEdits(id);
+    expect(pendingOn(id)).toBe(0);
+  });
+
+  /** The block reviewing one change, as launched blocks are found again later. */
+  async function reviewedChange() {
+    const id = await editedPeople();
+    const reviewId = store.getState().reviewRowEdits(id)!;
+    return { id, reviewId, sql: dataOf(reviewId).sql };
+  }
+
+  it("leaves row changes out of every grouped launch, before and after they are applied", async () => {
+    const { id, reviewId, sql } = await reviewedChange();
+    const other = store.getState().addBlock("query");
+    store.getState().updateSql(other, "SELECT 1");
+    store.getState().connectBlocks({ source: reviewId, target: other, sourceHandle: null, targetHandle: null });
+    const zoneId = putInNewZone(reviewId);
+    const launches = [
+      () => store.getState().runChain(reviewId),
+      () => store.getState().runUpTo(other),
+      () => store.getState().runAll(),
+      () => store.getState().runZone(zoneId),
+    ];
+    confirmDialog.mockResolvedValue(true);
+    for (const launch of launches) await launch();
+    expect(appliedRowChanges).toEqual([]);
+
+    store.getState().updateSql(id, PEOPLE_QUERY);
+    rename(id, "Eve");
+    const secondReviewId = store.getState().reviewRowEdits(id)!;
+    await store.getState().runBlock(secondReviewId);
+    expect(appliedRowChanges).toHaveLength(1);
+    for (const launch of launches) await launch();
+    expect(appliedRowChanges).toHaveLength(1);
+    expect(dataOf(secondReviewId).sql).toBe(sql);
+  });
+
+  it("asks before applying the same changes again, also in the project reopened", async () => {
+    const { reviewId, sql } = await reviewedChange();
+    await store.getState().runBlock(reviewId);
+    expect(dataOf(reviewId).rowChanges?.appliedAt).toBeDefined();
+    await store.getState().runBlock(reviewId, { from: 0, to: sql.length });
+    expect(confirmDialog).toHaveBeenCalledWith("Apply these changes again?", expect.anything(), "Apply again");
+
+    await store.getState().saveProject();
+    await store.getState().openProjectByPath("/p/a.graft");
+    confirmDialog.mockClear();
+    await store.getState().runBlock(reviewId);
+    await store.getState().runAll();
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(appliedRowChanges).toHaveLength(1);
+    expect(dataOf(reviewId).sql).toBe(sql);
+  });
+
+  it("asks before applying a copy of row changes, or changes no table holds any more", async () => {
+    const { id, reviewId } = await reviewedChange();
+    store.getState().duplicateBlock(reviewId);
+    const copyId = store.getState().nodes[store.getState().nodes.length - 1].id;
+    await store.getState().runBlock(copyId);
+    store.getState().deleteNodes([id]);
+    await store.getState().runBlock(reviewId);
+    expect(confirmDialog.mock.calls.map((call: unknown[]) => call[0])).toEqual(["Apply these changes?", "Apply these changes?"]);
+    expect(appliedRowChanges).toEqual([]);
+  });
+
+  it("empties the review block once the loss of its changes is accepted", async () => {
+    const { id, reviewId, sql } = await reviewedChange();
+    confirmDialog.mockResolvedValue(true);
+    await store.getState().runAll();
+    expect(pendingOn(id)).toBe(0);
+    expect(dataOf(reviewId).sql).toBe(NO_CHANGES_SQL);
+    await store.getState().runBlock(reviewId);
+    expect(appliedRowChanges).toEqual([]);
+    expect(executedSql).not.toContain(sql);
+  });
+
+  it("empties a review block moved to another page too", async () => {
+    const { id, reviewId } = await reviewedChange();
+    const [firstPage] = store.getState().pages;
+    store.getState().addPage();
+    const secondPageId = store.getState().activePageId;
+    store.getState().switchPage(firstPage.id);
+    store.getState().moveBlockToPage(reviewId, secondPageId);
+    confirmDialog.mockResolvedValue(true);
+    await store.getState().runBlock(id);
+    store.getState().switchPage(secondPageId);
+    expect(dataOf(reviewId).sql).toBe(NO_CHANGES_SQL);
+  });
+
+  it("keeps SQL edited by hand when its changes are given up, and asks before running it", async () => {
+    const { id, reviewId, sql } = await reviewedChange();
+    const ownSql = sql.replace("'Eve'", "'Eva'");
+    store.getState().updateSql(reviewId, ownSql);
+    confirmDialog.mockResolvedValue(true);
+    await store.getState().runBlock(id);
+    expect(dataOf(reviewId).sql).toBe(ownSql);
+
+    confirmDialog.mockClear();
+    await store.getState().runAll();
+    expect(executedSql).not.toContain(ownSql);
+    await store.getState().runBlock(reviewId);
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(transactionScripts).toContain(ownSql);
+  });
+
+  it("names the pending changes when their database is removed, then forgets them", async () => {
+    existingDatabases.add(OTHER_DATABASE);
+    otherIntrospectedTables = [people];
+    const databaseId = (await store.getState().addDatabase("other", { engine: "sqlite", path: OTHER_DATABASE }, null))!;
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, PEOPLE_QUERY);
+    await store.getState().runBlock(id);
+    rename(id, "Eve");
+    const reviewId = store.getState().reviewRowEdits(id)!;
+    await store.getState().removeDatabase(databaseId);
+    expect((confirmDialog.mock.calls[0] as unknown[])[1]).toContain("There is 1 change not applied to the database.");
+    expect(pendingOn(id)).toBe(1);
+
+    confirmDialog.mockResolvedValue(true);
+    await store.getState().removeDatabase(databaseId);
+    expect(pendingOn(id)).toBe(0);
+    expect(dataOf(reviewId).sql).toBe(NO_CHANGES_SQL);
+    existingDatabases.delete(OTHER_DATABASE);
+  });
+
+  describe("when a database moves", () => {
+    const SERVER = {
+      engine: "postgres" as const,
+      host: "staging",
+      port: 5432,
+      database: "shop",
+      user: "ana",
+      sslMode: "prefer" as const,
+    };
+    const PRODUCTION = { ...SERVER, host: "production" };
+
+    /** Each kind of project database, with how its connection changes. */
+    const MOVES = [
+      {
+        kind: "main",
+        connect: async () => {
+          await store.getState().changeConnection(SERVER, "secret");
+          return null;
+        },
+        change: (_: string | null, connection: DbConnection, password: string | null) =>
+          store.getState().changeConnection(connection, password),
+        connectionOf: () => store.getState().connection,
+      },
+      {
+        kind: "added",
+        connect: () => store.getState().addDatabase("shop", SERVER, "secret"),
+        change: (id: string | null, connection: DbConnection, password: string | null) =>
+          store.getState().changeDatabaseConnection(id!, connection, password),
+        connectionOf: () => store.getState().addedDatabases[0].connection,
+      },
+    ];
+
+    /** The one change reviewed, on the database `connect` leads to. */
+    async function reviewedOn({ connect }: (typeof MOVES)[number]) {
+      introspectedTables = [people];
+      const databaseId = await connect();
+      const reviewed = await reviewedChange();
+      confirmDialog.mockClear();
+      return { databaseId, ...reviewed };
+    }
+
+    it.each(MOVES)("asks before the $kind one loses its pending changes, and keeps all when refused", async (move) => {
+      const { databaseId, id, reviewId, sql } = await reviewedOn(move);
+      await move.change(databaseId, PRODUCTION, null);
+      expect(confirmDialog).toHaveBeenCalledTimes(1);
+      expect((confirmDialog.mock.calls[0] as unknown[])[1]).toContain("There is 1 change not applied to the database.");
+      expect(move.connectionOf()).toMatchObject(SERVER);
+      expect(pendingOn(id)).toBe(1);
+      expect(dataOf(reviewId).sql).toBe(sql);
+    });
+
+    it.each(MOVES)("never writes the changes of the $kind one to its new place", async (move) => {
+      const { databaseId, id, reviewId } = await reviewedOn(move);
+      confirmDialog.mockResolvedValue(true);
+      await move.change(databaseId, PRODUCTION, null);
+      expect(move.connectionOf()).toMatchObject(PRODUCTION);
+      expect(pendingOn(id)).toBe(0);
+      expect(dataOf(reviewId).sql).toBe(NO_CHANGES_SQL);
+      await store.getState().runBlock(reviewId);
+      expect(appliedRowChanges).toEqual([]);
+
+      const rowTarget = () => rowTargetOf(store.getState(), dataOf(id).result!);
+      expect(rowTarget()).toMatchObject({ ok: false, reason: expect.stringContaining("staging") });
+      await store.getState().runBlock(id);
+      expect(rowTarget().ok).toBe(true);
+    });
+
+    it.each(MOVES)("keeps the changes of the $kind one when only its password or TLS changes", async (move) => {
+      const { databaseId, id, reviewId, sql } = await reviewedOn(move);
+      await move.change(databaseId, { ...SERVER, sslMode: "require" }, "new secret");
+      expect(confirmDialog).not.toHaveBeenCalled();
+      expect(move.connectionOf()).toMatchObject({ sslMode: "require" });
+      expect(pendingOn(id)).toBe(1);
+      await store.getState().runBlock(reviewId);
+      expect(confirmDialog).not.toHaveBeenCalled();
+      expect(appliedRowChanges.map((statements) => statements.join(""))).toEqual([sql]);
+    });
+  });
+
+  it("asks before relinking the project to another SQLite file", async () => {
+    const { id } = await reviewedChange();
+    await store.getState().changeConnection({ engine: "sqlite", path: OTHER_DATABASE }, null);
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(store.getState().connection).not.toMatchObject({ path: OTHER_DATABASE });
+    expect(pendingOn(id)).toBe(1);
+  });
+
+  it("names the database row changes are about to be written to", async () => {
+    const { reviewId } = await reviewedChange();
+    await store.getState().saveProject();
+    confirmDialog.mockResolvedValueOnce(true);
+    await store.getState().openProjectByPath("/p/a.graft");
+    await store.getState().changeConnection({ engine: "sqlite", path: OTHER_DATABASE }, null);
+    confirmDialog.mockClear();
+    await store.getState().runBlock(reviewId);
+    expect(confirmDialog).toHaveBeenCalledWith(
+      "Apply these changes?",
+      expect.stringContaining(OTHER_DATABASE),
+      "Apply",
+    );
+    expect(appliedRowChanges).toEqual([]);
+  });
+
+  it("asks before a review block pointed at another database writes there, and keeps the changes pending", async () => {
+    existingDatabases.add(OTHER_DATABASE);
+    const { id, reviewId } = await reviewedChange();
+    const databaseId = (await store.getState().addDatabase("other", { engine: "sqlite", path: OTHER_DATABASE }, null))!;
+    await store.getState().setBlockDatabase(reviewId, databaseId);
+    await store.getState().runBlock(reviewId);
+    expect(confirmDialog).toHaveBeenCalledWith(
+      "Apply these changes to another database?",
+      expect.stringContaining(OTHER_DATABASE),
+      "Apply",
+    );
+    expect(appliedRowChanges).toEqual([]);
+
+    confirmDialog.mockResolvedValue(true);
+    await store.getState().runBlock(reviewId);
+    expect(appliedRowChanges).toHaveLength(1);
+    expect(pendingOn(id)).toBe(1);
+    existingDatabases.delete(OTHER_DATABASE);
+  });
+
+  it("counts the changes to lose in good English", async () => {
+    const id = await editedPeople();
+    await store.getState().discardRowEdits(id);
+    rename(id, "Flo", 1);
+    await store.getState().discardRowEdits(id);
+    const messages = confirmDialog.mock.calls.map((call: unknown[]) => call[1]);
+    expect(messages[0]).toContain("There is 1 change ");
+    expect(messages[1]).toContain("There are 2 changes ");
+  });
+
+  it("neither splits nor merges row changes", async () => {
+    const { id, reviewId, sql } = await reviewedChange();
+    store.getState().splitBlockIntoStatements(reviewId);
+    store.setState({
+      nodes: store.getState().nodes.map((node) => ({ ...node, selected: [id, reviewId].includes(node.id) })),
+    });
+    store.getState().mergeSelectedBlocks();
+    expect(store.getState().nodes).toHaveLength(2);
+    expect(dataOf(reviewId).sql).toBe(sql);
+  });
+
+  it("gives a deleted block back with its changes, and copies it without them", async () => {
+    vi.useFakeTimers();
+    try {
+      const id = await editedPeople();
+      store.getState().duplicateBlock(id);
+      const copy = store.getState().nodes.find((node) => isSqlNode(node) && node.id !== id)!;
+      expect(pendingOn(copy.id)).toBe(0);
+      await vi.advanceTimersByTimeAsync(CANVAS_STEP_DELAY_MS * 2);
+      store.getState().deleteNodes([id]);
+      await vi.advanceTimersByTimeAsync(CANVAS_STEP_DELAY_MS * 2);
+      store.getState().undoCanvasChange();
+      expect(pendingOn(id)).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
