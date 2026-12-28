@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import {
   addRow,
   deleteRow,
@@ -6,7 +6,7 @@ import {
   revertCell,
   revertRowCells,
   setCell,
-  type RowEdits,
+  type CellValues,
   type RowKey,
 } from "../../domain/rowEdits";
 import { NO_OPAQUE_COLUMNS, type OpaqueColumnsByRow } from "../../domain/opaqueCells";
@@ -31,7 +31,6 @@ export interface RowEditing {
   rowRefusalOf: (rowKey: RowKey) => string | null;
   /** Why this cell can't be changed; null when it can. */
   cellRefusalOf: (rowKey: RowKey, columnIndex: number) => string | null;
-  isEditing: (rowKey: RowKey, columnIndex: number) => boolean;
   startEditing: (rowKey: RowKey, columnIndex: number) => void;
   /** Close the field, and open the one beside it when `exit` says so. */
   leaveCell: (rowKey: RowKey, columnIndex: number, exit: EditorExit) => void;
@@ -52,19 +51,28 @@ interface EditedResult {
   holderId: string;
   rows: Cell[][];
   opaqueColumns: OpaqueColumnsByRow;
-  edits: RowEdits;
   /** Null while the rows can't be written back. */
   target: RowTarget | null;
 }
 
-/** Editing a result's rows; null without a target. */
-export function useRowEditing({ holderId, rows, opaqueColumns, edits, target }: EditedResult): RowEditing | null {
-  const { editRows, openCell, closeCell } = useGraftStore.getState();
-  const cellBeingEdited = useGraftStore((s) => (s.cellBeingEdited?.holderId === holderId ? s.cellBeingEdited : null));
+/** Editing a result's rows; null without a target. It stays the same object
+ *  while the rows are edited, so only the rows that change render again. */
+export function useRowEditing({ holderId, rows, opaqueColumns, target }: EditedResult): RowEditing | null {
   // A table no longer shown has no field open.
-  useEffect(() => () => closeCell(holderId), [closeCell, holderId]);
-  if (!target) return null;
+  useEffect(() => () => useGraftStore.getState().closeCell(holderId), [holderId]);
+  return useMemo(
+    () => target && createRowEditing({ holderId, rows, opaqueColumns, target }),
+    [holderId, rows, opaqueColumns, target],
+  );
+}
 
+function createRowEditing({
+  holderId,
+  rows,
+  opaqueColumns,
+  target,
+}: EditedResult & { target: RowTarget }): RowEditing {
+  const { editRows, openCell, closeCell } = useGraftStore.getState();
   const columnCount = target.columns.length;
 
   const opaqueColumnsOf = (rowKey: RowKey) =>
@@ -92,10 +100,11 @@ export function useRowEditing({ holderId, rows, opaqueColumns, edits, target }: 
     else openCell({ holderId, rowKey, columnIndex: beside });
   };
 
-  /** Add the row `withNewRow` ends with, and edit its first column to fill. */
-  const openNewRow = (withNewRow: RowEdits) => {
-    const newRow = withNewRow.addedRows[withNewRow.addedRows.length - 1];
-    editRows(holderId, () => withNewRow);
+  /** Add a row, and edit its first column to fill. */
+  const openNewRow = (values?: CellValues, notCopiedColumns?: readonly number[]) => {
+    const edits = editRows(holderId, (current) => addRow(current, values, notCopiedColumns));
+    if (!edits) return;
+    const newRow = edits.addedRows[edits.addedRows.length - 1];
     const isFilledByDatabase = (columnIndex: number) =>
       target.columns[columnIndex].generated === true || (target.generatedKey && isKeyColumn(target, columnIndex));
     const isEditable = (columnIndex: number) => cellRefusalOf(newRow.id, columnIndex) === null;
@@ -109,14 +118,10 @@ export function useRowEditing({ holderId, rows, opaqueColumns, edits, target }: 
     leaveCell(rowKey, columnIndex, exit);
   };
 
-  const isEditing = (rowKey: RowKey, columnIndex: number) =>
-    cellBeingEdited?.rowKey === rowKey && cellBeingEdited.columnIndex === columnIndex;
-
   return {
     target,
     rowRefusalOf,
     cellRefusalOf,
-    isEditing,
     startEditing: (rowKey, columnIndex) => openCell({ holderId, rowKey, columnIndex }),
     leaveCell,
     submitText: (row, columnIndex, text, exit) => {
@@ -136,10 +141,10 @@ export function useRowEditing({ holderId, rows, opaqueColumns, edits, target }: 
     restoreRow: (rowKey) => {
       if (typeof rowKey === "number") editRows(holderId, (current) => restoreRow(current, rowKey));
     },
-    addEmptyRow: () => openNewRow(addRow(edits)),
+    addEmptyRow: () => openNewRow(),
     duplicateRow: (row) => {
       const copy = duplicatedCells(target, row.values as Cell[], opaqueColumnsOf(row.key));
-      openNewRow(addRow(edits, copy.values, copy.notCopiedColumns));
+      openNewRow(copy.values, copy.notCopiedColumns);
     },
   };
 }

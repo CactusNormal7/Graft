@@ -43,8 +43,9 @@ export interface RowEditsSlice {
   /** Close the field open in this result, if any. */
   closeCell: (holderId: string) => void;
   /** Change the pending edits of the result a node shows (`rows`: its rows).
-   *  A block reviewing them follows. */
-  editRows: (holderId: string, change: (edits: RowEdits, rows: Cell[][]) => RowEdits) => void;
+   *  A block reviewing them follows. Returns them changed; null when the node
+   *  shows no result. */
+  editRows: (holderId: string, change: (edits: RowEdits, rows: Cell[][]) => RowEdits) => RowEdits | null;
   /** Forget every pending edit of the result shown, after asking. */
   discardRowEdits: (holderId: string) => Promise<void>;
   /** The pending edits as one transaction in a script block beside the result
@@ -124,9 +125,10 @@ export const createRowEditsSlice: SliceCreator<RowEditsSlice> = (set, get) => {
 
     editRows: (holderId, change) => {
       const shown = shownResult(holderId);
-      if (!shown) return;
-      const changed = change(shown.edits, shown.result.rows);
-      keepEdits(holderId, shown.result, withFollowingReview(shown.result, changed));
+      if (!shown) return null;
+      const changed = withFollowingReview(shown.result, change(shown.edits, shown.result.rows));
+      keepEdits(holderId, shown.result, changed);
+      return changed;
     },
 
     discardRowEdits: async (holderId) => {

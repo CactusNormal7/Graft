@@ -1593,6 +1593,12 @@ d'un refus), `rowMenus.ts` (menus), `useRowEditing` (gestes). Une entrée de men
 indisponible utilise `aria-disabled` plutôt que `disabled` pour que son
 infobulle, la raison, reste visible.
 
+La page *All* peut montrer 5 000 lignes : `ResultRow` est mémoïsé, et un geste
+ne refait que les lignes qu'il touche. Pour cela, `withPendingChanges` garde le
+même objet pour une ligne sans modification, `useRowEditing` et les menus
+gardent leur identité pendant l'édition, et la cellule ouverte arrive par
+`openColumnIndex`, dans sa seule ligne.
+
 Structure du rendu : `.sql-block__result` (colonne flex, **sans** scroll) →
 `.result-view` → `.result-view__body` (**le** conteneur scrollable) puis
 `.result-pager`. La barre de pagination est donc un frère de la zone scrollable,

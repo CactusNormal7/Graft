@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import type { ChartConfig, QueryResult, ResultView } from "../../types";
 import { connectionOfBlock, dialectOfBlock } from "../../store/projectSnapshot";
@@ -17,12 +17,19 @@ import {
   type NestedShape,
 } from "../../domain/resultShape";
 import { NO_OPAQUE_COLUMNS, opaqueColumnsByRow } from "../../domain/opaqueCells";
-import { NO_ROW_EDITS, countRowEdits, editedRow, type RowEdits, type RowEditsByResultSet } from "../../domain/rowEdits";
+import {
+  NO_ROW_EDITS,
+  countRowEdits,
+  editedRow,
+  type RowEdits,
+  type RowEditsByResultSet,
+  type RowKey,
+} from "../../domain/rowEdits";
 import { CellValueModal } from "./CellValueModal";
 import { ChartView } from "./ChartView";
 import { JsonTreeView } from "./JsonTreeView";
 import { PlanView } from "./PlanView";
-import { ResultGrid, type GridRow, type RowChange } from "./ResultGrid";
+import { ResultGrid, type CellPlace, type GridRow, type RowChange } from "./ResultGrid";
 import { RowEditBar } from "./RowEditBar";
 import { RowRecordModal } from "./RowRecordModal";
 import { cellMenu, rowMenu, type MenuContext } from "./rowMenus";
@@ -68,18 +75,22 @@ function addedGridRows(edits: RowEdits, columnCount: number): GridRow[] {
   }));
 }
 
-/** A row of the result with its pending changes; `rowIndex` is its place in
- *  the result, `position` its place on screen. */
-function gridRow(row: Cell[], rowIndex: number, position: number, edits: RowEdits): GridRow {
-  const changes = edits.changedCells[rowIndex] ?? {};
-  return {
-    key: rowIndex,
-    position,
-    values: editedRow(row, changes),
-    original: row,
-    changes,
-    isDeleted: edits.deletedRowIndexes.includes(rowIndex),
-  };
+/** A row of the result as it was read; `rowIndex` is its place in the
+ *  result, `position` its place on screen. */
+function unchangedGridRow(row: Cell[], rowIndex: number, position: number): GridRow {
+  return { key: rowIndex, position, values: row, original: row, changes: {}, isDeleted: false };
+}
+
+/** The rows with their pending changes. A row without any stays the same
+ *  object, so it isn't rendered again. */
+function withPendingChanges(rows: GridRow[], edits: RowEdits): GridRow[] {
+  const deletedRowIndexes = new Set<RowKey>(edits.deletedRowIndexes);
+  return rows.map((row) => {
+    const changes = edits.changedCells[row.key as number];
+    const isDeleted = deletedRowIndexes.has(row.key);
+    if (!changes && !isDeleted) return row;
+    return { ...row, values: editedRow(row.original!, changes), changes: changes ?? {}, isDeleted };
+  });
 }
 
 /** Default rows (or JSON items) shown per page. */
@@ -121,9 +132,9 @@ export const ResultTable = memo(function ResultTable({
     holderId,
     rows: result.rows,
     opaqueColumns,
-    edits,
     target: target.ok && !isAboutToChange ? target.target : null,
   });
+  const openCell = useGraftStore((s) => (s.cellBeingEdited?.holderId === holderId ? s.cellBeingEdited : null));
   const diff = useMemo(
     () => (baseline ? diffResults(baseline, result, target.ok ? target.target.keyIndexes : []) : null),
     [baseline, result, target],
@@ -132,16 +143,20 @@ export const ResultTable = memo(function ResultTable({
 
   const [viewedCell, setViewedCell] = useState<{ column: string; value: Cell } | null>(null);
   const [viewedRowIndex, setViewedRowIndex] = useState<number | null>(null);
-  const menuContext: MenuContext = {
-    columns: result.columns,
-    dialect,
-    target,
-    editing,
-    opaqueColumnsOf: (rowIndex) => opaqueColumns.get(rowIndex) ?? NO_OPAQUE_COLUMNS,
-    openSql: (title, sql) => actions().openSqlBlock({ title, sql, blockType: "script", databaseId }),
-    viewCell: (column, value) => setViewedCell({ column, value }),
-    viewRow: (position) => setViewedRowIndex(position - 1),
-  };
+  // Kept as long as the rows can be: they hold on to the menus it opens.
+  const menuContext = useMemo<MenuContext>(
+    () => ({
+      columns: result.columns,
+      dialect,
+      target,
+      editing,
+      opaqueColumnsOf: (rowIndex) => opaqueColumns.get(rowIndex) ?? NO_OPAQUE_COLUMNS,
+      openSql: (title, sql) => actions().openSqlBlock({ title, sql, blockType: "script", databaseId }),
+      viewCell: (column, value) => setViewedCell({ column, value }),
+      viewRow: (position) => setViewedRowIndex(position - 1),
+    }),
+    [result.columns, dialect, target, editing, opaqueColumns, actions, databaseId],
+  );
 
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
@@ -193,18 +208,28 @@ export const ResultTable = memo(function ResultTable({
   const start = clampedPage * size;
   const end = Math.min(start + size, total);
 
-  const openMenu = (event: React.MouseEvent, menuActions: MenuAction[]) => {
+  const openMenu = useCallback((event: React.MouseEvent, menuActions: MenuAction[]) => {
     event.preventDefault();
     event.stopPropagation();
     setMenu({ x: event.clientX, y: event.clientY, actions: menuActions });
-  };
+  }, []);
+  const openCellMenu = useCallback(
+    (event: React.MouseEvent, place: CellPlace) => openMenu(event, cellMenu(place, menuContext)),
+    [openMenu, menuContext],
+  );
+  const openRowMenu = useCallback(
+    (event: React.MouseEvent, row: GridRow) => openMenu(event, rowMenu(row, menuContext)),
+    [openMenu, menuContext],
+  );
 
-  const gridRows = useMemo(() => {
-    const pageRows = tableRows
-      .slice(start, end)
-      .map((row, i) => gridRow(row, rowIndexes.get(row)!, start + i + 1, edits));
-    return [...addedGridRows(edits, result.columns.length), ...pageRows];
-  }, [tableRows, start, end, rowIndexes, edits, result.columns.length]);
+  const pageRows = useMemo(
+    () => tableRows.slice(start, end).map((row, i) => unchangedGridRow(row, rowIndexes.get(row)!, start + i + 1)),
+    [tableRows, start, end, rowIndexes],
+  );
+  const gridRows = useMemo(
+    () => [...addedGridRows(edits, result.columns.length), ...withPendingChanges(pageRows, edits)],
+    [pageRows, edits, result.columns.length],
+  );
 
   // Materialize objects ONLY for the visible page — never the whole result.
   const pagedJson = useMemo(() => {
@@ -238,11 +263,12 @@ export const ResultTable = memo(function ResultTable({
         rows={gridRows}
         sort={sort}
         onSortColumn={(columnIndex) => setSort((current) => nextSort(current, columnIndex))}
-        onCellMenu={(event, place) => openMenu(event, cellMenu(place, menuContext))}
-        onRowMenu={(event, row) => openMenu(event, rowMenu(row, menuContext))}
+        onCellMenu={openCellMenu}
+        onRowMenu={openRowMenu}
         baselineChanges={rowChanges}
         removedRows={diff && clampedPage === pageCount - 1 ? diff.removedRows : []}
         editing={editing}
+        openCell={editing && openCell}
       />
     );
   })();

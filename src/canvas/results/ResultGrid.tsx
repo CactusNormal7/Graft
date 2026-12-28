@@ -1,8 +1,10 @@
+import { memo } from "react";
 import { ArrowDown, ArrowUp, Lock, Trash2, Undo2, X } from "lucide-react";
 import type { ColumnInfo } from "../../types";
 import type { CellValues, RowKey } from "../../domain/rowEdits";
 import type { RowSort } from "../../domain/resultRows";
 import type { Cell } from "../../domain/resultShape";
+import type { CellBeingEdited } from "../../store/slices/rowEditsSlice";
 import { CellEditor } from "./CellEditor";
 import { copyToClipboard as copy } from "./clipboard";
 import type { RowEditing } from "./useRowEditing";
@@ -51,6 +53,8 @@ interface ResultGridProps {
   removedRows: Cell[][];
   /** Null when the rows can't be written back. */
   editing: RowEditing | null;
+  /** The cell whose field is open. */
+  openCell: Pick<CellBeingEdited, "rowKey" | "columnIndex"> | null;
 }
 
 /** The result as a spreadsheet: added rows first, then the rows of the page. */
@@ -64,6 +68,7 @@ export function ResultGrid({
   baselineChanges,
   removedRows,
   editing,
+  openCell,
 }: ResultGridProps) {
   return (
     <table className={`result-table${editing ? " is-editable" : ""}`}>
@@ -88,6 +93,7 @@ export function ResultGrid({
             row={row}
             baselineChange={row.original ? baselineChanges.get(row.original) : undefined}
             editing={editing}
+            openColumnIndex={openCell?.rowKey === row.key ? openCell.columnIndex : undefined}
             onCellMenu={onCellMenu}
             onRowMenu={onRowMenu}
           />
@@ -135,6 +141,8 @@ function SortableHeader({ column, direction, onSort }: SortableHeaderProps) {
 interface ResultRowProps extends Pick<ResultGridProps, "editing" | "onCellMenu" | "onRowMenu"> {
   row: GridRow;
   baselineChange?: RowChange;
+  /** The column whose field is open, when it is in this row. */
+  openColumnIndex?: number;
 }
 
 function rowClassName(row: GridRow, baselineChange: RowChange | undefined): string | undefined {
@@ -143,13 +151,21 @@ function rowClassName(row: GridRow, baselineChange: RowChange | undefined): stri
   return baselineChange?.isAdded ? "is-added" : undefined;
 }
 
-function ResultRow({ row, baselineChange, editing, onCellMenu, onRowMenu }: ResultRowProps) {
+/** Memoised: a page may show thousands of rows, and a gesture changes one. */
+const ResultRow = memo(function ResultRow({
+  row,
+  baselineChange,
+  editing,
+  openColumnIndex,
+  onCellMenu,
+  onRowMenu,
+}: ResultRowProps) {
   const isAddedRow = row.original === null;
   return (
     <tr className={rowClassName(row, baselineChange)}>
       <RowNumberCell row={row} editing={editing} onContextMenu={(event) => onRowMenu(event, row)} />
       {row.values.map((value, columnIndex) => {
-        if (editing?.isEditing(row.key, columnIndex)) {
+        if (editing && columnIndex === openColumnIndex) {
           return (
             <CellEditor
               key={columnIndex}
@@ -184,7 +200,7 @@ function ResultRow({ row, baselineChange, editing, onCellMenu, onRowMenu }: Resu
       })}
     </tr>
   );
-}
+});
 
 const ROW_ICON_SIZE = 12;
 
