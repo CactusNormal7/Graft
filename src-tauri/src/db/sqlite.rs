@@ -11,7 +11,7 @@ use futures_util::TryStreamExt;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow};
 use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, Statement};
 
-use super::results::{integer_to_json, ResultCollector};
+use super::results::{bytes_label, integer_to_json, Cell, ResultCollector};
 use super::{
     group_index_columns, integer_value, strip_leading_comments, ColumnInfo, DatabaseSchema,
     ForeignKey, IndexColumnRow, IndexInfo, ParameterizedStatement, QueryResult, TableInfo,
@@ -81,25 +81,30 @@ impl InterruptHandle {
 /// SQLite is loosely typed, so we probe a handful of concrete Rust types in
 /// turn and return the first that decodes. Good enough for v0.1; richer type
 /// mapping can come with the schema explorer in v0.3.
-fn cell_to_json(row: &SqliteRow, idx: usize) -> serde_json::Value {
+fn cell_to_json(row: &SqliteRow, idx: usize) -> Cell {
     use serde_json::Value;
 
     if let Ok(v) = row.try_get::<Option<i64>, _>(idx) {
-        return v.map_or(Value::Null, integer_to_json);
+        return v.map_or(Value::Null, integer_to_json).into();
     }
     if let Ok(v) = row.try_get::<Option<f64>, _>(idx) {
-        return v.map_or(Value::Null, Value::from);
+        return match v {
+            // JSON has no infinity: it would read as NULL.
+            Some(number) if number.is_infinite() => Cell::Label(format!("<{number}>")),
+            Some(number) => Value::from(number).into(),
+            None => Value::Null.into(),
+        };
     }
     if let Ok(v) = row.try_get::<Option<bool>, _>(idx) {
-        return v.map_or(Value::Null, Value::from);
+        return v.map_or(Value::Null, Value::from).into();
     }
     if let Ok(v) = row.try_get::<Option<String>, _>(idx) {
-        return v.map_or(Value::Null, Value::from);
+        return v.map_or(Value::Null, Value::from).into();
     }
     if let Ok(v) = row.try_get::<Option<Vec<u8>>, _>(idx) {
-        return v.map_or(Value::Null, |b| Value::from(format!("<{} bytes>", b.len())));
+        return v.map_or(Value::Null.into(), |bytes| bytes_label(bytes.len()));
     }
-    Value::Null
+    Cell::Label("<unreadable>".to_owned())
 }
 
 /// True when `word` appears in `haystack` as a standalone keyword (not as part
@@ -242,8 +247,13 @@ pub async fn server_version(db_path: &str) -> Result<String, String> {
     Ok(format!("SQLite {version}"))
 }
 
-/// Name, declared type, NOT NULL, position in the primary key, default.
-type PragmaColumnRow = (String, Option<String>, i64, i64, Option<String>);
+/// Name, declared type, NOT NULL, position in the primary key, default, hidden.
+type PragmaColumnRow = (String, Option<String>, i64, i64, Option<String>, i64);
+
+/// `hidden` of a virtual table's hidden column, which `SELECT *` leaves out.
+const HIDDEN_COLUMN: i64 = 1;
+/// `hidden` of a `GENERATED ALWAYS` column, virtual or stored.
+const GENERATED_COLUMN_KINDS: [i64; 2] = [2, 3];
 
 async fn table_columns(
     conn: &mut SqliteConnection,
@@ -252,20 +262,24 @@ async fn table_columns(
     // Table-valued pragma functions take the name as a bound parameter, so no
     // identifier escaping is needed.
     let rows: Vec<PragmaColumnRow> = sqlx::query_as(
-        "SELECT name, type, \"notnull\", pk, dflt_value FROM pragma_table_info(?) ORDER BY cid",
+        "SELECT name, type, \"notnull\", pk, dflt_value, hidden FROM pragma_table_xinfo(?) \
+         WHERE hidden <> ? ORDER BY cid",
     )
     .bind(table)
+    .bind(HIDDEN_COLUMN)
     .fetch_all(&mut *conn)
     .await?;
 
     Ok(rows
         .into_iter()
-        .map(|(name, data_type, notnull, pk, default)| {
+        .map(|(name, data_type, notnull, pk, default, hidden)| {
             let data_type = data_type.unwrap_or_default();
+            let computed = GENERATED_COLUMN_KINDS.contains(&hidden);
             ColumnInfo {
                 // A lone INTEGER PRIMARY KEY aliases the rowid, which SQLite
                 // assigns itself.
-                generated: pk == 1 && data_type.eq_ignore_ascii_case("integer"),
+                generated: computed || (pk == 1 && data_type.eq_ignore_ascii_case("integer")),
+                computed,
                 name,
                 data_type,
                 notnull: notnull != 0,
@@ -503,6 +517,45 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn tells_labels_from_values_and_lists_generated_columns() {
+        let dir = std::env::temp_dir().join(format!("graft-labels-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        let db = db.to_string_lossy();
+        let labels = run(
+            &db,
+            "SELECT '<3 bytes>' AS a, x'00ff41' AS b, 9e999 AS c UNION ALL SELECT x'ff', 'x', 1.5",
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            serde_json::json!(labels.rows),
+            serde_json::json!([["<3 bytes>", "<3 bytes>", "<inf>"], ["<1 bytes>", "x", 1.5]])
+        );
+        assert_eq!(labels.opaque_cells, vec![(0, 1), (0, 2), (1, 0)]);
+
+        run(
+            &db,
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, \
+               twice INT GENERATED ALWAYS AS (id * 2) STORED, thrice INT AS (id * 3))",
+            1,
+        )
+        .await
+        .unwrap();
+        let columns = &introspect(&db).await.unwrap().tables[0].columns;
+        let computed: Vec<_> = columns
+            .iter()
+            .map(|c| (c.name.as_str(), c.computed))
+            .collect();
+        assert_eq!(
+            computed,
+            vec![("id", false), ("twice", true), ("thrice", true)]
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn detects_row_returning_statements() {
         assert!(returns_rows("SELECT 1"));
@@ -559,6 +612,7 @@ mod tests {
             vec![ResultSet {
                 columns: vec!["total".into()],
                 rows: vec![vec![3.into()]],
+                opaque_cells: Vec::new(),
                 total_rows: 1,
                 truncated: false,
             }]

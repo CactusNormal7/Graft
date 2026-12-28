@@ -16,7 +16,7 @@ use sqlx::postgres::{
 };
 use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, ValueRef};
 
-use super::results::{text_cell_to_json, ResultCollector};
+use super::results::{text_cell_to_json, Cell, ResultCollector};
 use super::{
     connect_with_timeout, ColumnInfo, DatabaseSchema, EnumInfo, ForeignKey, IndexInfo,
     ParameterizedStatement, QueryResult, RoutineInfo, SequenceInfo, ServerConnection, SslMode,
@@ -44,17 +44,17 @@ pub(super) async fn connect(
     connect_with_timeout(server, options.connect()).await
 }
 
-fn cell_to_json(row: &PgRow, index: usize) -> Value {
+fn cell_to_json(row: &PgRow, index: usize) -> Cell {
     let Ok(raw) = row.try_get_raw(index) else {
-        return Value::Null;
+        return Value::Null.into();
     };
     if raw.is_null() {
-        return Value::Null;
+        return Value::Null.into();
     }
     let type_name = raw.type_info().name().to_string();
     match raw.as_str() {
-        Ok(text) => text_cell_to_json(text, &type_name),
-        Err(_) => Value::from(format!("<{type_name}>")),
+        Ok(text) => text_cell_to_json(text, &type_name).into(),
+        Err(_) => Cell::Label(format!("<{type_name}>")),
     }
 }
 
@@ -457,8 +457,17 @@ async fn read_routines(connection: &mut PgConnection) -> Result<Vec<RoutineInfo>
         .collect())
 }
 
-/// Relation, name, type, NOT NULL, primary key, generated, default.
-type ColumnRow = (String, String, String, bool, bool, bool, Option<String>);
+/// Relation, name, type, NOT NULL, primary key, generated, computed, default.
+type ColumnRow = (
+    String,
+    String,
+    String,
+    bool,
+    bool,
+    bool,
+    bool,
+    Option<String>,
+);
 
 /// Name, schema, kind, row estimate and (for a view) its definition.
 type RelationRow = (String, String, String, bool, Option<i64>, Option<String>);
@@ -486,7 +495,9 @@ async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
         "SELECT {RELATION_NAME}, a.attname::text, format_type(a.atttypid, a.atttypmod), \
                 a.attnotnull, \
                 COALESCE(a.attnum = ANY (pk.indkey), false), \
-                a.attidentity <> '' OR COALESCE(pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%', false), \
+                a.attidentity <> '' OR a.attgenerated <> '' \
+                  OR COALESCE(pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%', false), \
+                a.attidentity = 'a' OR a.attgenerated <> '', \
                 CASE WHEN a.attgenerated = '' THEN pg_get_expr(d.adbin, d.adrelid) END \
          FROM pg_attribute a \
          JOIN pg_class c ON c.oid = a.attrelid \
@@ -585,14 +596,17 @@ async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
                     .iter()
                     .filter(|column| column.0 == name)
                     .map(
-                        |(_, column, data_type, notnull, pk, generated, default)| ColumnInfo {
-                            name: column.clone(),
-                            data_type: data_type.clone(),
-                            notnull: *notnull,
-                            pk: *pk,
-                            generated: *generated,
-                            // A serial's nextval(…) is implied by `generated`.
-                            default: if *generated { None } else { default.clone() },
+                        |(_, column, data_type, notnull, pk, generated, computed, default)| {
+                            ColumnInfo {
+                                name: column.clone(),
+                                data_type: data_type.clone(),
+                                notnull: *notnull,
+                                pk: *pk,
+                                generated: *generated,
+                                computed: *computed,
+                                // A serial's nextval(…) is implied by `generated`.
+                                default: if *generated { None } else { default.clone() },
+                            }
                         },
                     )
                     .collect(),
@@ -742,7 +756,8 @@ mod tests {
              CREATE TABLE graft_customers (id serial PRIMARY KEY, name text NOT NULL, vip boolean, \
                country char(2) DEFAULT 'eu' CHECK (country <> ''));\n\
              CREATE TABLE graft_orders (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, \
-               customer_id int REFERENCES graft_customers(id), total numeric(10,2), placed_on date);\n\
+               customer_id int REFERENCES graft_customers(id), total numeric(10,2), placed_on date, \
+               doubled numeric GENERATED ALWAYS AS (total * 2) STORED);\n\
              INSERT INTO graft_customers (name, vip) VALUES ('Ada', true), ('Linus', false);\n\
              CREATE INDEX graft_orders_double_total ON graft_orders ((total * 2));\n\
              CREATE SCHEMA graft_archive;\n\
@@ -856,6 +871,8 @@ mod tests {
             .unwrap();
         assert_eq!(orders.kind, "table");
         assert!(orders.columns[0].pk && orders.columns[0].generated);
+        assert!(orders.columns[0].computed, "identity ALWAYS");
+        assert!(orders.columns[4].computed && !orders.columns[2].computed);
         assert_eq!(orders.foreign_keys[0].to_table, "graft_customers");
         assert_eq!(orders.foreign_keys[0].to_column, "id");
         let customers = schema
@@ -863,6 +880,7 @@ mod tests {
             .find(|table| table.name == "graft_customers")
             .unwrap();
         assert!(customers.columns[0].generated, "serial is generated");
+        assert!(!customers.columns[0].computed, "serial takes a value");
         assert_eq!(customers.estimated_rows, Some(2), "analyzed: reltuples");
         let primary = orders.indexes.iter().find(|index| index.primary).unwrap();
         assert_eq!(primary.columns, vec!["id"]);

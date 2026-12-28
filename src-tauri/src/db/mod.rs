@@ -104,12 +104,16 @@ impl ServerConnection {
 }
 
 /// Result of running a block's SQL.
-#[derive(Serialize, Debug, Default)]
+#[derive(Serialize, Debug, Default, Clone)]
 pub struct QueryResult {
     /// Column names (empty for statements that return no rows).
     pub columns: Vec<String>,
     /// Row values, each cell serialized to a JSON value. Capped at `max_rows`.
     pub rows: Vec<Vec<serde_json::Value>>,
+    /// Row and column of the cells whose text only says what is there
+    /// (`<16 bytes>`) and is not the value.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub opaque_cells: Vec<(usize, usize)>,
     /// Rows affected, for INSERT/UPDATE/DELETE/DDL statements.
     pub rows_affected: u64,
     /// Wall-clock execution time in milliseconds.
@@ -125,10 +129,13 @@ pub struct QueryResult {
 }
 
 /// The rows one statement of a script returned.
-#[derive(Serialize, Debug, Default, PartialEq)]
+#[derive(Serialize, Debug, Default, PartialEq, Clone)]
 pub struct ResultSet {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<serde_json::Value>>,
+    /// See [`QueryResult::opaque_cells`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub opaque_cells: Vec<(usize, usize)>,
     pub total_rows: usize,
     pub truncated: bool,
 }
@@ -165,6 +172,9 @@ pub struct ColumnInfo {
     /// True when the database fills the value itself (SQLite rowid alias,
     /// PostgreSQL serial/identity, MySQL AUTO_INCREMENT).
     pub generated: bool,
+    /// True when the database refuses any value written in it (`GENERATED
+    /// ALWAYS`, as an expression or a PostgreSQL identity).
+    pub computed: bool,
     /// The default value as SQL (`'eu'`, `0`, `now()`); absent without one,
     /// and for generated columns.
     #[serde(skip_serializing_if = "Option::is_none")]

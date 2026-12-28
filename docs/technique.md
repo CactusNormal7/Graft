@@ -96,12 +96,17 @@ carte de survol et l'infobulle de l'explorateur.
 **Valeurs par défaut** : `ColumnInfo.default` est l'expression SQL telle que
 le moteur la donne : PostgreSQL `pg_get_expr(adbin)` (hors colonnes générées,
 et absente pour un `serial`, dont le `nextval` est sous-entendu par
-`generated`), SQLite `pragma_table_info.dflt_value`, MySQL
+`generated`), SQLite `pragma_table_xinfo.dflt_value`, MySQL
 `COLUMN_DEFAULT` remis en SQL par `default_as_sql` : MariaDB l'écrit déjà
 quoté, MySQL 8 écrit une chaîne sans guillemets (requotée selon le type) et
 marque une expression `DEFAULT_GENERATED` (mise entre parenthèses) ; un
 `DEFAULT NULL` explicite ne compte pas. Utilisée par le `CREATE TABLE`
 reconstruit et la carte de survol (`char(2) = 'eu'`, coupée à 24 caractères).
+
+**Colonnes calculées** : `ColumnInfo.computed` marque celles qui refusent toute
+valeur : `GENERATED ALWAYS AS (…)` sur les trois moteurs, identité `ALWAYS` sur
+PostgreSQL. En SQLite, seul `pragma_table_xinfo` les liste (`hidden` 2 ou 3) ;
+`table_info` les omet. Les INSERT générés les laissent de côté.
 
 **Définition des vues** : `TableInfo.definition` (vues seulement) donne un
 `CREATE` prêt à modifier : PostgreSQL `CREATE OR REPLACE VIEW` (ou `CREATE
