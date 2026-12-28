@@ -3,7 +3,7 @@
  * Chains follow flow links (source before target) and stop at the first error,
  * like a migration run would.
  */
-import { cancelQuery, executeParameterizedSql, executeSql, readSqlError, transactionState } from "../../database";
+import { applyRowChanges, cancelQuery, executeParameterizedSql, executeSql, readSqlError, transactionState } from "../../database";
 import { planBlockRun } from "../../domain/queryParameters";
 import { confirmDialog } from "../../native";
 import { findDownstreamBlocks, findUpstreamBlocks, orderForExecution } from "../../domain/links";
@@ -29,10 +29,17 @@ import { withRunRecord, type RunRecord } from "../../domain/runHistory";
 import { mayModifyDatabase } from "../../domain/sqlStatements";
 import { describeConnection, isServerConnection, type DbConnection } from "../../domain/connections";
 import { databaseChoices, findDatabaseConnection, findDatabaseName } from "../../domain/projectDatabases";
+import { relativeTime } from "../../domain/relativeTime";
+import { cutAfterStatements, hasEveryStatement, holdsRowChanges, isAsWritten } from "../../domain/rowChanges";
 import { totalRowEdits } from "../../domain/rowEdits";
 import { isTransactionScript } from "../../domain/transactionScript";
-import { countRowEditsReplacedByRun, findEditsReviewedIn, pendingChangesText } from "../pendingRowEdits";
-import { connectionOfBlock, isOnActiveDatabase } from "../projectSnapshot";
+import {
+  countRowEditsReplacedByRun,
+  findEditsReviewedIn,
+  pendingChangesText,
+  withoutRowEditsOf,
+} from "../pendingRowEdits";
+import { connectionOfBlock, isOnActiveDatabase, withChangedNodes } from "../projectSnapshot";
 import { invoke } from "@tauri-apps/api/core";
 import { findSavedConnection, isProductionConnection } from "../savedConnections";
 import { recordApplication } from "../../domain/migrationStatus";
@@ -146,7 +153,8 @@ function ensureResultBlock(get: () => GraftState, set: Setter, block: SqlNode): 
 }
 
 /** Write a run outcome to the block, or to its result block when separated.
- *  Edits pending on the previous rows go with them: the run asked first. */
+ *  Edits pending on the previous rows go with them: the run asked first. The
+ *  block they were written in then has nothing left to run. */
 function writeOutcome(
   get: () => GraftState,
   set: Setter,
@@ -157,17 +165,17 @@ function writeOutcome(
   if (!block) return;
   const resultBlockId = block.data.emitToBlock ? block.data.linkedResultId : null;
   get().closeCell(resultBlockId || blockId);
+  set(withoutRowEditsOf(get(), new Set([blockId, resultBlockId ?? blockId])));
   if (!resultBlockId) {
-    set({ nodes: patchNodeData(get().nodes, blockId, { ...outcome, rowEdits: undefined }) });
+    set({ nodes: patchNodeData(get().nodes, blockId, outcome) });
     return;
   }
-  let nodes = patchNodeData(get().nodes, resultBlockId, { ...outcome, rowEdits: undefined });
+  let nodes = patchNodeData(get().nodes, resultBlockId, outcome);
   // The block keeps its status so its header dot stays meaningful.
   nodes = patchNodeData(nodes, blockId, {
     status: outcome.status,
     error: null,
     result: null,
-    rowEdits: undefined,
   });
   set({ nodes });
 }
@@ -185,6 +193,11 @@ function typedSqlOf(block: SqlNode, selection?: TextRange): string {
 }
 
 const MAX_TITLES_IN_QUESTION = 3;
+
+/** The run covers every statement of the block. */
+function isWholeRun(block: SqlNode, selection?: TextRange): boolean {
+  return hasEveryStatement(typedSqlOf(block, selection), block.data.sql);
+}
 
 /** `"A", "B" and 2 more blocks`, kept short enough for a dialog. */
 function quotedList(titles: string[]): string {
@@ -225,6 +238,12 @@ function recordMigrationApplied(get: () => GraftState, set: Setter, blockId: str
   set({ nodes: patchNodeData(get().nodes, blockId, { appliedMigration }) });
 }
 
+/** Remember that the block's row changes are in the database. */
+function recordRowChangesApplied(get: () => GraftState, set: Setter, block: SqlNode, ranAt: Date) {
+  const rowChanges = { ...block.data.rowChanges, appliedAt: ranAt.toISOString() };
+  set({ nodes: patchNodeData(get().nodes, block.id, { rowChanges }) });
+}
+
 function setStatuses(get: () => GraftState, set: Setter, ids: string[], status: ExecStatus) {
   let nodes = get().nodes;
   for (const id of ids) nodes = patchNodeData(nodes, id, { status });
@@ -237,6 +256,12 @@ function unqueue(get: () => GraftState, set: Setter, ids: string[]) {
   const hasPendingEdits = (id: string) => totalRowEdits(findSqlBlock(get(), id)?.data.rowEdits) > 0;
   setStatuses(get, set, ids.filter(hasPendingEdits), "success");
   setStatuses(get, set, ids.filter((id) => !hasPendingEdits(id)), "idle");
+}
+
+interface BlockRun {
+  id: string;
+  /** Only this part of its SQL. */
+  selection?: TextRange;
 }
 
 /** Something to agree to before a run. */
@@ -266,7 +291,10 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
 
     const typedSql = typedSqlOf(block, selection);
     const selectionStart = selection?.from ?? 0;
-    const sql = expandSnippets(typedSql, get().snippets);
+    const isWhole = isWholeRun(block, selection);
+    // Written by Graft, down to the values: nothing in it stands for anything else.
+    const isCheckedRowChanges = isWhole && isAsWritten(block.data);
+    const sql = isCheckedRowChanges ? typedSql : expandSnippets(typedSql, get().snippets);
     const runPlan = planBlockRun(sql, block.data.parameterValues);
     if (runPlan.kind === "refused") {
       writeOutcome(get, set, id, { status: "error", result: null, error: runPlan.reason });
@@ -275,8 +303,9 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
     const ranAt = new Date();
     const schemaBeforeRun = get().dbSchema;
     try {
-      const result =
-        runPlan.kind === "parameterized"
+      const result = isCheckedRowChanges
+        ? await applyRowChanges(connection, cutAfterStatements(sql))
+        : runPlan.kind === "parameterized"
           ? await executeParameterizedSql(connection, runPlan.statement, MAX_FETCH_ROWS)
           : await executeSql(connection, sql, MAX_FETCH_ROWS, isTransactionScript(sql));
       const source = { sql, databaseId: block.data.databaseId };
@@ -297,7 +326,8 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
         // A chain refreshes and reports once, at its end.
         void get().refreshSchema({ reportChangesSince: schemaBeforeRun });
       }
-      if (!selection) await settleReviewedEdits(id, typedSql);
+      if (isWhole && holdsRowChanges(block.data)) recordRowChangesApplied(get, set, block, ranAt);
+      if (mayModifyDatabase(sql)) await settleReviewedEdits(id, isWhole ? block.data.sql : typedSql);
       return true;
     } catch (rejection) {
       const { message, position } = readSqlError(rejection);
@@ -330,7 +360,7 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
   /** A review block just ran: the changes it held are in the database, so
    *  they stop being pending and the table reads its rows again. */
   const settleReviewedEdits = async (reviewBlockId: string, ranSql: string) => {
-    const reviewed = findEditsReviewedIn(get().nodes, reviewBlockId);
+    const reviewed = findEditsReviewedIn(get(), reviewBlockId);
     if (!reviewed) return;
     const { holder, resultSetIndex, review } = reviewed;
     if (ranSql !== review.sql) {
@@ -343,7 +373,7 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
     }
     const rowEdits = { ...holder.data.rowEdits };
     delete rowEdits[resultSetIndex];
-    set({ nodes: patchNodeData(get().nodes, holder.id, { rowEdits }) });
+    set(withChangedNodes(get(), (nodes) => patchNodeData(nodes, holder.id, { rowEdits })));
 
     const source = findSqlBlock(get(), isResultNode(holder) ? holder.data.sourceId : holder.id);
     const isSameQuery =
@@ -355,7 +385,7 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
   };
 
   /** Running SQL that may change a production server. */
-  const productionConcern = (runs: { id: string; selection?: TextRange }[]): RunConcern | null => {
+  const productionConcern = (runs: BlockRun[]): RunConcern | null => {
     const { savedConnections, snippets } = get();
     const changingTitles: string[] = [];
     const serverLabels = new Set<string>();
@@ -389,21 +419,55 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
     };
   };
 
+  /** Launching changes that are in the database already, or that the table
+   *  they come from no longer holds. */
+  const rowChangesConcern = ({ id, selection }: BlockRun): RunConcern | null => {
+    const block = findSqlBlock(get(), id);
+    if (!block || !holdsRowChanges(block.data) || !mayModifyDatabase(typedSqlOf(block, selection))) return null;
+    const { title, rowChanges } = block.data;
+    if (rowChanges?.appliedAt) {
+      return {
+        title: "Apply these changes again?",
+        message: `"${title}" was already applied (${relativeTime(rowChanges.appliedAt)}). Running it again writes the same changes a second time: the rows it adds could be there twice.`,
+        okLabel: "Apply again",
+      };
+    }
+    if (findEditsReviewedIn(get(), id)) return null;
+    return {
+      title: "Apply these changes?",
+      message: `No table shows the changes of "${title}" as pending any more: they were discarded, or the project was closed since. Running it still writes them.`,
+      okLabel: "Apply",
+    };
+  };
+
   /** Ask once, whatever there is to agree to. Resolves to whether the run
    *  may go ahead. */
-  const confirmRun = async (runs: { id: string; selection?: TextRange }[]): Promise<boolean> => {
-    const concerns = [pendingEditsConcern(runs.map(({ id }) => id)), productionConcern(runs)].filter(
-      (concern) => concern !== null,
-    );
+  const confirmRun = async (runs: BlockRun[]): Promise<boolean> => {
+    const concerns = [
+      ...runs.map(rowChangesConcern),
+      pendingEditsConcern(runs.map(({ id }) => id)),
+      productionConcern(runs),
+    ].filter((concern) => concern !== null);
     if (concerns.length === 0) return true;
     const [{ title, okLabel }] = concerns;
     return confirmDialog(title, concerns.map((concern) => concern.message).join("\n\n"), okLabel);
   };
 
   /** Run `ids` in order, after confirmation when they change production or
-   *  replace edited rows. */
+   *  replace edited rows. Row changes stay out: each set of them is applied
+   *  once, by launching its own block. */
   const runConfirmedSequence = async (ids: string[]) => {
-    if (await confirmRun(ids.map((id) => ({ id })))) await runSequence(ids);
+    const isLeftOut = (id: string) => {
+      const block = findSqlBlock(get(), id);
+      return block !== undefined && holdsRowChanges(block.data);
+    };
+    const leftOutTitles = ids.filter(isLeftOut).map((id) => findSqlBlock(get(), id)!.data.title);
+    const launchedIds = ids.filter((id) => !isLeftOut(id));
+    if (!(await confirmRun(launchedIds.map((id) => ({ id }))))) return;
+    if (leftOutTitles.length > 0) {
+      get().notify("info", `Left out ${quotedList(leftOutTitles)}.`, "Row changes only run when you launch their own block.");
+    }
+    await runSequence(launchedIds);
   };
 
   /** Run `ids` in order; stop at the first failure and un-queue the rest. */

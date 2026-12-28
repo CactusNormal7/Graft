@@ -32,6 +32,12 @@ export const executeParameterizedSql = async (
     await invoke<BackendQueryResult>("execute_parameterized_sql", { connection, statement, maxRows }),
   );
 
+/** Apply the changes of a review block, one statement at a time: the backend
+ *  commits only if each changed exactly one row. Rejects like `executeSql`,
+ *  positions counted over the statements put end to end. */
+export const applyRowChanges = (connection: DbConnection, statements: string[]) =>
+  invoke<QueryResult>("apply_row_changes", { connection, statements });
+
 /** A failed run: the engine's message and, on PostgreSQL, the 0-based
  *  character position of the problem in the submitted SQL. */
 export interface SqlError {

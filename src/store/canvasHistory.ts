@@ -29,6 +29,7 @@ const LIVE_DATA_FIELDS = [
   "history",
   "baseline",
   "rowEdits",
+  "rowChanges",
   "appliedMigration",
   "linkedResultId",
   "emitToBlock",

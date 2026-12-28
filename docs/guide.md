@@ -310,6 +310,17 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
        ramène. Une fois exécuté, le tableau relit ses lignes. **Si une
        instruction échoue** (doublon de clé…), aucun changement n'est appliqué,
        et tes modifications restent dans le tableau pour les corriger.
+     - **Exactement ces changements** : Graft vérifie avant de valider que
+       chaque instruction a touché **une ligne et une seule**. Une ligne
+       supprimée entre-temps par quelqu'un d'autre annule tout, et l'erreur
+       montre l'instruction en cause. Même chose pour une clé `real` / `float`
+       que le résultat arrondit (`0.1`) : la base ne la retrouve pas. Ce
+       contrôle ne vaut plus si tu modifies le SQL du bloc à la main.
+     - **Appliqué une seule fois** : le bloc affiche *Applied* et garde son SQL,
+       aussi après réouverture du projet. *Run all*, les chaînes et les zones
+       laissent toujours de côté un bloc de changements, appliqué ou non (un
+       message le dit) : il ne part que si tu le lances lui-même. Le relancer
+       demande confirmation, car les lignes ajoutées le seraient deux fois.
      - Tri, filtre et pagination ne changent pas la ligne visée. Dans un script
        à plusieurs résultats, chacun a ses propres modifications.
 
@@ -442,7 +453,8 @@ Les liens donnent un **sens** au canvas : ils décrivent l'ordre d'exécution.
     successeurs, ou **⇧⌘↵ / Shift+Ctrl+Enter**) exécute le bloc puis tous ceux
     qui en dépendent ;
   - **Run up to here** exécute d'abord tous les blocs en amont, puis le bloc ;
-  - **Run all** (barre du haut) exécute tous les blocs de la page.
+  - **Run all** (barre du haut) exécute tous les blocs de la page, sauf les
+    blocs de changements de lignes (*Changes to …*), qui se lancent un par un.
 
   L'ordre suit les liens (un bloc passe toujours après ceux qui le précèdent),
   puis l'ordre de lecture (de haut en bas, de gauche à droite) pour les blocs

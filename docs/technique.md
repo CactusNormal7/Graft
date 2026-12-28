@@ -330,6 +330,8 @@ Graft/
 │   │   ├── rowSql.ts         # où réécrire les lignes d'un résultat (clé, colonnes), valeur saisie, condition de clé
 │   │   ├── rowEdits.ts       # modifications en attente sur un résultat : cellules, lignes ajoutées / supprimées
 │   │   ├── rowEditsSql.ts    # ces modifications en une transaction, une instruction par ligne, sans conflit évitable
+│   │   ├── rowChanges.ts     # bloc de changements de lignes : SQL d'origine ou modifié, appliqué ou non, découpe par instruction
+│   │   ├── opaqueCells.ts    # cellules dont le résultat n'a qu'une étiquette (`<3 bytes>`)
 │   │   ├── transactionScript.ts # reconnaît un script `BEGIN; … COMMIT;`
 │   │   ├── sessionControl.ts # colonnes d'identifiant de session d'un résultat, SQL pour arrêter une session
 │   │   ├── sqlFormat.ts      # quoteIdent / quoteTableName / sqlLiteral (échappement SQL centralisé)
@@ -518,7 +520,12 @@ Graft/
    les précédentes arrivent dans `earlier_result_sets` (19 au plus, les plus
    récentes ; absent pour un résultat unique). Sur SQLite, un résultat vide
    garde ses **noms de colonnes** (lus via `prepare`) pour afficher les
-   en-têtes.
+   en-têtes. Une valeur que le JSON ne porte pas (octets non textuels en SQLite et
+   MySQL, nombre infini…) devient une étiquette (`<3 bytes>`) dont la place est
+   notée dans `opaque_cells` (`[ligne, colonne]`, absent sans aucune) : un vrai
+   texte `<3 bytes>` reste un texte. `domain/opaqueCells.ts` s'en sert pour ne
+   jamais réécrire une étiquette (édition, copie de ligne, INSERT générés) ; le
+   serveur MCP suit la même règle.
 4. Le résultat (`QueryResult { columns, rows, rows_affected, elapsed_ms,
    total_rows, truncated }`) passe par `withStatementResults`
    (`domain/resultSets.ts`) : s'il y a plusieurs jeux de résultats, il les
@@ -1014,6 +1021,10 @@ unique « Page 1 » (`pagesFromFile`). Les nœuds ont la même forme qu'avant.
           "appliedAt": "2026-12-17T10:00:00.000Z",
           "target": "billing.db",          // describeConnection() de la base visée
           "sqlFingerprint": "3f2a9c1e"     // FNV-1a du SQL, espaces normalisés
+        },
+        "rowChanges": {                    // blocs écrits depuis un tableau de résultat ; absent sinon
+          "sqlFingerprint": "9be41d07",    // SQL écrit par Graft, pour reconnaître une modification à la main
+          "appliedAt": "2026-12-17T10:00:00.000Z" // dernière exécution réussie ; absent avant
         },
         "emitToBlock": false,              // si true : résultat routé vers un bloc lié
         "linkedResultId": null,            // id du bloc résultat lié (si spawn)
@@ -1541,6 +1552,23 @@ sa position affichée : tri, filtre et pages n'y changent rien.
   réécrit à chaque changement tant que son SQL est celui généré (`review.sql`),
   jamais s'il a été modifié à la main. Quand ce SQL exact a réussi,
   `settleReviewedEdits` vide les modifications et relance la requête source.
+- Le bloc de relecture porte `rowChanges` (`domain/rowChanges.ts`), sauvegardé
+  dans le `.graft` et gardé par ses copies. `executeBlock` envoie son SQL à
+  `apply_row_changes` tant que c'est celui écrit par Graft (`isAsWritten`) ;
+  modifié à la main, il part comme un script-transaction ordinaire, sans
+  contrôle du nombre de lignes. Un succès du bloc entier note `appliedAt`.
+  Aucun lancement groupé ne l'exécute ; un lancement direct demande s'il est
+  déjà appliqué. Il n'est ni découpé ni fusionné : ses morceaux perdraient cette
+  protection.
+- **Perte acceptée** : `withoutRowEditsOf` (`store/pendingRowEdits.ts`) oublie les
+  modifications et vide leur bloc (`NO_CHANGES_SQL`), sur toutes les pages :
+  nouvelle exécution (`writeOutcome`), changement ou retrait de la base. Un SQL
+  modifié à la main est gardé, et son lancement demande confirmation, puisque
+  plus aucun tableau ne porte ces changements.
+- Une cellule peut être refusée seule : `rowRefusal` (clé NULL ou connue par sa
+  seule étiquette, toute la ligne), `columnRefusal` (colonne calculée),
+  étiquette. `useRowEditing.cellRefusalOf` réunit les trois pour le tableau, les
+  menus et Tab, qui saute ces cellules.
 - `cellBeingEdited` (store) est la cellule ouverte : avec les modifications en
   attente, elle suspend le rafraîchissement automatique.
 

@@ -66,6 +66,18 @@ export function MigrationStateChip({
   );
 }
 
+/** On a block whose row changes are in the database. */
+export function AppliedChangesChip({ appliedAt }: { appliedAt: string }) {
+  return (
+    <span
+      className="migration-chip migration-chip--applied"
+      title={`Applied ${new Date(appliedAt).toLocaleString()}. Run all, chains and zones leave this block out, and running it again asks first.`}
+    >
+      Applied {relativeTime(appliedAt)}
+    </span>
+  );
+}
+
 export const BLOCK_TYPE_LABEL: Record<BlockType, string> = {
   query: "Query",
   migration: "Migration",

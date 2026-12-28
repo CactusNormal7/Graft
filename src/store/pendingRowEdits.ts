@@ -2,11 +2,13 @@
  *  loses them. The edits themselves live beside the result, in its node. */
 import { confirmDialog } from "../native";
 import { plural, totalRowEdits, type RowEditsReview } from "../domain/rowEdits";
+import { rowChangesWrittenAs } from "../domain/rowChanges";
+import { NO_CHANGES_SQL } from "../domain/rowEditsSql";
 import { resolveRowTarget, type RowTargetResult } from "../domain/rowSql";
 import type { QueryResult } from "../types";
 import { isResultNode, isSqlNode, type AnyNode, type ResultNode, type SqlNode } from "./canvasModel";
 import type { GraftState } from "./graftState";
-import { dialectOfBlock, isOnActiveDatabase, pagesWithActiveCommitted } from "./projectSnapshot";
+import { connectionOfBlock, dialectOfBlock, isOnActiveDatabase, pagesWithActiveCommitted, withChangedNodes } from "./projectSnapshot";
 
 /** A node that shows a result: the block itself, or its result block. */
 export type ResultHolder = SqlNode | ResultNode;
@@ -24,6 +26,9 @@ export function shownResultSetIndex(result: QueryResult): number {
 /** Where the result's rows can be written back, or why they can't. */
 export function rowTargetOf(state: GraftState, result: QueryResult): RowTargetResult {
   const databaseId = result.source?.databaseId;
+  if (!connectionOfBlock(state, { databaseId })) {
+    return { ok: false, reason: "This result's database was removed from the project." };
+  }
   if (!isOnActiveDatabase(state, { databaseId })) {
     return { ok: false, reason: "Show this result's database in the explorer to edit its rows." };
   }
@@ -40,6 +45,10 @@ export function countRowEditsIn(nodes: AnyNode[]): number {
 
 export function countRowEditsInProject(state: GraftState): number {
   return pagesWithActiveCommitted(state).reduce((total, page) => total + countRowEditsIn(page.nodes), 0);
+}
+
+export function allNodes(state: GraftState): AnyNode[] {
+  return pagesWithActiveCommitted(state).flatMap((page) => page.nodes);
 }
 
 /** The nodes whose result a run of this block replaces. */
@@ -67,9 +76,44 @@ export interface ReviewedEdits {
   review: RowEditsReview;
 }
 
+/** Forget every pending edit of these nodes, on any page. The block written
+ *  for them has nothing left to run, unless its SQL was changed since: that
+ *  is the user's own, and launching it asks first (see `executionSlice`). */
+export function withoutRowEditsOf(
+  state: GraftState,
+  holderIds: ReadonlySet<string>,
+): Partial<Pick<GraftState, "nodes" | "pages">> {
+  const editsLost = allNodes(state)
+    .filter((node): node is ResultHolder => holderIds.has(node.id) && (isSqlNode(node) || isResultNode(node)))
+    .flatMap((holder) => Object.values(holder.data.rowEdits ?? {}));
+  if (editsLost.length === 0) return {};
+
+  const forgetIn = (node: AnyNode): AnyNode => {
+    if (holderIds.has(node.id)) return withData(node, { rowEdits: undefined });
+    const isReview = isSqlNode(node) && editsLost.some(({ review }) => review && isFollowing(node, review));
+    return isReview ? withData(node, reviewBlockContents(NO_CHANGES_SQL)) : node;
+  };
+  return withChangedNodes(state, (nodes) => nodes.map(forgetIn));
+}
+
+function withData(node: AnyNode, patch: Record<string, unknown>): AnyNode {
+  return { ...node, data: { ...node.data, ...patch } } as AnyNode;
+}
+
+/** Whether the block still holds the SQL written for the edits, and nothing
+ *  of it is in the database yet. */
+export function isFollowing(block: SqlNode, review: RowEditsReview): boolean {
+  return block.id === review.blockId && block.data.sql === review.sql && !block.data.rowChanges?.appliedAt;
+}
+
+/** What a block holds when Graft writes row changes in it. */
+export function reviewBlockContents(sql: string) {
+  return { sql, rowChanges: rowChangesWrittenAs(sql) };
+}
+
 /** The edits written as SQL in this block, if it is a review block. */
-export function findEditsReviewedIn(nodes: AnyNode[], reviewBlockId: string): ReviewedEdits | null {
-  for (const node of nodes) {
+export function findEditsReviewedIn(state: GraftState, reviewBlockId: string): ReviewedEdits | null {
+  for (const node of allNodes(state)) {
     if (!isSqlNode(node) && !isResultNode(node)) continue;
     for (const [index, edits] of Object.entries(node.data.rowEdits ?? {})) {
       if (edits.review?.blockId !== reviewBlockId) continue;
@@ -84,8 +128,13 @@ export function pendingChangesText(count: number): string {
   return `${plural(count, "change")} not applied to the database`;
 }
 
+/** `There are 3 changes not applied to the database.` */
+export function thereArePendingChanges(count: number): string {
+  return `There ${count === 1 ? "is" : "are"} ${pendingChangesText(count)}.`;
+}
+
 /** Ask before losing pending changes; true right away when there are none. */
 export async function confirmLosingRowEdits(count: number, consequence: string, okLabel: string): Promise<boolean> {
   if (count === 0) return true;
-  return confirmDialog("Discard pending changes?", `There are ${pendingChangesText(count)}. ${consequence}`, okLabel);
+  return confirmDialog("Discard pending changes?", `${thereArePendingChanges(count)} ${consequence}`, okLabel);
 }

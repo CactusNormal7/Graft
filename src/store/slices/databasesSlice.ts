@@ -9,9 +9,14 @@ import { uniqueDatabaseName, type ProjectDatabase } from "../../domain/projectDa
 import { confirmDialog } from "../../native";
 import type { DbSchema } from "../../types";
 import type { SliceCreator } from "../graftState";
-import { createId, isSqlNode, patchNodeData } from "../canvasModel";
-import { pagesWithActiveCommitted } from "../projectSnapshot";
-import { confirmLosingRowEdits, countRowEditsIn } from "../pendingRowEdits";
+import { createId, isResultNode, isSqlNode, patchNodeData } from "../canvasModel";
+import {
+  allNodes,
+  confirmLosingRowEdits,
+  countRowEditsIn,
+  thereArePendingChanges,
+  withoutRowEditsOf,
+} from "../pendingRowEdits";
 import { rememberPassword } from "./projectSlice";
 
 export interface DatabasesSlice {
@@ -31,8 +36,9 @@ export interface DatabasesSlice {
    *  its blocks follow it. The password typed is kept in the keychain (null
    *  keeps the saved one). Its session is closed first. */
   changeDatabaseConnection: (id: string, connection: DbConnection, password: string | null) => Promise<boolean>;
-  /** Remove a database, after asking when blocks run on it; they then wait
-   *  for another database rather than run on a wrong one. */
+  /** Remove a database, after asking when blocks run on it (they then wait
+   *  for another database rather than run on a wrong one) or when changes to
+   *  its rows are pending (they are lost). */
   removeDatabase: (id: string) => Promise<void>;
   /** Show this database in the explorer (null: the main one). */
   exploreDatabase: (id: string | null) => Promise<void>;
@@ -44,9 +50,13 @@ export interface DatabasesSlice {
 
 export const createDatabasesSlice: SliceCreator<DatabasesSlice> = (set, get) => {
   const countBlocksOn = (databaseId: string) =>
-    pagesWithActiveCommitted(get())
-      .flatMap((page) => page.nodes)
-      .filter((node) => isSqlNode(node) && node.data.databaseId === databaseId).length;
+    allNodes(get()).filter((node) => isSqlNode(node) && node.data.databaseId === databaseId).length;
+
+  /** The nodes showing a result read from this database. */
+  const resultHoldersOn = (databaseId: string) =>
+    allNodes(get()).filter(
+      (node) => (isSqlNode(node) || isResultNode(node)) && node.data.result?.source?.databaseId === databaseId,
+    );
 
   /** The connection to keep, its password in the keychain; null when the
    *  keychain refused it (the user is told). */
@@ -123,16 +133,17 @@ export const createDatabasesSlice: SliceCreator<DatabasesSlice> = (set, get) => 
       const database = get().addedDatabases.find((candidate) => candidate.id === id);
       if (!database) return;
       const blockCount = countBlocksOn(id);
-      if (
+      const editCount = countRowEditsIn(resultHoldersOn(id));
+      const consequences = [
         blockCount > 0 &&
-        !(await confirmDialog(
-          `Remove ${database.name}?`,
           `${blockCount} block(s) run on it. They won't run until you pick another database for them.`,
-          "Remove",
-        ))
-      ) {
-        return;
+        editCount > 0 && `${thereArePendingChanges(editCount)} Removing the database loses them.`,
+      ].filter(Boolean);
+      if (consequences.length > 0) {
+        const isConfirmed = await confirmDialog(`Remove ${database.name}?`, consequences.join("\n\n"), "Remove");
+        if (!isConfirmed) return;
       }
+      set(withoutRowEditsOf(get(), new Set(resultHoldersOn(id).map((node) => node.id))));
       if (get().activeDatabaseId === id) await get().exploreDatabase(null);
       set({ addedDatabases: get().addedDatabases.filter((candidate) => candidate.id !== id) });
       await closeSessionOf(database);
@@ -158,10 +169,10 @@ export const createDatabasesSlice: SliceCreator<DatabasesSlice> = (set, get) => 
       const editCount = countRowEditsIn(get().nodes.filter((node) => node.id === blockId));
       const consequence = "They belong to the block's current database: changing it loses them.";
       if (editCount > 0 && !(await confirmLosingRowEdits(editCount, consequence, "Change database"))) return;
+      set(withoutRowEditsOf(get(), new Set([blockId])));
       set({
         nodes: patchNodeData(get().nodes, blockId, {
           databaseId: databaseId ?? undefined,
-          rowEdits: undefined,
           status: "idle",
           error: null,
           errorRange: null,

@@ -59,7 +59,9 @@ import { BlockParameters } from "./BlockParameters";
 import { queryParameterNames } from "../../domain/queryParameters";
 import { expandSnippets } from "../../domain/snippets";
 import { resultExportActions } from "./resultExportActions";
+import { holdsRowChanges } from "../../domain/rowChanges";
 import {
+  AppliedChangesChip,
   BLOCK_TYPES,
   BLOCK_TYPE_LABEL,
   BlockTypeBadge,
@@ -375,6 +377,9 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
         )}
         <BlockDatabaseChip blockId={id} databaseId={data.databaseId} />
         {isMigration && <MigrationStateChip state={appliedState} application={data.appliedMigration} />}
+        {data.rowChanges?.appliedAt && holdsRowChanges(data) && (
+          <AppliedChangesChip appliedAt={data.rowChanges.appliedAt} />
+        )}
         <StatusPill status={data.status} />
         {autoRefreshSeconds !== undefined && (
           <button

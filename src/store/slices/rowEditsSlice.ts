@@ -8,11 +8,23 @@ import { NO_ROW_EDITS, countRowEdits, type RowEdits, type RowKey } from "../../d
 import { NO_CHANGES_SQL, rowEditsSql } from "../../domain/rowEditsSql";
 import type { Cell } from "../../domain/resultShape";
 import type { QueryResult } from "../../types";
-import { BLOCK_SIZE, absolutePosition, findClearSpot, isSqlNode, nodeSize, patchNodeData } from "../canvasModel";
-import type { SliceCreator } from "../graftState";
 import {
+  BLOCK_SIZE,
+  absolutePosition,
+  findClearSpot,
+  isSqlNode,
+  nodeSize,
+  patchNodeData,
+  type SqlNode,
+} from "../canvasModel";
+import type { SliceCreator } from "../graftState";
+import { pagesWithActiveCommitted, withChangedNodes } from "../projectSnapshot";
+import {
+  allNodes,
   confirmLosingRowEdits,
   findResultHolder,
+  isFollowing,
+  reviewBlockContents,
   rowTargetOf,
   shownResultSetIndex,
   type ResultHolder,
@@ -58,9 +70,20 @@ export const createRowEditsSlice: SliceCreator<RowEditsSlice> = (set, get) => {
     set({ nodes: patchNodeData(get().nodes, holderId, { rowEdits }) });
   };
 
-  const reviewBlockOf = (edits: RowEdits) => {
-    const block = get().nodes.find((node) => node.id === edits.review?.blockId);
-    return block && isSqlNode(block) ? block : undefined;
+  /** The block written for these edits; it may have moved to another page. */
+  const reviewBlockOf = (edits: RowEdits): SqlNode | undefined =>
+    allNodes(get())
+      .filter(isSqlNode)
+      .find((block) => block.id === edits.review?.blockId);
+
+  const writeReviewBlock = (blockId: string, sql: string) =>
+    set(withChangedNodes(get(), (nodes) => patchNodeData(nodes, blockId, reviewBlockContents(sql))));
+
+  const showBlock = (blockId: string) => {
+    const page = pagesWithActiveCommitted(get()).find(({ nodes }) => nodes.some((node) => node.id === blockId));
+    if (page) get().switchPage(page.id);
+    get().selectOnlyBlock(blockId);
+    revealWhenDone([blockId]);
   };
 
   const sqlOf = (result: QueryResult, edits: RowEdits): string | null => {
@@ -69,23 +92,24 @@ export const createRowEditsSlice: SliceCreator<RowEditsSlice> = (set, get) => {
     return target.ok ? rowEditsSql(target.target, result.columns, result.rows, edits) : null;
   };
 
-  /** Rewrite the review block for `edits`. A block deleted, or whose SQL was
-   *  edited by hand, is let go: the user's own SQL is never overwritten. */
+  /** Rewrite the review block for `edits`. A block deleted, applied, or whose
+   *  SQL was edited by hand, is let go: the user's own SQL, like what was
+   *  applied, is never overwritten. */
   const withFollowingReview = (result: QueryResult, edits: RowEdits): RowEdits => {
     if (!edits.review) return edits;
     const block = reviewBlockOf(edits);
     const sql = sqlOf(result, edits);
-    if (!block || block.data.sql !== edits.review.sql || sql === null) {
+    if (!block || !isFollowing(block, edits.review) || sql === null) {
       if (block) {
         get().notify(
           "info",
           `"${block.data.title}" no longer follows the table.`,
-          "Its SQL was changed since. Review the changes again to get an up-to-date block.",
+          "Its SQL was applied or changed since. Review the changes again to get an up-to-date block.",
         );
       }
       return { ...edits, review: undefined };
     }
-    get().updateSql(block.id, sql);
+    writeReviewBlock(block.id, sql);
     return { ...edits, review: { blockId: block.id, sql } };
   };
 
@@ -119,8 +143,7 @@ export const createRowEditsSlice: SliceCreator<RowEditsSlice> = (set, get) => {
       const { holder, result, edits } = shown;
       const followingBlock = reviewBlockOf(edits);
       if (followingBlock) {
-        get().selectOnlyBlock(followingBlock.id);
-        revealWhenDone([followingBlock.id]);
+        showBlock(followingBlock.id);
         return followingBlock.id;
       }
       const target = rowTargetOf(get(), result);
@@ -140,6 +163,7 @@ export const createRowEditsSlice: SliceCreator<RowEditsSlice> = (set, get) => {
         },
         findClearSpot(besideResult, BLOCK_SIZE, get().nodes),
       );
+      writeReviewBlock(blockId, sql);
       keepEdits(holderId, result, { ...edits, review: { blockId, sql } });
       // The SQL is read next to the rows it changes.
       revealWhenDone([holderId]);

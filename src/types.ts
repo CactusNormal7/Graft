@@ -6,6 +6,7 @@ import type { RunRecord } from "./domain/runHistory";
 import type { MigrationApplication } from "./domain/migrationStatus";
 import type { RunCondition } from "./domain/runConditions";
 import type { ParameterValue } from "./domain/queryParameters";
+import type { RowChanges } from "./domain/rowChanges";
 import type { RowEditsByResultSet } from "./domain/rowEdits";
 
 /** The differentiated SQL block kinds Graft targets (see roadmap v1.0). */
@@ -120,6 +121,8 @@ export interface SqlBlockData {
   baseline?: QueryResult;
   /** Changes waiting for review in the result's rows (not saved in the file). */
   rowEdits?: RowEditsByResultSet;
+  /** Blocks written from changes made in a result's rows. */
+  rowChanges?: RowChanges;
   /** Migration blocks: when and where it last ran in full without error. */
   appliedMigration?: MigrationApplication;
   /** The added project database it runs on (see domain/projectDatabases); absent: the main one. */
