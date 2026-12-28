@@ -21,4 +21,12 @@ describe("statement results", () => {
     expect(first).toMatchObject({ columns: ["total"], rows: [[3]], shown_statement_result: 0, elapsed_ms: 2 });
     expect(showStatementResult(first, 1)).toMatchObject({ columns: ["id"], rows: [[1]], shown_statement_result: 1 });
   });
+
+  it("keeps each result set's labels with it", () => {
+    const earlier = { columns: ["total"], rows: [[3]], total_rows: 1, truncated: false };
+    const result = withStatementResults({ ...SINGLE, opaque_cells: [[0, 0]], earlier_result_sets: [earlier] });
+    const first = showStatementResult(result, 0);
+    expect(first.opaque_cells).toBeUndefined();
+    expect(showStatementResult(first, 1).opaque_cells).toEqual([[0, 0]]);
+  });
 });

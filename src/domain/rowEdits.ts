@@ -17,6 +17,9 @@ export interface AddedRow {
   id: string;
   /** A column left out takes the database's default. */
   values: CellValues;
+  /** Columns of the row it duplicates that the result only shows a label
+   *  for (see `opaqueCells`): left out, and the table says so. */
+  notCopiedColumns?: readonly number[];
 }
 
 /** A row of the result by its index in `result.rows`, or an added row by its id. */
@@ -80,9 +83,9 @@ export function revertRowCells(edits: RowEdits, rowIndex: number): RowEdits {
   return withChangedCells(edits, rowIndex, {});
 }
 
-export function addRow(edits: RowEdits, values: CellValues = {}): RowEdits {
+export function addRow(edits: RowEdits, values: CellValues = {}, notCopiedColumns?: readonly number[]): RowEdits {
   const lastNumber = Math.max(0, ...edits.addedRows.map((row) => Number(row.id.slice(ADDED_ROW_PREFIX.length))));
-  return { ...edits, addedRows: [...edits.addedRows, { id: `${ADDED_ROW_PREFIX}${lastNumber + 1}`, values }] };
+  return { ...edits, addedRows: [...edits.addedRows, { id: `${ADDED_ROW_PREFIX}${lastNumber + 1}`, values, notCopiedColumns }] };
 }
 
 const ADDED_ROW_PREFIX = "added-";

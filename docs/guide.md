@@ -319,10 +319,27 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      *Read-only* et la raison : jointure, regroupement, colonne calculée, vue,
      table sans clé primaire…
 
+     Dans un résultat modifiable, certaines cellules ne le sont pas ; l'infobulle
+     dit pourquoi :
+     - une **colonne calculée** par la base (`GENERATED ALWAYS AS`, identité
+       `ALWAYS`) : remplie toute seule (*auto*) dans une nouvelle ligne ;
+     - une **valeur binaire** affichée `<16 bytes>` (SQLite, MySQL) : le résultat
+       n'en a que l'étiquette. *Duplicate row* la laisse de côté et l'indique par
+       *not copied*. PostgreSQL envoie les octets eux-mêmes (`\x00ff`) : ils se
+       copient et se modifient ;
+     - toute une ligne dont la **clé est NULL** (possible en SQLite) : rien ne la
+       distingue des autres lignes sans clé. Un cadenas remplace la corbeille.
+
+     **MySQL avec `autocommit = 0`** : une transaction est toujours ouverte, donc
+     le bloc de changements est refusé. Pour en sortir : *Commit* ou *Rollback*
+     dans la barre d'état, exécute `SET autocommit = 1`, puis relance le bloc.
+
      **Ne rien perdre** : relancer la requête (bouton, raccourci, chaîne,
-     zone, *Run all*), changer la base du bloc, supprimer la page, fermer le
-     projet ou quitter Graft demande confirmation tant que des changements
-     attendent. Changer de page les garde. Supprimer le bloc ne demande rien :
+     zone, *Run all*), changer la base du bloc, retirer cette base du projet,
+     supprimer la page, fermer le projet ou quitter Graft demande confirmation
+     tant que des changements attendent. Si tu acceptes de les perdre, leur bloc
+     est vidé : il ne peut plus les écrire. S'il a été modifié à la main, son SQL
+     est gardé, et le lancer demande confirmation. Changer de page les garde. Supprimer le bloc ne demande rien :
      l'annulation du canvas le ramène avec eux. Ils ne sont **pas enregistrés
      dans le `.graft`**.
    - **Arrêter une session** (PostgreSQL, MySQL) : sur une ligne qui montre
@@ -726,8 +743,8 @@ Une requête avec jointures donne une vue imbriquée (*JSON tree*), et cette vue
   - un **`.csv`** (virgule, point-virgule ou tabulation, détectés seuls) devient
     des INSERT dans **une table** : celle qui porte le nom du fichier
     (`customers.csv` → `customers`), sinon celle dont les colonnes collent le
-    mieux à la première ligne. Les colonnes inconnues de la table sont
-    ignorées ; un champ vide devient `NULL`, un champ `""` une chaîne vide. Les
+    mieux à la première ligne. Les colonnes inconnues de la table, ou calculées
+    par elle, sont ignorées ; un champ vide devient `NULL`, un champ `""` une chaîne vide. Les
     valeurs sont écrites entre quotes et le serveur les convertit au type de la
     colonne. Jusqu'à 10 000 lignes, par INSERT de 100 lignes ;
   - un **`.sql`** est chargé tel quel dans un bloc pour relecture/exécution.

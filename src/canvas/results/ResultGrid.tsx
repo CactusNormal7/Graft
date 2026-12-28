@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Trash2, Undo2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Lock, Trash2, Undo2, X } from "lucide-react";
 import type { ColumnInfo } from "../../types";
 import type { CellValues, RowKey } from "../../domain/rowEdits";
 import type { RowSort } from "../../domain/resultRows";
@@ -29,6 +29,8 @@ export interface GridRow {
   original: Cell[] | null;
   changes: CellValues;
   isDeleted: boolean;
+  /** Added rows: columns of the duplicated row it couldn't copy. */
+  notCopiedColumns?: readonly number[];
 }
 
 /** A cell of the grid, by its row and column. */
@@ -164,6 +166,7 @@ function ResultRow({ row, baselineChange, editing, onCellMenu, onRowMenu }: Resu
         const previousValue = isEdited
           ? row.original![columnIndex]
           : baselineChange?.previousValues?.get(columnIndex);
+        const refusal = editing?.cellRefusalOf(row.key, columnIndex) ?? null;
         return (
           <ValueCell
             key={columnIndex}
@@ -171,8 +174,10 @@ function ResultRow({ row, baselineChange, editing, onCellMenu, onRowMenu }: Resu
             column={editing?.target.columns[columnIndex]}
             mark={isEdited ? "edited" : baselineChange?.previousValues?.has(columnIndex) ? "changed" : undefined}
             previousValue={previousValue}
+            isNotCopied={row.notCopiedColumns?.includes(columnIndex)}
+            refusal={refusal}
             onContextMenu={(event) => onCellMenu(event, { row, columnIndex })}
-            onEdit={editing && !row.isDeleted ? () => editing.startEditing(row.key, columnIndex) : undefined}
+            onEdit={editing && !row.isDeleted && refusal === null ? () => editing.startEditing(row.key, columnIndex) : undefined}
             onRevert={isEdited && editing ? () => editing.revertCell(row.key, columnIndex) : undefined}
           />
         );
@@ -193,6 +198,7 @@ interface RowNumberCellProps {
 function RowNumberCell({ row, editing, onContextMenu }: RowNumberCellProps) {
   const isAddedRow = row.original === null;
   const label = isAddedRow ? "+" : row.position;
+  const refusal = editing?.rowRefusalOf(row.key) ?? null;
   const action = row.isDeleted
     ? { title: "Keep this row", Icon: Undo2, run: () => editing?.restoreRow(row.key) }
     : isAddedRow
@@ -201,7 +207,12 @@ function RowNumberCell({ row, editing, onContextMenu }: RowNumberCellProps) {
   return (
     <td className="result-table__rownum" onContextMenu={onContextMenu}>
       <span className="result-table__rownum-label">{label}</span>
-      {editing && (
+      {refusal && (
+        <span className="result-table__row-action" title={refusal}>
+          <Lock size={ROW_ICON_SIZE} />
+        </span>
+      )}
+      {editing && !refusal && (
         <button className="result-table__row-action nodrag" title={action.title} onClick={action.run}>
           <action.Icon size={ROW_ICON_SIZE} />
         </button>
@@ -211,7 +222,16 @@ function RowNumberCell({ row, editing, onContextMenu }: RowNumberCellProps) {
 }
 
 /** What the database will put in a column an added row leaves out. */
-function defaultHint(column: ColumnInfo | undefined): { label: string; title: string } {
+function defaultHint(column: ColumnInfo | undefined, isNotCopied: boolean): { label: string; title: string } {
+  const filled = databaseFill(column);
+  if (!isNotCopied) return filled;
+  return {
+    label: "not copied",
+    title: `Binary or special value: the result only shows a label for it.\nLeft out of this copy. ${filled.title}`,
+  };
+}
+
+function databaseFill(column: ColumnInfo | undefined): { label: string; title: string } {
   if (column?.generated) return { label: "auto", title: "The database assigns it" };
   if (column?.default !== undefined) return { label: "default", title: `Default: ${column.default}` };
   if (column?.notnull) return { label: "required", title: "No default, and it can't be NULL: give it a value" };
@@ -226,6 +246,10 @@ interface ValueCellProps {
   mark?: "edited" | "changed";
   /** The value before the marked change. */
   previousValue?: Cell;
+  /** The duplicated row had a value here that the copy misses. */
+  isNotCopied?: boolean;
+  /** Why the cell can't be edited, when that is about this cell or row. */
+  refusal: string | null;
   onContextMenu: (event: React.MouseEvent) => void;
   /** Absent when the cell can't be edited: a double-click then copies it. */
   onEdit?: () => void;
@@ -237,21 +261,24 @@ function ValueCell({
   column,
   mark,
   previousValue,
+  isNotCopied = false,
+  refusal,
   onContextMenu,
   onEdit,
   onRevert,
 }: ValueCellProps) {
   const isBlank = value === null || value === undefined || value === "";
-  const defaulted = value === undefined ? defaultHint(column) : null;
+  const defaulted = value === undefined ? defaultHint(column, isNotCopied) : null;
   const classNames = [
     typeof value === "number" && "is-number",
     isBlank && "is-null",
-    defaulted?.label === "required" && "is-required",
+    defaulted && (isNotCopied || defaulted.label === "required") && "is-required",
     mark && `is-${mark}`,
   ].filter(Boolean);
   const title = [
     defaulted?.title ?? valueLabel(value),
     mark && `Was: ${valueLabel(previousValue)}`,
+    !defaulted && refusal,
   ].filter(Boolean);
 
   return (

@@ -13,6 +13,7 @@
  */
 import type { ColumnInfo, DbSchema, QueryResult, TableInfo } from "../types";
 import type { DbEngine } from "./connections";
+import type { AddedRow } from "./rowEdits";
 import { findSourceTable, type SourcedResult } from "./resultSource";
 import { quoteTableName, sqlEquals } from "./sqlFormat";
 import type { Cell } from "./resultShape";
@@ -127,6 +128,30 @@ export function isKeyColumn(target: RowTarget, columnIndex: number): boolean {
   return target.keyIndexes.includes(columnIndex);
 }
 
+/** Why a row can't be changed nor deleted: its key doesn't lead back to that
+ *  row alone. Null when it does. */
+export function rowRefusal(target: RowTarget, row: Cell[], opaqueColumns: ReadonlySet<number>): string | null {
+  const nameOf = (columnIndex: number) => target.columns[columnIndex].name;
+  // SQLite lets several rows of a table have no key.
+  const nullKey = target.keyIndexes.find((columnIndex) => row[columnIndex] === null);
+  if (nullKey !== undefined) {
+    return `This row's key (${nameOf(nullKey)}) is NULL: nothing tells it from the other rows without a key.`;
+  }
+  const opaqueKey = target.keyIndexes.find((columnIndex) => opaqueColumns.has(columnIndex));
+  if (opaqueKey !== undefined) {
+    return `This row's key (${nameOf(opaqueKey)}) can't be read exactly: the result only shows a label for it.`;
+  }
+  return null;
+}
+
+/** Why a column takes no value at all; null when it does. */
+export function columnRefusal(target: RowTarget, columnIndex: number): string | null {
+  const { name, computed } = target.columns[columnIndex];
+  return computed ? `The database computes "${name}" itself.` : null;
+}
+
+export const OPAQUE_VALUE = "Binary or special value: the result only shows a label for it.";
+
 export function selectRowSql(target: RowTarget, row: Cell[], columns: string[]): string {
   return `SELECT * FROM ${quoteTableName(target.table, target.dialect)} WHERE ${rowKeyCondition(target, row, columns)};`;
 }
@@ -160,12 +185,22 @@ function isExactNumber(text: string): boolean {
   return text.trim() !== "" && digitCount <= MAX_EXACT_DIGITS && Number.isFinite(Number(text));
 }
 
-/** What an added row starts with when it copies `row`: everything but a key
- *  the database assigns itself. */
-export function duplicatedCells(target: RowTarget, row: Cell[]): Record<number, Cell> {
-  return Object.fromEntries(
-    row
-      .map((value, columnIndex) => [columnIndex, value] as const)
-      .filter(([columnIndex]) => !(target.generatedKey && isKeyColumn(target, columnIndex))),
-  );
+/** What an added row starts with when it copies `row`: everything but what
+ *  the database assigns itself, and what the result only shows as a label. */
+export function duplicatedCells(
+  target: RowTarget,
+  row: Cell[],
+  opaqueColumns: ReadonlySet<number>,
+): Omit<AddedRow, "id"> {
+  const isAssigned = (columnIndex: number) =>
+    target.columns[columnIndex].computed === true || (target.generatedKey && isKeyColumn(target, columnIndex));
+  const givenColumns = row.map((_, columnIndex) => columnIndex).filter((columnIndex) => !isAssigned(columnIndex));
+  return {
+    values: Object.fromEntries(
+      givenColumns
+        .filter((columnIndex) => !opaqueColumns.has(columnIndex))
+        .map((columnIndex) => [columnIndex, row[columnIndex]]),
+    ),
+    notCopiedColumns: givenColumns.filter((columnIndex) => opaqueColumns.has(columnIndex)),
+  };
 }

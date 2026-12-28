@@ -482,7 +482,10 @@ Graft/
    bloc ; `runChain`, `runUpTo`, `runAll` et `runZone` demandent **une fois** pour toute
    la série, puis exécutent via `executeBlock` (interne, sans question). La même
    question (`confirmRun`) couvre les lignes modifiées qu'une exécution
-   remplacerait : un seul dialogue, même quand les deux raisons s'ajoutent.
+   remplacerait, et un bloc de changements lancé à contretemps (déjà appliqué, ou
+   que plus aucun tableau ne porte) : un seul dialogue, même quand plusieurs
+   raisons s'ajoutent. Les lancements groupés passent par `runConfirmedSequence`,
+   qui en écarte d'abord les blocs de changements (`holdsRowChanges`).
 2. Le store passe le bloc en `running` et appelle la commande Tauri
    `execute_sql` avec `{ connection, sql, maxRows: MAX_FETCH_ROWS, isTransaction }`
    (`src/database.ts`). Si le SQL (favoris développés) contient des
@@ -586,7 +589,9 @@ par exemple une base de reporting à côté de la base applicative.
   `connectionOfBlock`. Un bloc dont la base a été retirée **ne bascule jamais**
   sur une autre : il échoue avec un message tant qu'on ne lui en choisit pas
   une (puce de base dans son en-tête, `setBlockDatabase`). Retirer une base
-  utilisée par des blocs demande confirmation et ferme sa session.
+  utilisée par des blocs, ou dont des lignes ont des modifications en attente,
+  demande confirmation ; les modifications sont alors abandonnées et sa session
+  fermée.
 - **Changer la connexion d'une base ajoutée** (`changeDatabaseConnection`,
   crayon de sa ligne dans les réglages, même formulaire que l'ajout) : elle
   garde son id et son nom, donc ses blocs la suivent ; le mot de passe saisi

@@ -62,7 +62,7 @@ function valueLine(column: ColumnInfo, isLast: boolean): string {
 }
 
 function updateTemplateSql(table: TableInfo, dialect: DbEngine): string {
-  const nonKeyColumns = table.columns.filter((column) => !column.pk);
+  const nonKeyColumns = table.columns.filter((column) => !column.pk && !column.computed);
   const setColumns = nonKeyColumns.length > 0 ? nonKeyColumns : table.columns;
   // Each line ends with a comment, so its comma goes before it.
   const assignments = setColumns.map((column, index) => {

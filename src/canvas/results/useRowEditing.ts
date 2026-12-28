@@ -6,11 +6,19 @@ import {
   revertCell,
   revertRowCells,
   setCell,
-  type CellValues,
   type RowEdits,
   type RowKey,
 } from "../../domain/rowEdits";
-import { editedCellValue, isKeyColumn, type RowTarget } from "../../domain/rowSql";
+import { NO_OPAQUE_COLUMNS, type OpaqueColumnsByRow } from "../../domain/opaqueCells";
+import {
+  OPAQUE_VALUE,
+  columnRefusal,
+  duplicatedCells,
+  editedCellValue,
+  isKeyColumn,
+  rowRefusal,
+  type RowTarget,
+} from "../../domain/rowSql";
 import type { Cell } from "../../domain/resultShape";
 import { useGraftStore } from "../../store/useGraftStore";
 import type { EditorExit } from "./CellEditor";
@@ -19,6 +27,10 @@ import type { GridRow } from "./ResultGrid";
 /** What the table can do to the rows of an editable result. */
 export interface RowEditing {
   target: RowTarget;
+  /** Why this row can't be changed nor deleted; null when it can. */
+  rowRefusalOf: (rowKey: RowKey) => string | null;
+  /** Why this cell can't be changed; null when it can. */
+  cellRefusalOf: (rowKey: RowKey, columnIndex: number) => string | null;
   isEditing: (rowKey: RowKey, columnIndex: number) => boolean;
   startEditing: (rowKey: RowKey, columnIndex: number) => void;
   /** Close the field, and open the one beside it when `exit` says so. */
@@ -29,13 +41,24 @@ export interface RowEditing {
   revertRow: (rowKey: RowKey) => void;
   deleteRow: (rowKey: RowKey) => void;
   restoreRow: (rowKey: RowKey) => void;
-  /** Add a row, with these values, and edit its first column to fill. */
-  addRow: (values?: CellValues) => void;
+  /** Add an empty row, and edit its first column to fill. */
+  addEmptyRow: () => void;
+  /** Add a copy of a row of the result, as it is with its changes. */
+  duplicateRow: (row: GridRow) => void;
 }
 
-/** Editing the rows shown by node `holderId`; null while `target` is null
- *  (the rows can't be written back). */
-export function useRowEditing(holderId: string, edits: RowEdits, target: RowTarget | null): RowEditing | null {
+interface EditedResult {
+  /** The node showing the result. */
+  holderId: string;
+  rows: Cell[][];
+  opaqueColumns: OpaqueColumnsByRow;
+  edits: RowEdits;
+  /** Null while the rows can't be written back. */
+  target: RowTarget | null;
+}
+
+/** Editing a result's rows; null without a target. */
+export function useRowEditing({ holderId, rows, opaqueColumns, edits, target }: EditedResult): RowEditing | null {
   const { editRows, openCell, closeCell } = useGraftStore.getState();
   const cellBeingEdited = useGraftStore((s) => (s.cellBeingEdited?.holderId === holderId ? s.cellBeingEdited : null));
   // A table no longer shown has no field open.
@@ -44,12 +67,41 @@ export function useRowEditing(holderId: string, edits: RowEdits, target: RowTarg
 
   const columnCount = target.columns.length;
 
+  const opaqueColumnsOf = (rowKey: RowKey) =>
+    (typeof rowKey === "number" ? opaqueColumns.get(rowKey) : undefined) ?? NO_OPAQUE_COLUMNS;
+
+  const rowRefusalOf = (rowKey: RowKey) =>
+    typeof rowKey === "number" ? rowRefusal(target, rows[rowKey], opaqueColumnsOf(rowKey)) : null;
+
+  const cellRefusalOf = (rowKey: RowKey, columnIndex: number) =>
+    rowRefusalOf(rowKey) ??
+    columnRefusal(target, columnIndex) ??
+    (opaqueColumnsOf(rowKey).has(columnIndex) ? OPAQUE_VALUE : null);
+
+  /** The closest cell that can be edited on one side of this one, if any. */
+  const editableColumnBeside = (rowKey: RowKey, columnIndex: number, step: 1 | -1): number | undefined => {
+    for (let beside = columnIndex + step; beside >= 0 && beside < columnCount; beside += step) {
+      if (cellRefusalOf(rowKey, beside) === null) return beside;
+    }
+    return undefined;
+  };
+
   const leaveCell = (rowKey: RowKey, columnIndex: number, exit: EditorExit) => {
-    const step = { next: 1, previous: -1, stay: 0 }[exit];
-    const nextColumn = columnIndex + step;
-    const hasNextColumn = step !== 0 && nextColumn >= 0 && nextColumn < columnCount;
-    if (hasNextColumn) openCell({ holderId, rowKey, columnIndex: nextColumn });
-    else closeCell(holderId);
+    const beside = exit === "stay" ? undefined : editableColumnBeside(rowKey, columnIndex, exit === "next" ? 1 : -1);
+    if (beside === undefined) closeCell(holderId);
+    else openCell({ holderId, rowKey, columnIndex: beside });
+  };
+
+  /** Add the row `withNewRow` ends with, and edit its first column to fill. */
+  const openNewRow = (withNewRow: RowEdits) => {
+    const newRow = withNewRow.addedRows[withNewRow.addedRows.length - 1];
+    editRows(holderId, () => withNewRow);
+    const isFilledByDatabase = (columnIndex: number) =>
+      target.columns[columnIndex].generated === true || (target.generatedKey && isKeyColumn(target, columnIndex));
+    const isEditable = (columnIndex: number) => cellRefusalOf(newRow.id, columnIndex) === null;
+    const editable = target.columns.map((_, columnIndex) => columnIndex).filter(isEditable);
+    const firstToFill = editable.find((columnIndex) => !isFilledByDatabase(columnIndex)) ?? editable[0];
+    if (firstToFill !== undefined) openCell({ holderId, rowKey: newRow.id, columnIndex: firstToFill });
   };
 
   const writeCell = (rowKey: RowKey, columnIndex: number, value: Cell, exit: EditorExit) => {
@@ -62,6 +114,8 @@ export function useRowEditing(holderId: string, edits: RowEdits, target: RowTarg
 
   return {
     target,
+    rowRefusalOf,
+    cellRefusalOf,
     isEditing,
     startEditing: (rowKey, columnIndex) => openCell({ holderId, rowKey, columnIndex }),
     leaveCell,
@@ -82,14 +136,10 @@ export function useRowEditing(holderId: string, edits: RowEdits, target: RowTarg
     restoreRow: (rowKey) => {
       if (typeof rowKey === "number") editRows(holderId, (current) => restoreRow(current, rowKey));
     },
-    addRow: (values) => {
-      const withNewRow = addRow(edits, values);
-      const newRow = withNewRow.addedRows[withNewRow.addedRows.length - 1];
-      editRows(holderId, () => withNewRow);
-      const firstToFill = target.columns.findIndex(
-        (column, columnIndex) => !(column.generated || (target.generatedKey && isKeyColumn(target, columnIndex))),
-      );
-      openCell({ holderId, rowKey: newRow.id, columnIndex: Math.max(firstToFill, 0) });
+    addEmptyRow: () => openNewRow(addRow(edits)),
+    duplicateRow: (row) => {
+      const copy = duplicatedCells(target, row.values as Cell[], opaqueColumnsOf(row.key));
+      openNewRow(addRow(edits, copy.values, copy.notCopiedColumns));
     },
   };
 }

@@ -16,6 +16,7 @@ import {
   type NestedGroup,
   type NestedShape,
 } from "../../domain/resultShape";
+import { NO_OPAQUE_COLUMNS, opaqueColumnsByRow } from "../../domain/opaqueCells";
 import { NO_ROW_EDITS, countRowEdits, editedRow, type RowEdits, type RowEditsByResultSet } from "../../domain/rowEdits";
 import { CellValueModal } from "./CellValueModal";
 import { ChartView } from "./ChartView";
@@ -63,6 +64,7 @@ function addedGridRows(edits: RowEdits, columnCount: number): GridRow[] {
     original: null,
     changes: row.values,
     isDeleted: false,
+    notCopiedColumns: row.notCopiedColumns,
   }));
 }
 
@@ -113,7 +115,14 @@ export const ResultTable = memo(function ResultTable({
     [actions, result, dbSchema, activeDatabaseId, dialect],
   );
   const edits = rowEdits?.[shownResultSetIndex(result)] ?? NO_ROW_EDITS;
-  const editing = useRowEditing(holderId, edits, target.ok && !isAboutToChange ? target.target : null);
+  const opaqueColumns = useMemo(() => opaqueColumnsByRow(result), [result]);
+  const editing = useRowEditing({
+    holderId,
+    rows: result.rows,
+    opaqueColumns,
+    edits,
+    target: target.ok && !isAboutToChange ? target.target : null,
+  });
   const diff = useMemo(
     () => (baseline ? diffResults(baseline, result, target.ok ? target.target.keyIndexes : []) : null),
     [baseline, result, target],
@@ -127,6 +136,7 @@ export const ResultTable = memo(function ResultTable({
     dialect,
     target,
     editing,
+    opaqueColumnsOf: (rowIndex) => opaqueColumns.get(rowIndex) ?? NO_OPAQUE_COLUMNS,
     openSql: (title, sql) => actions().openSqlBlock({ title, sql, blockType: "script", databaseId }),
     viewCell: (column, value) => setViewedCell({ column, value }),
     viewRow: (position) => setViewedRowIndex(position - 1),
@@ -313,7 +323,7 @@ export const ResultTable = memo(function ResultTable({
         <RowEditBar
           target={target}
           edits={edits}
-          onAddRow={isTable && editing ? () => editing.addRow() : undefined}
+          onAddRow={isTable && editing ? editing.addEmptyRow : undefined}
           onDiscardAll={() => void actions().discardRowEdits(holderId)}
           onReview={() => actions().reviewRowEdits(holderId)}
         />

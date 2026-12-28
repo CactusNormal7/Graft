@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { duplicatedCells, editedCellValue, resolveRowTarget, selectRowSql, type RowTarget } from "./rowSql";
+import { NO_OPAQUE_COLUMNS } from "./opaqueCells";
+import {
+  columnRefusal,
+  duplicatedCells,
+  editedCellValue,
+  resolveRowTarget,
+  rowRefusal,
+  selectRowSql,
+  type RowTarget,
+} from "./rowSql";
 import { col, table, usersReviews } from "../test/schema";
 import type { DbSchema } from "../types";
 import type { DbEngine } from "./connections";
@@ -91,15 +100,46 @@ describe("a row's own statement", () => {
   });
 });
 
+function filesTarget() {
+  const size = { ...col("size", "INTEGER"), computed: true };
+  const schema = [table("files", [col("name", "TEXT", true), col("content", "BLOB"), size, col("note")])];
+  return targetOf("files", ["name", "content", "size", "note"], schema);
+}
+
+describe("what can't be edited", () => {
+  const target = filesTarget();
+
+  it("refuses a row its key doesn't lead back to", () => {
+    expect(rowRefusal(target, ["a", null, null, null], NO_OPAQUE_COLUMNS)).toBeNull();
+    expect(rowRefusal(target, [null, null, null, null], NO_OPAQUE_COLUMNS)).toContain("key (name) is NULL");
+    expect(rowRefusal(target, ["<3 bytes>", null, null, null], new Set([0]))).toContain("can't be read exactly");
+  });
+
+  it("refuses a computed column", () => {
+    expect(columnRefusal(target, 0)).toBeNull();
+    expect(columnRefusal(target, 2)).toContain('computes "size"');
+  });
+});
+
 describe("duplicatedCells", () => {
   it("leaves a generated key to the database", () => {
-    expect(duplicatedCells(targetOf("users", ["id", "name"]), [3, "o'neil"])).toEqual({ 1: "o'neil" });
+    expect(duplicatedCells(targetOf("users", ["id", "name"]), [3, "o'neil"], NO_OPAQUE_COLUMNS).values).toEqual({
+      1: "o'neil",
+    });
   });
 
   it("keeps a key the database can't assign, for the user to change", () => {
     const schema = [table("tags", [col("code", "TEXT", true), col("label")])];
     const target = targetOf("tags", ["code", "label"], schema);
-    expect(duplicatedCells(target, ["fr", "French"])).toEqual({ 0: "fr", 1: "French" });
+    expect(duplicatedCells(target, ["fr", "French"], NO_OPAQUE_COLUMNS).values).toEqual({ 0: "fr", 1: "French" });
+  });
+
+  it("leaves out computed columns, and labels standing for a value", () => {
+    const target = filesTarget();
+    expect(duplicatedCells(target, ["a", "<3 bytes>", 3, "<3 bytes>"], new Set([1]))).toEqual({
+      values: { 0: "a", 3: "<3 bytes>" },
+      notCopiedColumns: [1],
+    });
   });
 });
 

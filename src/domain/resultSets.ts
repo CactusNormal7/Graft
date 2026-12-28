@@ -21,6 +21,7 @@ export function withStatementResults(answer: BackendQueryResult): QueryResult {
     rows: result.rows,
     total_rows: result.total_rows ?? result.rows.length,
     truncated: result.truncated ?? false,
+    opaque_cells: result.opaque_cells,
   };
   const statementResults = [...earlierResultSets, lastResultSet];
   return { ...result, statement_results: statementResults, shown_statement_result: statementResults.length - 1 };
@@ -34,5 +35,6 @@ export function statementResultCount(result: QueryResult | null): number {
 export function showStatementResult(result: QueryResult, index: number): QueryResult {
   const resultSet = result.statement_results?.[index];
   if (!resultSet) return result;
-  return { ...result, ...resultSet, shown_statement_result: index };
+  // Left out when a result set has none: the previous one's must not stay.
+  return { ...result, opaque_cells: undefined, ...resultSet, shown_statement_result: index };
 }

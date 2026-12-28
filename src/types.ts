@@ -29,6 +29,9 @@ export interface QueryResult {
   total_rows?: number;
   /** True when the backend capped the returned rows. */
   truncated?: boolean;
+  /** `[row, column]` of the cells holding a label instead of their value
+   *  (see domain/opaqueCells); absent without any. */
+  opaque_cells?: [number, number][];
   /** Every statement of the script that returned rows, in order, when there
    *  are several (see domain/resultSets); the fields above show one of them. */
   statement_results?: ResultSet[];
@@ -53,6 +56,7 @@ export interface ResultSet {
   rows: QueryResult["rows"];
   total_rows: number;
   truncated: boolean;
+  opaque_cells?: [number, number][];
 }
 
 /** Character offsets in a block's SQL, `from` included, `to` excluded. */
@@ -209,6 +213,9 @@ export interface ColumnInfo {
   /** Default value as SQL (`'eu'`, `0`, `now()`); absent without one, for
    *  generated columns, and in schemas cached before defaults were read. */
   default?: string;
+  /** Its value can't be given: computed from other columns, or an identity
+   *  the database insists on assigning (`GENERATED ALWAYS`). */
+  computed?: boolean;
 }
 
 /** `column` in this table references `to_table(to_column)`. */
