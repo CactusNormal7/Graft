@@ -6,6 +6,7 @@ import type { RunRecord } from "./domain/runHistory";
 import type { MigrationApplication } from "./domain/migrationStatus";
 import type { RunCondition } from "./domain/runConditions";
 import type { ParameterValue } from "./domain/queryParameters";
+import type { RowEditsByResultSet } from "./domain/rowEdits";
 
 /** The differentiated SQL block kinds Graft targets (see roadmap v1.0). */
 export type BlockType =
@@ -33,6 +34,17 @@ export interface QueryResult {
   statement_results?: ResultSet[];
   /** Index in `statement_results` of the result set shown above. */
   shown_statement_result?: number;
+  /** The run that produced it, noted by the store. */
+  source?: ResultSource;
+}
+
+/** What a result was read with: whether its rows can be written back, and
+ *  where to, depends on it. */
+export interface ResultSource {
+  /** The SQL sent, favorites expanded. */
+  sql: string;
+  /** The project database it ran on; absent: the main one. */
+  databaseId?: string;
 }
 
 /** The rows one statement of a script returned. */
@@ -102,6 +114,8 @@ export interface SqlBlockData {
   history?: RunRecord[];
   /** A result kept to compare the next runs with (not saved in the file). */
   baseline?: QueryResult;
+  /** Changes waiting for review in the result's rows (not saved in the file). */
+  rowEdits?: RowEditsByResultSet;
   /** Migration blocks: when and where it last ran in full without error. */
   appliedMigration?: MigrationApplication;
   /** The added project database it runs on (see domain/projectDatabases); absent: the main one. */
@@ -140,6 +154,8 @@ export interface ResultBlockData {
   status: ExecStatus;
   result: QueryResult | null;
   error: string | null;
+  /** Changes waiting for review in the result's rows (not saved in the file). */
+  rowEdits?: RowEditsByResultSet;
   resultView?: ResultView;
   /** Plot configuration for the "chart" result view. */
   chartConfig?: ChartConfig;

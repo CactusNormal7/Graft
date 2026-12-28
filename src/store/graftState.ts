@@ -12,6 +12,7 @@ import type { HistorySlice } from "./slices/historySlice";
 import type { LinksSlice } from "./slices/linksSlice";
 import type { PagesSlice } from "./slices/pagesSlice";
 import type { ProjectSlice } from "./slices/projectSlice";
+import type { RowEditsSlice } from "./slices/rowEditsSlice";
 import type { SnippetsSlice } from "./slices/snippetsSlice";
 import type { UiSlice } from "./slices/uiSlice";
 
@@ -25,6 +26,7 @@ export type GraftState = ProjectSlice &
   DataTransferSlice &
   UiSlice &
   HistorySlice &
-  AutoRefreshSlice;
+  AutoRefreshSlice &
+  RowEditsSlice;
 
 export type SliceCreator<Slice> = StateCreator<GraftState, [], [], Slice>;

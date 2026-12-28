@@ -243,8 +243,8 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      cochée) l'arrête. Réservé au SQL en lecture seule. Le rafraîchissement
      s'arrête de lui-même si une exécution échoue, si le SQL se met à écrire,
      ou si le bloc quitte le canvas (supprimé, autre page, autre projet). Il
-     saute un tour tant que le bloc tourne encore ou que la fenêtre est
-     cachée, et ne dure que la session : rouvrir un projet ne lance rien.
+     saute un tour tant que le bloc tourne encore, que la fenêtre est
+     cachée ou que tu modifies ses lignes (la pastille affiche *Paused*), et ne dure que la session : rouvrir un projet ne lance rien.
 5. **Résultats** : sous l'éditeur, avec trois vues au choix (**Table**, **JSON
    tree** pour les données imbriquées, **Chart**, et **Plan** quand le résultat
    est un plan d'exécution). Les résultats peuvent aussi
@@ -284,19 +284,48 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      *Previous* / *Next* passent aux lignes voisines, dans l'ordre affiché (tri
      et filtre compris).
      Le même menu permet aussi de copier la valeur, la ligne (JSON, TSV,
-     INSERT), une clause `WHERE`, un modèle `UPDATE`… et des actions qui
-     **créent un bloc** pré-rempli : *Edit value → new block* (la cellule
-     devient un champ ; Entrée ouvre l'`UPDATE` correspondant, Échap annule),
-     *Set NULL → new block*, *Duplicate row → new block*, *Delete row → new
-     block*.
+     INSERT), une clause `WHERE`, un modèle `UPDATE`… et d'ouvrir la ligne
+     seule dans un bloc (*Open row in new block*).
 
-     Ces actions de modification ne s'activent que si le résultat correspond
-     **sans ambiguïté à une seule table** et **contient sa clé primaire**
-     (typiquement un `SELECT * FROM table`). Sinon elles sont grisées et leur
-     infobulle dit pourquoi (jointure, clé primaire non sélectionnée, table sans
-     clé primaire…).
+   - **Modifier les lignes dans le tableau** : change autant de cellules que
+     tu veux, ajoute et supprime des lignes, puis relis le tout dans **un seul
+     bloc**. Rien ne s'écrit en base tant que tu n'exécutes pas ce bloc.
+     - **Modifier** : double-clic sur une cellule. Entrée garde la valeur, Tab
+       passe à la cellule suivante, Maj+Entrée va à la ligne, Échap abandonne.
+       **NULL** et **Empty** (texte vide) sont deux boutons distincts. La
+       cellule est surlignée, l'ancienne valeur s'affiche au survol.
+     - **Ajouter** : *Add row* sous le tableau, ou clic droit → *Duplicate
+       row*. La nouvelle ligne est verte, en tête ; une colonne laissée à
+       *default* (ou *auto*) est remplie par la base, *required* signale une
+       colonne à renseigner.
+     - **Supprimer** : la corbeille à la place du numéro de ligne, au survol.
+       La ligne reste visible, barrée en rouge, jusqu'à l'exécution. Une ligne
+       modifiée puis supprimée est seulement supprimée.
+     - **Annuler** : la flèche ↶ d'une cellule ou d'une ligne annule ce seul
+       changement (retaper l'ancienne valeur aussi) ; *Discard all* les annule
+       tous, après confirmation.
+     - **Relire et exécuter** : *Review SQL* ouvre à côté un bloc « Changes to
+       … » : une transaction, un seul `UPDATE` par ligne modifiée. Il suit le
+       tableau tant que tu ne modifies pas son SQL à la main ; *Show SQL* y
+       ramène. Une fois exécuté, le tableau relit ses lignes. **Si une
+       instruction échoue** (doublon de clé…), aucun changement n'est appliqué,
+       et tes modifications restent dans le tableau pour les corriger.
+     - Tri, filtre et pagination ne changent pas la ligne visée. Dans un script
+       à plusieurs résultats, chacun a ses propres modifications.
 
-     **Arrêter une session** (PostgreSQL, MySQL) : sur une ligne qui montre
+     Un résultat n'est modifiable que s'il lit **une seule table**, colonnes
+     telles quelles, **avec sa clé primaire** (typiquement
+     `SELECT * FROM table`). Sinon la barre sous le tableau affiche
+     *Read-only* et la raison : jointure, regroupement, colonne calculée, vue,
+     table sans clé primaire…
+
+     **Ne rien perdre** : relancer la requête (bouton, raccourci, chaîne,
+     zone, *Run all*), changer la base du bloc, supprimer la page, fermer le
+     projet ou quitter Graft demande confirmation tant que des changements
+     attendent. Changer de page les garde. Supprimer le bloc ne demande rien :
+     l'annulation du canvas le ramène avec eux. Ils ne sont **pas enregistrés
+     dans le `.graft`**.
+   - **Arrêter une session** (PostgreSQL, MySQL) : sur une ligne qui montre
      une session (*Running queries*, *Blocked sessions*, *Open transactions*
      des diagnostics, ou toute requête avec une colonne `pid`, `blocking_pid`,
      `session_id`…), clic droit → *Stop session 4242 (pid) → new block* ouvre
@@ -344,7 +373,12 @@ open** en orange (avec le nom des bases concernées quand le projet en a
 plusieurs), avec deux boutons : **Commit** valide les changements,
 **Rollback** les annule. La palette propose aussi *Commit transaction* et
 *Roll back transaction* tant qu'elle est ouverte. Impossible d'oublier un `BEGIN` resté ouvert.
-(PostgreSQL, MariaDB et SQLite ; MySQL ne permet pas de le savoir.)
+
+Un bloc écrit comme **une transaction entière** (`BEGIN; … COMMIT;`) est
+appliqué en entier ou pas du tout : si une instruction échoue, Graft annule la
+transaction au lieu de la laisser ouverte. Si une transaction est **déjà**
+ouverte, un tel bloc refuse de tourner : ni ton `BEGIN` ni ton travail en cours
+ne sont validés ou annulés à ton insu.
 
 **Reset session** (réglages du projet, palette ⌘K ou menu *Block*) repart d'une
 session neuve : tables temporaires et réglages disparaissent, une transaction

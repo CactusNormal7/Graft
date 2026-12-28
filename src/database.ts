@@ -9,9 +9,18 @@ import type { DatabaseIntrospection, QueryResult } from "./types";
 import { withStatementResults, type BackendQueryResult } from "./domain/resultSets";
 import type { ParameterizedStatement } from "./domain/queryParameters";
 
-/** Rejects with a `SqlError` (see `readSqlError`). */
-export const executeSql = async (connection: DbConnection, sql: string, maxRows: number): Promise<QueryResult> =>
-  withStatementResults(await invoke<BackendQueryResult>("execute_sql", { connection, sql, maxRows }));
+/** Rejects with a `SqlError` (see `readSqlError`). `isTransaction` marks a
+ *  script that is all or nothing (see domain/transactionScript): the backend
+ *  rolls it back when it fails, and refuses it inside an open transaction. */
+export const executeSql = async (
+  connection: DbConnection,
+  sql: string,
+  maxRows: number,
+  isTransaction = false,
+): Promise<QueryResult> =>
+  withStatementResults(
+    await invoke<BackendQueryResult>("execute_sql", { connection, sql, maxRows, isTransaction }),
+  );
 
 /** One statement with `:name` parameters; the backend binds the values. Rejects like `executeSql`. */
 export const executeParameterizedSql = async (
@@ -50,7 +59,7 @@ export const resetSession = (connection?: DbConnection) =>
   invoke<void>("reset_session", { connection: connection ?? null });
 
 /** Whether the session on a database is inside a transaction; null when the
- *  engine cannot tell (MySQL, unlike MariaDB). */
+ *  session could not answer. */
 export const transactionState = (connection: DbConnection) =>
   invoke<boolean | null>("transaction_state", { connection });
 

@@ -23,6 +23,7 @@ import { migrationRollback } from "../../domain/migrationRollback";
 import { showStatementResult } from "../../domain/resultSets";
 import { migrationTargetOfBlock } from "../pendingMigrations";
 import { ENGINE_LABEL } from "../../domain/connections";
+import { countRowEditsIn, pendingChangesText } from "../pendingRowEdits";
 import { activeConnection, dialectOfBlock, sqlDialectOf } from "../projectSnapshot";
 import type { BlockType, ChartConfig, ResultView, SqlBlockData } from "../../types";
 import type { SliceCreator } from "../graftState";
@@ -620,6 +621,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
           error: null,
           errorRange: null,
           history: [],
+          rowEdits: undefined,
           linkedResultId: null,
           appliedMigration: undefined,
         },
@@ -643,6 +645,11 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         if (isResultNode(node) && !removedIds.has(node.data.sourceId)) {
           nodes = patchNodeData(nodes, node.data.sourceId, { linkedResultId: null, emitToBlock: false });
         }
+      }
+
+      const lostEditCount = countRowEditsIn(allNodes.filter((node) => removedIds.has(node.id)));
+      if (lostEditCount > 0) {
+        get().notify("info", `Deleted with ${pendingChangesText(lostEditCount)}.`, "Undo on the canvas brings them back.");
       }
 
       const focusedBlockId = get().focusedBlockId;

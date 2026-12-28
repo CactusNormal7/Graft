@@ -1,53 +1,41 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import type { ChartConfig, DbSchema, QueryResult, ResultView } from "../../types";
-import type { DbEngine } from "../../domain/connections";
-import { quoteIdent, quoteTableName, sqlEquals, sqlLiteral } from "../../domain/sqlFormat";
-import { dialectOfBlock, isOnActiveDatabase } from "../../store/projectSnapshot";
+import { Search } from "lucide-react";
+import type { ChartConfig, QueryResult, ResultView } from "../../types";
+import { dialectOfBlock } from "../../store/projectSnapshot";
+import { rowTargetOf, shownResultSetIndex } from "../../store/pendingRowEdits";
 import { useGraftStore } from "../../store/useGraftStore";
 import { ContextMenu, type MenuAction } from "../../components/ui/ContextMenu";
-import { ChartView } from "./ChartView";
-import { JsonTreeView } from "./JsonTreeView";
-import { PlanView } from "./PlanView";
-import { usePlan } from "./usePlan";
-import { copyToClipboard as copy } from "./clipboard";
-import { CellValueModal } from "./CellValueModal";
-import { RowRecordModal } from "./RowRecordModal";
-import { ArrowDown, ArrowUp, Search } from "lucide-react";
-import {
-  filterRows,
-  nextSort,
-  sortRows,
-  type RowSort,
-} from "../../domain/resultRows";
+import { filterRows, nextSort, sortRows, type RowSort } from "../../domain/resultRows";
 import { diffResults, summarizeDiff, type ResultDiff } from "../../domain/resultDiff";
-import { sessionIdColumns, sessionIdOf, stopSessionSql } from "../../domain/sessionControl";
 import {
   buildNestedGroups,
   detectNestedShape,
-  rowAsJson,
   rowToObject,
   uniqueKey,
   type Cell,
   type NestedGroup,
   type NestedShape,
 } from "../../domain/resultShape";
-import {
-  deleteRowSql,
-  duplicateRowSql,
-  editedCellValue,
-  isKeyColumn,
-  resolveRowTarget,
-  rowKeyCondition,
-  selectRowSql,
-  updateCellSql,
-  type RowTarget,
-  type RowTargetResult,
-} from "../../domain/rowSql";
-
-const NO_TABLES: DbSchema = [];
+import { NO_ROW_EDITS, countRowEdits, editedRow, type RowEdits, type RowEditsByResultSet } from "../../domain/rowEdits";
+import { CellValueModal } from "./CellValueModal";
+import { ChartView } from "./ChartView";
+import { JsonTreeView } from "./JsonTreeView";
+import { PlanView } from "./PlanView";
+import { ResultGrid, type GridRow, type RowChange } from "./ResultGrid";
+import { RowEditBar } from "./RowEditBar";
+import { RowRecordModal } from "./RowRecordModal";
+import { cellMenu, rowMenu, type MenuContext } from "./rowMenus";
+import { usePlan } from "./usePlan";
+import { useRowEditing } from "./useRowEditing";
 
 interface ResultTableProps {
+  /** The node showing the result: its block, or a separate result block. */
+  holderId: string;
   result: QueryResult;
+  /** Changes pending on the result's rows. */
+  rowEdits?: RowEditsByResultSet;
+  /** A run is about to replace the rows: editing them now would be lost. */
+  isAboutToChange?: boolean;
   view: ResultView;
   /** Chart-view config (persisted on the block); undefined until first shown. */
   chartConfig?: ChartConfig;
@@ -55,16 +43,6 @@ interface ResultTableProps {
   onChartConfigChange?: (config: ChartConfig) => void;
   /** A kept earlier result: the table marks what changed since. */
   baseline?: QueryResult;
-  /** The project database the result came from; absent: the main one. SQL
-   *  generated from its rows targets that database. */
-  databaseId?: string;
-}
-
-/** How a displayed row differs from the baseline. */
-interface RowChange {
-  isAdded: boolean;
-  /** Previous value of each changed cell, by column index. */
-  previousValues?: Map<number, Cell>;
 }
 
 /** Changes by row object, so they survive sorting and filtering. */
@@ -76,94 +54,82 @@ function changesByRow(diff: ResultDiff | null, rows: Cell[][]): Map<Cell[], RowC
   return changes;
 }
 
-interface RowCtx {
-  rowIndex: number;
-  row: Cell[];
-  columns: string[];
+/** The added rows of `edits`, shown whatever the sort, filter and page. */
+function addedGridRows(edits: RowEdits, columnCount: number): GridRow[] {
+  return edits.addedRows.map((row) => ({
+    key: row.id,
+    position: null,
+    values: Array.from({ length: columnCount }, (_, columnIndex) => row.values[columnIndex]),
+    original: null,
+    changes: row.values,
+    isDeleted: false,
+  }));
 }
 
-interface CellCtx extends RowCtx {
-  col: string;
-  colIndex: number;
-  value: Cell;
-}
-
-/** What the context-menu actions need beyond the clicked cell/row. */
-interface ActionEnv {
-  /** Dialect of the project database, for the SQL the actions generate. */
-  dialect: DbEngine;
-  /** Table the result's rows can be written back to (or why not). */
-  target: RowTargetResult;
-  /** Open generated SQL in a new block. */
-  openSql: (title: string, sql: string) => void;
-  /** Turn the cell into a field; submitting it opens the UPDATE in a new block. */
-  editCell: (ctx: CellCtx) => void;
-  /** Show the whole value in a dialog. */
-  viewCell: (ctx: CellCtx) => void;
-  /** Show the row as a record, a line per column. */
-  viewRow: (ctx: RowCtx) => void;
-}
-
-/** The result cell being edited, by its place in the displayed rows. */
-interface EditedCell {
-  rowIndex: number;
-  colIndex: number;
+/** A row of the result with its pending changes; `rowIndex` is its place in
+ *  the result, `position` its place on screen. */
+function gridRow(row: Cell[], rowIndex: number, position: number, edits: RowEdits): GridRow {
+  const changes = edits.changedCells[rowIndex] ?? {};
+  return {
+    key: rowIndex,
+    position,
+    values: editedRow(row, changes),
+    original: row,
+    changes,
+    isDeleted: edits.deletedRowIndexes.includes(rowIndex),
+  };
 }
 
 /** Default rows (or JSON items) shown per page. */
 const DEFAULT_PAGE_SIZE = 100;
 type PageSize = number | "all";
 const PAGE_SIZES: PageSize[] = [50, 100, 500, "all"];
-/** Removed rows listed under the table; the summary still counts them all. */
-const MAX_REMOVED_ROWS_SHOWN = 50;
 /** Below this many rows a filter field is clutter: everything is visible. */
 const FILTER_MIN_ROWS = 10;
 
 export const ResultTable = memo(function ResultTable({
+  holderId,
   result,
+  rowEdits,
+  isAboutToChange = false,
   view,
   chartConfig,
   onChartConfigChange,
   baseline,
-  databaseId,
 }: ResultTableProps) {
   const [menu, setMenu] = useState<
     | { x: number; y: number; actions: MenuAction[] }
     | null
   >(null);
 
-  // Keys can only be found in the explorer's structure when it shows the result's database.
-  const dbSchema = useGraftStore((s) => (isOnActiveDatabase(s, { databaseId }) ? s.dbSchema : NO_TABLES));
-  const openSqlBlock = useGraftStore((s) => s.openSqlBlock);
+  const databaseId = result.source?.databaseId;
+  const dbSchema = useGraftStore((s) => s.dbSchema);
+  const activeDatabaseId = useGraftStore((s) => s.activeDatabaseId);
   const dialect = useGraftStore((s) => dialectOfBlock(s, { databaseId }));
+  const actions = useGraftStore.getState;
   const target = useMemo(
-    () => resolveRowTarget(result.columns, dbSchema, dialect),
-    [result.columns, dbSchema, dialect],
+    () => rowTargetOf(actions(), result),
+    // What the answer reads in the store.
+    [actions, result, dbSchema, activeDatabaseId, dialect],
   );
+  const edits = rowEdits?.[shownResultSetIndex(result)] ?? NO_ROW_EDITS;
+  const editing = useRowEditing(holderId, edits, target.ok && !isAboutToChange ? target.target : null);
   const diff = useMemo(
     () => (baseline ? diffResults(baseline, result, target.ok ? target.target.keyIndexes : []) : null),
     [baseline, result, target],
   );
   const rowChanges = useMemo(() => changesByRow(diff, result.rows), [diff, result.rows]);
 
-  const [editedCell, setEditedCell] = useState<CellCtx | null>(null);
-  const [viewedCell, setViewedCell] = useState<CellCtx | null>(null);
+  const [viewedCell, setViewedCell] = useState<{ column: string; value: Cell } | null>(null);
   const [viewedRowIndex, setViewedRowIndex] = useState<number | null>(null);
-  const env: ActionEnv = {
+  const menuContext: MenuContext = {
+    columns: result.columns,
     dialect,
     target,
-    openSql: (title, sql) => openSqlBlock({ title, sql, blockType: "script", databaseId }),
-    editCell: setEditedCell,
-    viewCell: setViewedCell,
-    viewRow: (ctx) => setViewedRowIndex(ctx.rowIndex),
-  };
-
-  const submitCellEdit = (text: string) => {
-    if (!editedCell || !target.ok) return;
-    const { row, columns, colIndex, col, value } = editedCell;
-    setEditedCell(null);
-    const sql = updateCellSql(target.target, row, columns, colIndex, editedCellValue(text, value));
-    env.openSql(`Edit ${col} — ${target.target.table}`, sql);
+    editing,
+    openSql: (title, sql) => actions().openSqlBlock({ title, sql, blockType: "script", databaseId }),
+    viewCell: (column, value) => setViewedCell({ column, value }),
+    viewRow: (position) => setViewedRowIndex(position - 1),
   };
 
   const [page, setPage] = useState(0);
@@ -176,7 +142,6 @@ export const ResultTable = memo(function ResultTable({
   useEffect(() => {
     setSort(null);
     setFilterText("");
-    setEditedCell(null);
   }, [columnsKey]);
 
   // Detect + group once per result. This keeps row *references* only — no
@@ -197,6 +162,8 @@ export const ResultTable = memo(function ResultTable({
     () => (isTable ? sortRows(filterRows(result.rows, filterText), sort) : result.rows),
     [isTable, result.rows, filterText, sort],
   );
+  // Sorting and filtering keep the row objects: they lead back to each row's place.
+  const rowIndexes = useMemo(() => new Map(result.rows.map((row, index) => [row, index])), [result.rows]);
   const total = isChart
     ? 0
     : isJson && nested
@@ -215,22 +182,18 @@ export const ResultTable = memo(function ResultTable({
   const start = clampedPage * size;
   const end = Math.min(start + size, total);
 
-  const openCellMenu = (e: React.MouseEvent, ctx: CellCtx) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setMenu({ x: e.clientX, y: e.clientY, actions: cellActions(ctx, env) });
+  const openMenu = (event: React.MouseEvent, menuActions: MenuAction[]) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setMenu({ x: event.clientX, y: event.clientY, actions: menuActions });
   };
 
-  const openRowMenu = (e: React.MouseEvent, ctx: RowCtx) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setMenu({ x: e.clientX, y: e.clientY, actions: rowActions(ctx, env) });
-  };
-
-  const pagedFlat: QueryResult = useMemo(
-    () => ({ ...result, rows: tableRows.slice(start, end) }),
-    [result, tableRows, start, end],
-  );
+  const gridRows = useMemo(() => {
+    const pageRows = tableRows
+      .slice(start, end)
+      .map((row, i) => gridRow(row, rowIndexes.get(row)!, start + i + 1, edits));
+    return [...addedGridRows(edits, result.columns.length), ...pageRows];
+  }, [tableRows, start, end, rowIndexes, edits, result.columns.length]);
 
   // Materialize objects ONLY for the visible page — never the whole result.
   const pagedJson = useMemo(() => {
@@ -259,18 +222,16 @@ export const ResultTable = memo(function ResultTable({
       return <JsonTreeView items={pagedJson ?? []} />;
     }
     return (
-      <TableView
-        result={pagedFlat}
-        rowOffset={start}
+      <ResultGrid
+        columns={result.columns}
+        rows={gridRows}
         sort={sort}
         onSortColumn={(columnIndex) => setSort((current) => nextSort(current, columnIndex))}
-        onCellContextMenu={openCellMenu}
-        onRowContextMenu={openRowMenu}
-        rowChanges={rowChanges}
+        onCellMenu={(event, place) => openMenu(event, cellMenu(place, menuContext))}
+        onRowMenu={(event, row) => openMenu(event, rowMenu(row, menuContext))}
+        baselineChanges={rowChanges}
         removedRows={diff && clampedPage === pageCount - 1 ? diff.removedRows : []}
-        editedCell={editedCell}
-        onSubmitCellEdit={submitCellEdit}
-        onCancelCellEdit={() => setEditedCell(null)}
+        editing={editing}
       />
     );
   })();
@@ -280,6 +241,8 @@ export const ResultTable = memo(function ResultTable({
   // a previous, larger result must not hide rows). Never in chart view, which
   // plots the whole result.
   const showPager = !isChart && !isPlan && (total > DEFAULT_PAGE_SIZE || pageCount > 1);
+
+  const hasPendingEdits = countRowEdits(edits).total > 0;
 
   return (
     <div className="result-view">
@@ -346,6 +309,15 @@ export const ResultTable = memo(function ResultTable({
           </span>
         </div>
       )}
+      {(isTable || hasPendingEdits) && (
+        <RowEditBar
+          target={target}
+          edits={edits}
+          onAddRow={isTable && editing ? () => editing.addRow() : undefined}
+          onDiscardAll={() => void actions().discardRowEdits(holderId)}
+          onReview={() => actions().reviewRowEdits(holderId)}
+        />
+      )}
       {menu && (
         <ContextMenu
           x={menu.x}
@@ -355,12 +327,12 @@ export const ResultTable = memo(function ResultTable({
         />
       )}
       {viewedCell && (
-        <CellValueModal column={viewedCell.col} value={viewedCell.value} onClose={() => setViewedCell(null)} />
+        <CellValueModal column={viewedCell.column} value={viewedCell.value} onClose={() => setViewedCell(null)} />
       )}
       {viewedRowIndex !== null && (
         <RowRecordModal
           columns={result.columns}
-          rows={tableRows}
+          rows={tableRows.map((row) => editedRow(row, edits.changedCells[rowIndexes.get(row)!]))}
           initialIndex={viewedRowIndex}
           onClose={() => setViewedRowIndex(null)}
         />
@@ -368,156 +340,6 @@ export const ResultTable = memo(function ResultTable({
     </div>
   );
 });
-
-// ============================================================================
-// Table view
-// ============================================================================
-function TableView({
-  result,
-  rowOffset,
-  sort,
-  onSortColumn,
-  onCellContextMenu,
-  onRowContextMenu,
-  rowChanges,
-  removedRows,
-  editedCell,
-  onSubmitCellEdit,
-  onCancelCellEdit,
-}: {
-  result: QueryResult;
-  rowOffset: number;
-  sort: RowSort | null;
-  onSortColumn: (columnIndex: number) => void;
-  onCellContextMenu: (e: React.MouseEvent, ctx: CellCtx) => void;
-  onRowContextMenu: (e: React.MouseEvent, ctx: RowCtx) => void;
-  rowChanges: Map<Cell[], RowChange>;
-  removedRows: Cell[][];
-  editedCell: EditedCell | null;
-  onSubmitCellEdit: (text: string) => void;
-  onCancelCellEdit: () => void;
-}) {
-  return (
-    <table className="result-table">
-      <thead>
-        <tr>
-          <th className="result-table__rownum">#</th>
-          {result.columns.map((col, j) => (
-            // Index key: column names may repeat (`SELECT a.id, b.id`).
-            <th
-              key={j}
-              className="result-table__sortable nodrag"
-              title="Sort by this column (click again to reverse, then to clear)"
-              aria-sort={sort?.columnIndex === j ? sort.direction : undefined}
-              onClick={() => onSortColumn(j)}
-            >
-              {col}
-              {sort?.columnIndex === j &&
-                (sort.direction === "ascending" ? (
-                  <ArrowUp size={11} className="result-table__sort" />
-                ) : (
-                  <ArrowDown size={11} className="result-table__sort" />
-                ))}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {result.rows.map((row, i) => {
-          const abs = rowOffset + i;
-          const change = rowChanges.get(row);
-          return (
-            <tr key={abs} className={change?.isAdded ? "is-added" : undefined}>
-              <td
-                className="result-table__rownum"
-                onContextMenu={(e) =>
-                  onRowContextMenu(e, {
-                    rowIndex: abs,
-                    row,
-                    columns: result.columns,
-                  })
-                }
-              >
-                {abs + 1}
-              </td>
-              {row.map((cell, j) =>
-                editedCell?.rowIndex === abs && editedCell.colIndex === j ? (
-                  <CellEditor key={j} value={cell} onSubmit={onSubmitCellEdit} onCancel={onCancelCellEdit} />
-                ) : (
-                  <CellTd
-                    key={j}
-                    value={cell}
-                    previousValue={change?.previousValues?.get(j)}
-                    hasChanged={change?.previousValues?.has(j) ?? false}
-                    onContextMenu={(e) =>
-                      onCellContextMenu(e, {
-                        col: result.columns[j],
-                        colIndex: j,
-                        value: cell,
-                        rowIndex: abs,
-                        row,
-                        columns: result.columns,
-                      })
-                    }
-                  />
-                ),
-              )}
-            </tr>
-          );
-        })}
-        {removedRows.slice(0, MAX_REMOVED_ROWS_SHOWN).map((row, i) => (
-          <tr key={`removed-${i}`} className="is-removed" title="Gone since the baseline">
-            <td className="result-table__rownum">−</td>
-            {row.map((cell, j) => (
-              <td key={j}>{cell === null ? <em>null</em> : String(cell)}</td>
-            ))}
-          </tr>
-        ))}
-        {removedRows.length > MAX_REMOVED_ROWS_SHOWN && (
-          <tr className="is-removed">
-            <td className="result-table__rownum">−</td>
-            <td colSpan={result.columns.length}>and {removedRows.length - MAX_REMOVED_ROWS_SHOWN} more removed rows</td>
-          </tr>
-        )}
-      </tbody>
-    </table>
-  );
-}
-
-function CellTd({
-  value,
-  previousValue,
-  hasChanged,
-  onContextMenu,
-}: {
-  value: Cell;
-  /** The baseline's value, when this cell changed since. */
-  previousValue?: Cell;
-  hasChanged: boolean;
-  onContextMenu: (e: React.MouseEvent) => void;
-}) {
-  const changedClass = hasChanged ? " is-changed" : "";
-  const previousText = hasChanged ? `Was: ${previousValue === null ? "NULL" : String(previousValue)}` : undefined;
-  if (value === null) {
-    return (
-      <td className={`is-null${changedClass}`} title={previousText} onContextMenu={onContextMenu}>
-        <em>null</em>
-      </td>
-    );
-  }
-  const isNumber = typeof value === "number";
-  const text = String(value);
-  return (
-    <td
-      className={`${isNumber ? "is-number" : ""}${changedClass}`.trim() || undefined}
-      title={previousText ? `${text}\n${previousText}` : text}
-      onContextMenu={onContextMenu}
-      onDoubleClick={() => copy(text)}
-    >
-      {text}
-    </td>
-  );
-}
 
 /** One line above the table: what changed since the baseline. */
 function BaselineSummary({ diff, isTruncated }: { diff: ResultDiff | null; isTruncated: boolean }) {
@@ -531,45 +353,6 @@ function BaselineSummary({ diff, isTruncated }: { diff: ResultDiff | null; isTru
   );
 }
 
-/** Enter opens the UPDATE in a new block; Escape or leaving the field
- *  changes nothing. */
-function CellEditor({
-  value,
-  onSubmit,
-  onCancel,
-}: {
-  value: Cell;
-  onSubmit: (text: string) => void;
-  onCancel: () => void;
-}) {
-  const [text, setText] = useState(value === null ? "" : String(value));
-  return (
-    <td className="result-table__editing">
-      <input
-        autoFocus
-        className="result-table__cell-input nodrag"
-        value={text}
-        onFocus={(event) => event.currentTarget.select()}
-        onChange={(event) => setText(event.target.value)}
-        onBlur={onCancel}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            onSubmit(text);
-          }
-          if (event.key === "Escape") {
-            event.stopPropagation();
-            onCancel();
-          }
-        }}
-      />
-    </td>
-  );
-}
-
-// ============================================================================
-// Shared helpers
-// ============================================================================
 /** Rebuild a nested group into a plain JSON object: parent fields + a child
  *  array under the detected label. Column order is preserved. Called only for
  *  the groups currently on screen. */
@@ -586,152 +369,4 @@ function groupToObject(
     return c;
   });
   return o;
-}
-
-// ============================================================================
-// Cell / row context-menu actions (table view)
-// ============================================================================
-function rowAsInsert(row: Cell[], columns: string[], table: string, dialect: DbEngine): string {
-  const cols = columns.map((column) => quoteIdent(column, dialect)).join(", ");
-  const vals = row.map((value) => sqlLiteral(value, dialect)).join(", ");
-  return `INSERT INTO ${table} (${cols}) VALUES (${vals});`;
-}
-
-/** Quoted target table name, or a placeholder to fill in by hand. */
-function tableOrPlaceholder(env: ActionEnv): string {
-  return env.target.ok ? quoteTableName(env.target.target.table, env.dialect) : "«table»";
-}
-
-/** A "→ new block" row action, disabled (with the reason) without a target. */
-function rowAction(
-  env: ActionEnv,
-  label: string,
-  build: (t: RowTarget) => { title: string; sql: string },
-  danger = false,
-): MenuAction {
-  if (!env.target.ok) return { label, danger, disabled: true, hint: env.target.reason };
-  const target = env.target.target;
-  return {
-    label,
-    danger,
-    onClick: () => {
-      const { title, sql } = build(target);
-      env.openSql(title, sql);
-    },
-  };
-}
-
-const EDIT_CELL_LABEL = "Edit value → new block";
-
-/** Edit the cell in place; the change is an UPDATE to review, never applied directly. */
-function editCellAction(ctx: CellCtx, env: ActionEnv, isKey: boolean): MenuAction {
-  if (!env.target.ok) return { label: EDIT_CELL_LABEL, disabled: true, hint: env.target.reason };
-  if (isKey) return { label: EDIT_CELL_LABEL, disabled: true, hint: "A primary-key column can't be edited here." };
-  return {
-    label: EDIT_CELL_LABEL,
-    hint: "Generates the UPDATE in a new block, to review and run",
-    onClick: () => env.editCell(ctx),
-  };
-}
-
-function cellActions(ctx: CellCtx, env: ActionEnv): MenuAction[] {
-  const { col, colIndex, value, row, columns } = ctx;
-  const where = sqlEquals(col, value, env.dialect);
-  const text = value === null ? "" : String(value);
-  const table = tableOrPlaceholder(env);
-  const keyWhere = env.target.ok
-    ? rowKeyCondition(env.target.target, row, columns)
-    : "«pk» = «id»";
-  const isKey = env.target.ok && isKeyColumn(env.target.target, colIndex);
-
-  return [
-    { label: "View value…", hint: "The whole value; JSON is pretty-printed", onClick: () => env.viewCell(ctx) },
-    { label: "View row as record…", hint: "One line per column", onClick: () => env.viewRow(ctx) },
-    { label: "Copy value", onClick: () => copy(text), disabled: value === null },
-    { label: "Copy column name", onClick: () => copy(col) },
-    { label: "Copy as JSON", onClick: () => copy(JSON.stringify(value)) },
-    { separator: true },
-    { label: "Copy WHERE clause", onClick: () => copy(where) },
-    {
-      label: "Copy SELECT filter",
-      onClick: () => copy(`SELECT * FROM ${table} WHERE ${where};`),
-    },
-    {
-      label: "Copy UPDATE template",
-      onClick: () =>
-        copy(
-          `UPDATE ${table} SET ${quoteIdent(col, env.dialect)} = ${sqlLiteral(value, env.dialect)} WHERE ${keyWhere};`,
-        ),
-    },
-    { separator: true },
-    { label: "Copy row as JSON", onClick: () => copy(rowAsJson(row, columns)) },
-    { label: "Copy row as INSERT", onClick: () => copy(rowAsInsert(row, columns, table, env.dialect)) },
-    { separator: true },
-    isKey || value === null
-      ? {
-          label: "Set NULL → new block",
-          disabled: true,
-          hint: isKey ? "A primary-key column can't be set to NULL." : "The value is already NULL.",
-        }
-      : rowAction(env, "Set NULL → new block", (t) => ({
-          title: `Set ${col} NULL — ${t.table}`,
-          sql: updateCellSql(t, row, columns, colIndex, null),
-        })),
-    editCellAction(ctx, env, isKey),
-    rowAction(env, "Open row in new block", (t) => ({
-      title: `Row — ${t.table}`,
-      sql: selectRowSql(t, row, columns),
-    })),
-  ];
-}
-
-/** One "stop session" entry per session id the row holds (running queries,
- *  blocked sessions…), opening the statement in a block to review. */
-function stopSessionActions(ctx: RowCtx, env: ActionEnv): MenuAction[] {
-  return sessionIdColumns(ctx.columns, env.dialect).flatMap(({ name, index }) => {
-    const sessionId = sessionIdOf(ctx.row[index]);
-    if (sessionId === null) return [];
-    return [
-      {
-        label: `Stop session ${sessionId} (${name}) → new block`,
-        hint: "Cancels its running statement; ending the whole session is left commented out",
-        danger: true,
-        onClick: () => env.openSql(`Stop session ${sessionId}`, stopSessionSql(sessionId, env.dialect)),
-      },
-    ];
-  });
-}
-
-function rowActions(ctx: RowCtx, env: ActionEnv): MenuAction[] {
-  const { row, columns } = ctx;
-  const sessionActions = stopSessionActions(ctx, env);
-  return [
-    { label: "View row as record…", hint: "One line per column", onClick: () => env.viewRow(ctx) },
-    { separator: true },
-    { label: "Copy row as JSON", onClick: () => copy(rowAsJson(row, columns)) },
-    {
-      label: "Copy row as INSERT",
-      onClick: () => copy(rowAsInsert(row, columns, tableOrPlaceholder(env), env.dialect)),
-    },
-    {
-      label: "Copy row as TSV",
-      onClick: () => copy(row.map((v) => (v === null ? "" : String(v))).join("\t")),
-    },
-    { separator: true },
-    rowAction(env, "Open row in new block", (t) => ({
-      title: `Row — ${t.table}`,
-      sql: selectRowSql(t, row, columns),
-    })),
-    rowAction(env, "Duplicate row → new block", (t) => ({
-      title: `Duplicate row — ${t.table}`,
-      sql: duplicateRowSql(t, row, columns),
-    })),
-    rowAction(
-      env,
-      "Delete row → new block",
-      (t) => ({ title: `Delete row — ${t.table}`, sql: deleteRowSql(t, row, columns) }),
-      true,
-    ),
-    ...(sessionActions.length > 0 ? [{ separator: true as const }, ...sessionActions] : []),
-  ];
 }

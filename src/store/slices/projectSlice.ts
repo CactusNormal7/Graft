@@ -46,6 +46,7 @@ import {
   hasUnsavedChanges,
   markProjectSaved,
   stopTrackingProject,
+  unsavedWork,
 } from "../unsavedChanges";
 
 /** Which top-level screen is shown. */
@@ -194,12 +195,12 @@ async function writeProjectFile(state: GraftState, projectPath: string) {
   rememberProjectFileContents(contents);
 }
 
-/** Ask whether to reload a project file changed outside Graft, losing unsaved changes. */
+/** Ask whether to reload a project file changed outside Graft, losing unsaved work. */
 function confirmReloadOverUnsavedChanges(state: GraftState): Promise<boolean> {
   const name = state.projectName ?? "The project";
   return confirmDialog(
     "Project changed on disk",
-    `"${name}" was changed outside Graft (a git pull, another editor). Reload it and lose your unsaved changes?`,
+    `"${name}" was changed outside Graft (a git pull, another editor). Reload it and lose your ${unsavedWork(state).join(" and ")}?`,
     "Reload",
   );
 }
@@ -372,7 +373,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
           get().notify("info", "Blocks changed outside Graft (by Claude) are on the canvas.");
           return true;
         }
-        if (hasUnsavedChanges(get()) && !(await confirmReloadOverUnsavedChanges(get()))) {
+        if (unsavedWork(get()).length > 0 && !(await confirmReloadOverUnsavedChanges(get()))) {
           // Keeping the open version: the next save replaces the outside one, as chosen.
           rememberProjectFileContents(changedContents);
           return false;

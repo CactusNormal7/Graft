@@ -11,6 +11,7 @@ import type { DbSchema } from "../../types";
 import type { SliceCreator } from "../graftState";
 import { createId, isSqlNode, patchNodeData } from "../canvasModel";
 import { pagesWithActiveCommitted } from "../projectSnapshot";
+import { confirmLosingRowEdits, countRowEditsIn } from "../pendingRowEdits";
 import { rememberPassword } from "./projectSlice";
 
 export interface DatabasesSlice {
@@ -35,8 +36,10 @@ export interface DatabasesSlice {
   removeDatabase: (id: string) => Promise<void>;
   /** Show this database in the explorer (null: the main one). */
   exploreDatabase: (id: string | null) => Promise<void>;
-  /** Run a block on this database from now on (null: the main one). */
-  setBlockDatabase: (blockId: string, databaseId: string | null) => void;
+  /** Run a block on this database from now on (null: the main one). Its
+   *  result, from the previous one, is put away: asks first when it holds
+   *  pending changes. */
+  setBlockDatabase: (blockId: string, databaseId: string | null) => Promise<void>;
 }
 
 export const createDatabasesSlice: SliceCreator<DatabasesSlice> = (set, get) => {
@@ -151,10 +154,14 @@ export const createDatabasesSlice: SliceCreator<DatabasesSlice> = (set, get) => 
       await get().refreshSchema();
     },
 
-    setBlockDatabase: (blockId, databaseId) => {
+    setBlockDatabase: async (blockId, databaseId) => {
+      const editCount = countRowEditsIn(get().nodes.filter((node) => node.id === blockId));
+      const consequence = "They belong to the block's current database: changing it loses them.";
+      if (editCount > 0 && !(await confirmLosingRowEdits(editCount, consequence, "Change database"))) return;
       set({
         nodes: patchNodeData(get().nodes, blockId, {
           databaseId: databaseId ?? undefined,
+          rowEdits: undefined,
           status: "idle",
           error: null,
           errorRange: null,

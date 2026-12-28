@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SqlBlockData } from "../types";
+import { setCell, totalRowEdits } from "../domain/rowEdits";
+import { col, table } from "../test/schema";
 
 // The store talks to the backend through Tauri IPC and native dialogs: replace
 // both with in-memory fakes.
@@ -7,6 +9,8 @@ const files = new Map<string, string>();
 const existingDatabases = new Set<string>(["/tmp/x.db"]);
 const executedSql: string[] = [];
 const executedOn: unknown[] = [];
+/** The scripts the backend was asked to apply entirely or not at all. */
+const transactionScripts: string[] = [];
 const executedStatements: unknown[] = [];
 const keychain = new Map<string, string>();
 let failingSql: string | null = null;
@@ -19,6 +23,9 @@ let introspectedTables: unknown[] = [];
 const OTHER_DATABASE = "/tmp/other.db";
 let otherIntrospectedTables: unknown[] = [];
 const TWO_RESULTS_SCRIPT = "SELECT count(*) AS total FROM t; SELECT 1 AS x";
+
+/** Read by the row-edit tests. */
+const PEOPLE_QUERY = "SELECT * FROM people";
 
 const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
   switch (command) {
@@ -68,7 +75,11 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
       const sql = args!.sql as string;
       executedSql.push(sql);
       executedOn.push(args!.connection);
+      if (args!.isTransaction) transactionScripts.push(sql);
       if (sql === failingSql) throw failure;
+      if (sql.includes(PEOPLE_QUERY)) {
+        return { columns: ["id", "name"], rows: [[1, "Ada"], [2, "Bob"]], rows_affected: 0, elapsed_ms: 1 };
+      }
       if (sql.startsWith(TWO_RESULTS_SCRIPT)) {
         const earlier_result_sets = [{ columns: ["total"], rows: [[3]], total_rows: 1, truncated: false }];
         return { columns: ["x"], rows: [[1]], rows_affected: 0, elapsed_ms: 1, earlier_result_sets };
@@ -113,6 +124,7 @@ beforeEach(async () => {
   files.clear();
   executedSql.length = 0;
   executedOn.length = 0;
+  transactionScripts.length = 0;
   executedStatements.length = 0;
   keychain.clear();
   failingSql = null;
@@ -1540,5 +1552,176 @@ describe("several databases in one project", () => {
       { engine: "sqlite", path: REPORTING_DATABASE },
     ]);
     isInTransaction = false;
+  });
+});
+
+describe("editing the rows of a result", () => {
+  const people = table("people", [col("id", "INTEGER", true), col("name")]);
+  const dataOf = (id: string) => store.getState().nodes.find((node) => node.id === id)!.data as SqlBlockData;
+  const pendingOn = (id: string) => totalRowEdits(dataOf(id).rowEdits);
+  const rename = (id: string, name: string, rowIndex = 0) =>
+    store.getState().editRows(id, (edits, rows) => setCell(edits, rowIndex, 1, name, rows));
+
+  function putInNewZone(blockId: string): string {
+    store.getState().addGroup({ x: 0, y: 0 });
+    const zoneId = store.getState().nodes.find((node) => node.type === "group")!.id;
+    store.getState().reparentNode(blockId, zoneId, { x: 20, y: 40 });
+    return zoneId;
+  }
+
+  /** A block showing the two people, the first one renamed. */
+  async function editedPeople(): Promise<string> {
+    store.setState({ dbSchema: [people] });
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, PEOPLE_QUERY);
+    await store.getState().runBlock(id);
+    rename(id, "Eve");
+    executedSql.length = 0;
+    return id;
+  }
+
+  it("runs nothing and keeps the changes out of the file", async () => {
+    const id = await editedPeople();
+    expect(pendingOn(id)).toBe(1);
+    expect(executedSql).toEqual([]);
+    await store.getState().saveProject();
+    expect(files.get("/p/a.graft")).not.toContain("Eve");
+    expect(unsaved()).toBe(false);
+  });
+
+  it("asks once before any run that replaces edited rows", async () => {
+    const id = await editedPeople();
+    const other = store.getState().addBlock("query");
+    store.getState().updateSql(other, "SELECT 1");
+    store.getState().connectBlocks({ source: id, target: other, sourceHandle: null, targetHandle: null });
+    const zoneId = putInNewZone(id);
+    const launches = [
+      () => store.getState().runBlock(id),
+      () => store.getState().runChain(id),
+      () => store.getState().runUpTo(other),
+      () => store.getState().runAll(),
+      () => store.getState().runZone(zoneId),
+    ];
+    for (const launch of launches) {
+      confirmDialog.mockClear();
+      await launch();
+      expect(confirmDialog).toHaveBeenCalledTimes(1);
+    }
+    expect(executedSql).toEqual([]);
+    expect(pendingOn(id)).toBe(1);
+    expect(dataOf(id).status).toBe("success");
+
+    confirmDialog.mockResolvedValue(true);
+    await store.getState().runBlock(id);
+    expect(executedSql).toEqual([PEOPLE_QUERY]);
+    expect(pendingOn(id)).toBe(0);
+  });
+
+  it("asks for the changes of a separate result block too", async () => {
+    store.setState({ dbSchema: [people] });
+    const id = store.getState().addBlock("query");
+    store.getState().updateSql(id, PEOPLE_QUERY);
+    store.getState().setResultInSeparateBlock(id, true);
+    await store.getState().runBlock(id);
+    const resultId = dataOf(id).linkedResultId!;
+    rename(resultId, "Eve");
+    await store.getState().runBlock(id);
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(pendingOn(resultId)).toBe(1);
+  });
+
+  it("holds auto-refresh back while a cell is open or changes are pending", async () => {
+    const id = await editedPeople();
+    vi.useFakeTimers();
+    try {
+      store.getState().setAutoRefresh(id, 5);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(executedSql).toEqual([]);
+      expect(confirmDialog).not.toHaveBeenCalled();
+
+      store.getState().openCell({ holderId: id, rowKey: 0, columnIndex: 1 });
+      rename(id, "Ada");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(executedSql).toEqual([]);
+
+      store.getState().closeCell(id);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(executedSql).toEqual([PEOPLE_QUERY]);
+      store.getState().setAutoRefresh(id, null);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("writes one block that follows the table, then reads the rows again once it ran", async () => {
+    const id = await editedPeople();
+    const reviewId = store.getState().reviewRowEdits(id)!;
+    rename(id, "Flo", 1);
+    expect(dataOf(reviewId).sql).toContain(`SET "name" = 'Flo' WHERE "id" = 2;`);
+    expect(store.getState().reviewRowEdits(id)).toBe(reviewId);
+    expect(executedSql).toEqual([]);
+
+    const { sql } = dataOf(reviewId);
+    await store.getState().runBlock(reviewId);
+    expect(transactionScripts).toEqual([sql]);
+    expect(executedSql).toEqual([sql, PEOPLE_QUERY]);
+    expect(confirmDialog).not.toHaveBeenCalled();
+    expect(pendingOn(id)).toBe(0);
+  });
+
+  it("keeps the changes when their script fails", async () => {
+    const id = await editedPeople();
+    const reviewId = store.getState().reviewRowEdits(id)!;
+    failingSql = dataOf(reviewId).sql;
+    await store.getState().runBlock(reviewId);
+    expect(pendingOn(id)).toBe(1);
+    expect(executedSql).not.toContain(PEOPLE_QUERY);
+  });
+
+  it("never overwrites a review block edited by hand, nor trusts it with the changes", async () => {
+    const id = await editedPeople();
+    const reviewId = store.getState().reviewRowEdits(id)!;
+    store.getState().updateSql(reviewId, "SELECT 'mine'");
+    await store.getState().runBlock(reviewId);
+    expect(pendingOn(id)).toBe(1);
+
+    rename(id, "Flo", 1);
+    expect(dataOf(reviewId).sql).toBe("SELECT 'mine'");
+    expect(store.getState().reviewRowEdits(id)).not.toBe(reviewId);
+  });
+
+  it("asks before discarding every change, and before leaving the project or deleting the page", async () => {
+    const id = await editedPeople();
+    await store.getState().saveProject();
+    await store.getState().discardRowEdits(id);
+    await store.getState().openProjectByPath("/p/b.graft");
+    store.getState().addPage();
+    const editedPageId = store.getState().pages[0].id;
+    await store.getState().deletePage(editedPageId);
+    expect(confirmDialog).toHaveBeenCalledTimes(3);
+    expect(store.getState().projectName).toBe("a");
+
+    store.getState().switchPage(editedPageId);
+    expect(pendingOn(id)).toBe(1);
+    confirmDialog.mockResolvedValue(true);
+    await store.getState().discardRowEdits(id);
+    expect(pendingOn(id)).toBe(0);
+  });
+
+  it("gives a deleted block back with its changes, and copies it without them", async () => {
+    vi.useFakeTimers();
+    try {
+      const id = await editedPeople();
+      store.getState().duplicateBlock(id);
+      const copy = store.getState().nodes.find((node) => isSqlNode(node) && node.id !== id)!;
+      expect(pendingOn(copy.id)).toBe(0);
+      await vi.advanceTimersByTimeAsync(CANVAS_STEP_DELAY_MS * 2);
+      store.getState().deleteNodes([id]);
+      await vi.advanceTimersByTimeAsync(CANVAS_STEP_DELAY_MS * 2);
+      store.getState().undoCanvasChange();
+      expect(pendingOn(id)).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

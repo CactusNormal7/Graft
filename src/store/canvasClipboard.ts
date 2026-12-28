@@ -59,7 +59,7 @@ export function copyNodes(
 }
 
 function withoutRunState(data: AnyNode["data"]): AnyNode["data"] {
-  const { errorRange, history, baseline, appliedMigration, ...kept } = data;
+  const { errorRange, history, baseline, rowEdits, appliedMigration, ...kept } = data;
   return { ...kept, status: "idle", result: null, error: null, linkedResultId: null };
 }
 
