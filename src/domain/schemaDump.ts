@@ -31,7 +31,7 @@ export function schemaDumpSql(schema: TableInfo[], dialect: DbEngine, enums: Enu
   const { ordered, cyclic } = orderByForeignKeys(tables);
 
   const sections = [
-    `${rebuiltSchemaHeader(dialect)}\n${ROUTINES_NOTE}`,
+    `${rebuiltSchemaHeader(tables, dialect)}\n${ROUTINES_NOTE}`,
     ...enums.map(createEnumSql),
     ...ordered.map((table) => createTableSql(table, dialect)),
     ...(cyclic.length > 0 ? [CYCLE_NOTE, ...cyclic.map((table) => createTableSql(table, dialect))] : []),

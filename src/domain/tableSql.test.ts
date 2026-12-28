@@ -52,6 +52,13 @@ describe("table statement templates", () => {
     expect(sql.split("\n")[0]).toBe("-- Rebuilt from the schema.");
   });
 
+  it("names the computed columns it writes as ordinary ones", () => {
+    const total = { ...orders.columns[2], computed: true };
+    const computed: TableInfo = { ...orders, columns: [...orders.columns.slice(0, 2), total] };
+    const [, note] = tableStatementSql(computed, "create", "postgres").split("\n");
+    expect(note).toBe('-- Written as ordinary columns, though the database computes them: "orders"."total".');
+  });
+
   it("rebuilds the CREATE TABLE with keys and indexes", () => {
     expect(tableStatementSql(orders, "create", "sqlite")).toBe(
       [

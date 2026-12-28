@@ -1270,7 +1270,9 @@ touchent aucune ligne. Le `CREATE TABLE` (`createTableSql`) est reconstruit
 depuis `TableInfo` : types, `NOT NULL`, valeurs par défaut (`ColumnInfo.default`),
 PK, FK, contraintes `CHECK` (`TableInfo.checks`) et index hors PK. SQLite ne
 liste pas ses `CHECK` : le commentaire de tête (`rebuiltSchemaHeader`) le dit
-alors. `checks` vient de
+alors. Il nomme aussi les colonnes calculées (`ColumnInfo.computed`), écrites
+comme des colonnes ordinaires : l'introspection ne lit pas leur expression.
+`checks` vient de
 `pg_get_constraintdef` (PostgreSQL) et de `information_schema.CHECK_CONSTRAINTS`
 joint à `TABLE_CONSTRAINTS` (MySQL 8.0.16+, MariaDB ; un serveur plus ancien
 n'a pas cette table et donne une liste vide plutôt qu'une erreur).

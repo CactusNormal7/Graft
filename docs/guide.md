@@ -509,7 +509,8 @@ Le bouton **code** de la section *Schema* (à côté du diagramme), la palette
 avec tout le schéma reconstruit : les types énumérés (PostgreSQL), chaque `CREATE TABLE` (clés, `CHECK`, index)
 dans un ordre où une table passe avant celles qui la référencent, puis les vues.
 Rien n'est exécuté : c'est un point de départ pour recréer la base ailleurs, la
-versionner ou la relire. Les routines et triggers n'y sont pas : ouvre chacun
+versionner ou la relire. Les colonnes calculées, écrites comme des colonnes
+ordinaires, sont nommées en tête. Les routines et triggers n'y sont pas : ouvre chacun
 depuis l'explorateur (*Open definition*).
   **Double-clic sur son en-tête** ouvre un aperçu de ses lignes ; la corbeille
   la retire du canvas (la table reste dans la base).
@@ -566,7 +567,8 @@ affiche toute la sidebar.
   `DELETE` (filtrés sur la clé primaire ; tels quels ils ne touchent aucune
   ligne, `= NULL` ne correspondant à rien), et le `CREATE TABLE` reconstruit
   depuis le schéma (colonnes, valeurs par défaut, clés, contraintes `CHECK`,
-  index ; sur SQLite, sans les `CHECK`, que SQLite ne liste pas).
+  index ; sur SQLite, sans les `CHECK`, que SQLite ne liste pas). Une colonne
+  calculée y devient une colonne ordinaire : le commentaire de tête la nomme.
   Chacun s'ouvre dans un nouveau bloc, sans être exécuté. *Find blocks using
   it* ouvre la palette déjà filtrée sur le nom de la table, pour retrouver
   tous les blocs, de toutes les pages, qui la mentionnent.
