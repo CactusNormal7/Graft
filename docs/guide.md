@@ -268,6 +268,8 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
      ticket, une pull request ou un wiki.
      Le CSV s'ouvre dans un tableur ; NULL y devient une cellule vide. Seules les
      lignes récupérées (5 000 au plus) sont incluses, Graft le signale.
+     Ces copies, comme *Copy INSERTs*, donnent les valeurs lues dans la base :
+     les modifications en attente n'y sont pas.
    - **Comparer à une référence** : menu du bloc → *Keep this result as
      baseline* garde le résultat affiché ; aux exécutions suivantes, une ligne
      « Since baseline » résume l'écart (`+2 rows, −1 row, 3 changed`), les
