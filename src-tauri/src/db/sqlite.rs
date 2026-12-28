@@ -11,7 +11,7 @@ use futures_util::TryStreamExt;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow};
 use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, Statement};
 
-use super::results::ResultCollector;
+use super::results::{integer_to_json, ResultCollector};
 use super::{
     group_index_columns, integer_value, strip_leading_comments, ColumnInfo, DatabaseSchema,
     ForeignKey, IndexColumnRow, IndexInfo, ParameterizedStatement, QueryResult, TableInfo,
@@ -85,7 +85,7 @@ fn cell_to_json(row: &SqliteRow, idx: usize) -> serde_json::Value {
     use serde_json::Value;
 
     if let Ok(v) = row.try_get::<Option<i64>, _>(idx) {
-        return v.map_or(Value::Null, Value::from);
+        return v.map_or(Value::Null, integer_to_json);
     }
     if let Ok(v) = row.try_get::<Option<f64>, _>(idx) {
         return v.map_or(Value::Null, Value::from);

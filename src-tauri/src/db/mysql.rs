@@ -12,7 +12,9 @@ use std::collections::HashMap;
 
 use futures_util::TryStreamExt;
 use serde_json::Value;
-use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
+use sqlx::mysql::{
+    MySqlConnectOptions, MySqlConnection, MySqlDatabaseError, MySqlRow, MySqlSslMode,
+};
 use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, ValueRef};
 
 use super::results::{text_cell_to_json, ResultCollector};
@@ -243,13 +245,41 @@ pub(super) async fn connection_id(connection: &mut MySqlConnection) -> Result<u6
         .map_err(|error| error.to_string())
 }
 
-/// Whether `connection` is inside a transaction. Only MariaDB exposes it
-/// (`@@in_transaction`); MySQL answers None, as unknown.
+/// Whether `connection` is inside a transaction. MariaDB says it
+/// (`@@in_transaction`); MySQL has no such variable and is asked indirectly.
 pub(super) async fn is_in_transaction(connection: &mut MySqlConnection) -> Option<bool> {
-    let row = connection.fetch_one("SELECT @@in_transaction").await.ok()?;
-    // MariaDB types it as an unsigned or signed integer depending on the version.
-    let in_transaction = row.try_get_unchecked::<i64, _>(0).ok()?;
-    Some(in_transaction != 0)
+    match connection.fetch_one("SELECT @@in_transaction").await {
+        Ok(row) => {
+            // MariaDB types it as an unsigned or signed integer depending on the version.
+            let in_transaction = row.try_get_unchecked::<i64, _>(0).ok()?;
+            Some(in_transaction != 0)
+        }
+        Err(sqlx::Error::Database(_)) => keeps_savepoints(connection).await,
+        Err(_) => None,
+    }
+}
+
+/// MySQL error number for a savepoint that does not exist.
+const ER_SP_DOES_NOT_EXIST: u16 = 1305;
+
+/// Whether a savepoint outlives its statement, which only happens inside a
+/// transaction (always, then, with `autocommit` off). Leaves nothing behind.
+async fn keeps_savepoints(connection: &mut MySqlConnection) -> Option<bool> {
+    connection
+        .execute("SAVEPOINT graft_transaction_check")
+        .await
+        .ok()?;
+    match connection
+        .execute("RELEASE SAVEPOINT graft_transaction_check")
+        .await
+    {
+        Ok(_) => Some(true),
+        Err(sqlx::Error::Database(error)) => {
+            let number = error.try_downcast_ref::<MySqlDatabaseError>()?.number();
+            (number == ER_SP_DOES_NOT_EXIST).then_some(false)
+        }
+        Err(_) => None,
+    }
 }
 
 /// Interrupt the statement connection `connection_id` is running, leaving the

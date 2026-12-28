@@ -120,7 +120,7 @@ pub fn text_cell_to_json(text: &str, type_name: &str) -> Value {
     let type_name = type_name.to_ascii_uppercase();
     if is_integer_type(&type_name) {
         if let Ok(number) = text.parse::<i64>() {
-            return Value::from(number);
+            return integer_to_json(number);
         }
     }
     if is_float_type(&type_name) {
@@ -136,6 +136,18 @@ pub fn text_cell_to_json(text: &str, type_name: &str) -> Value {
         }
     }
     Value::from(text)
+}
+
+/// Largest integer a JavaScript number holds exactly (2^53 - 1).
+const MAX_EXACT_INTEGER: u64 = (1 << 53) - 1;
+
+/// An integer the webview would round stays text: a rounded key would point
+/// at another row.
+pub fn integer_to_json(number: i64) -> Value {
+    if number.unsigned_abs() > MAX_EXACT_INTEGER {
+        return Value::from(number.to_string());
+    }
+    Value::from(number)
 }
 
 fn is_integer_type(type_name: &str) -> bool {
@@ -217,6 +229,15 @@ mod tests {
     fn restores_numbers_and_booleans_from_text() {
         assert_eq!(text_cell_to_json("42", "INT4"), Value::from(42));
         assert_eq!(text_cell_to_json("42", "INT UNSIGNED"), Value::from(42));
+        assert_eq!(
+            text_cell_to_json("9007199254740991", "INT8"),
+            Value::from(9_007_199_254_740_991_i64)
+        );
+        assert_eq!(
+            text_cell_to_json("-9007199254740993", "INT8"),
+            Value::from("-9007199254740993"),
+            "JavaScript would round it"
+        );
         assert_eq!(text_cell_to_json("1.5", "NUMERIC"), Value::from(1.5));
         assert_eq!(text_cell_to_json("t", "BOOL"), Value::Bool(true));
         assert_eq!(

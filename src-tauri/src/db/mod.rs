@@ -322,15 +322,22 @@ fn group_index_columns(rows: Vec<IndexColumnRow>) -> HashMap<String, Vec<IndexIn
 }
 
 /// Execute a block's SQL on the project's session. `max_rows` caps how many
-/// rows are returned (defaults to `DEFAULT_MAX_ROWS`). Errors come back as
-/// display strings.
+/// rows are returned (defaults to `DEFAULT_MAX_ROWS`). `is_transaction` marks a
+/// script that opens and commits its own transaction (see
+/// [`SqlToRun::Transaction`]). Errors come back as display strings.
 #[tauri::command]
 pub async fn execute_sql(
     sessions: State<'_, SessionStore>,
     connection: ConnectionConfig,
     sql: String,
     max_rows: Option<usize>,
+    is_transaction: Option<bool>,
 ) -> Result<QueryResult, SqlError> {
+    let work = if is_transaction.unwrap_or(false) {
+        SqlToRun::Transaction(&sql)
+    } else {
+        SqlToRun::Script(&sql)
+    };
     let max_rows = max_rows.unwrap_or(DEFAULT_MAX_ROWS).max(1);
     let resolve_password = || match &connection {
         ConnectionConfig::Sqlite { .. } => Ok(None),
@@ -339,12 +346,7 @@ pub async fn execute_sql(
         }
     };
     sessions
-        .run(
-            &connection,
-            resolve_password,
-            SqlToRun::Script(&sql),
-            max_rows,
-        )
+        .run(&connection, resolve_password, work, max_rows)
         .await
 }
 
@@ -404,6 +406,9 @@ fn integer_value(value: &str) -> Option<i64> {
 pub(crate) enum SqlToRun<'a> {
     /// A whole script, possibly several statements, sent as is.
     Script(&'a str),
+    /// A script that begins with `BEGIN` and ends with `COMMIT`: refused when
+    /// the session is already inside a transaction, rolled back when it fails.
+    Transaction(&'a str),
     /// One statement with bound `:name` parameters.
     Parameterized(&'a ParameterizedStatement),
 }
@@ -445,7 +450,7 @@ pub async fn cancel_query(sessions: State<'_, SessionStore>) -> Result<bool, Str
 }
 
 /// Whether the session on this database is inside a transaction (None: the
-/// engine cannot tell).
+/// session could not answer).
 #[tauri::command]
 pub async fn transaction_state(
     sessions: State<'_, SessionStore>,

@@ -11,6 +11,11 @@
 //! (PostgreSQL `pg_cancel_backend`, MySQL `KILL QUERY`) or, for SQLite, with
 //! `sqlite3_interrupt` on the connection itself: the store keeps what that
 //! needs outside the session lock, which the statement holds.
+//!
+//! A script that opens and commits its own transaction
+//! ([`SqlToRun::Transaction`]) is all or nothing: when a statement fails, the
+//! session does not stay inside the half-done transaction, where a later
+//! commit would keep the statements that had passed.
 
 use sqlx::mysql::MySqlConnection;
 use sqlx::postgres::PgConnection;
@@ -76,13 +81,13 @@ impl EngineConnection {
         max_rows: usize,
     ) -> Result<QueryResult, sqlx::Error> {
         match (self, work) {
-            (Self::Sqlite(connection), SqlToRun::Script(sql)) => {
+            (Self::Sqlite(connection), SqlToRun::Script(sql) | SqlToRun::Transaction(sql)) => {
                 sqlite::run_on(connection, sql, max_rows).await
             }
-            (Self::Postgres(connection), SqlToRun::Script(sql)) => {
+            (Self::Postgres(connection), SqlToRun::Script(sql) | SqlToRun::Transaction(sql)) => {
                 postgres::run_on(connection, sql, max_rows).await
             }
-            (Self::Mysql(connection), SqlToRun::Script(sql)) => {
+            (Self::Mysql(connection), SqlToRun::Script(sql) | SqlToRun::Transaction(sql)) => {
                 mysql::run_on(connection, sql, max_rows).await
             }
             (Self::Sqlite(connection), SqlToRun::Parameterized(statement)) => {
@@ -103,6 +108,15 @@ impl EngineConnection {
             Self::Postgres(connection) => postgres::is_in_transaction(connection).await,
             Self::Mysql(connection) => mysql::is_in_transaction(connection).await,
         }
+    }
+
+    /// Undo what a failed script left in its transaction. Answers whether the
+    /// connection is now known to be outside any transaction.
+    async fn roll_back(&mut self) -> bool {
+        // Refused when the engine already ended the transaction itself: the
+        // check below is what tells.
+        let _ = self.run(SqlToRun::Script("ROLLBACK"), 1).await;
+        self.is_in_transaction().await == Some(false)
     }
 
     async fn close(self) {
@@ -137,6 +151,13 @@ struct Session {
     connection: EngineConnection,
     cancel_target: Option<CancelTarget>,
 }
+
+/// Running the script would commit or break the transaction already open on
+/// the session: MySQL commits it on `BEGIN`, PostgreSQL on the script's
+/// `COMMIT`, SQLite refuses to nest.
+const OPEN_TRANSACTION_REFUSAL: &str = "A transaction is already open on this database. \
+     Commit it or roll it back first, then run this script again. Nothing was run.";
+const ROLLED_BACK_NOTICE: &str = "The script's transaction was rolled back.";
 
 #[derive(Default)]
 pub struct SessionStore {
@@ -173,6 +194,11 @@ impl SessionStore {
             );
         }
         let session = sessions.get_mut(&key).expect("the session was just opened");
+        let is_transaction_script = matches!(work, SqlToRun::Transaction(_));
+        // A session that cannot answer (None) is broken: running tells why.
+        if is_transaction_script && session.connection.is_in_transaction().await == Some(true) {
+            return Err(SqlError::from(OPEN_TRANSACTION_REFUSAL.to_string()));
+        }
         *self.lock_cancel_target() = session.cancel_target.clone();
         let outcome = session.connection.run(work, max_rows).await;
         *self.lock_cancel_target() = None;
@@ -185,9 +211,20 @@ impl SessionStore {
                         "{error} (the connection was lost; the next run reconnects)"
                     )));
                 }
+                let position = postgres::error_position(&error);
+                if !is_transaction_script {
+                    return Err(SqlError {
+                        message: error.to_string(),
+                        position,
+                    });
+                }
+                if !session.connection.roll_back().await {
+                    // Dropping the connection makes the engine roll back.
+                    sessions.remove(&key);
+                }
                 Err(SqlError {
-                    message: error.to_string(),
-                    position: postgres::error_position(&error),
+                    message: format!("{error}\n{ROLLED_BACK_NOTICE}"),
+                    position,
                 })
             }
         }
@@ -225,7 +262,7 @@ impl SessionStore {
     }
 
     /// Whether the session on this database is inside a transaction: false
-    /// without a session, None when the engine cannot tell (MySQL, unlike MariaDB).
+    /// without a session, None when the session could not answer.
     pub async fn is_in_transaction(&self, config: &ConnectionConfig) -> Option<bool> {
         match self.sessions.lock().await.get_mut(&session_key(config)) {
             Some(session) => session.connection.is_in_transaction().await,
@@ -476,9 +513,9 @@ mod tests {
             .await;
     }
 
-    /// Needs `GRAFT_TEST_MYSQL` pointing at MariaDB (MySQL cannot tell).
+    /// Needs `GRAFT_TEST_MYSQL` (see `test_support.rs`).
     #[tokio::test]
-    async fn reports_an_open_mariadb_transaction() {
+    async fn reports_an_open_mysql_transaction() {
         let Some((server, password)) =
             super::super::test_support::server_from_env("GRAFT_TEST_MYSQL")
         else {
@@ -490,6 +527,89 @@ mod tests {
             "START TRANSACTION",
         )
         .await;
+    }
+
+    /// A script that fails halfway leaves nothing behind, even after a later
+    /// COMMIT, and never touches a transaction the user had already opened.
+    async fn applies_a_transaction_script_entirely_or_not_at_all(
+        config: ConnectionConfig,
+        password: Option<String>,
+    ) {
+        let sessions = SessionStore::default();
+        let run = |work| sessions.run(&config, || Ok(password.clone()), work, 10);
+        let count_rows = || async {
+            run(SqlToRun::Script("SELECT count(*) FROM graft_atomic"))
+                .await
+                .unwrap()
+                .rows[0][0]
+                .clone()
+        };
+        run(SqlToRun::Script(
+            "DROP TABLE IF EXISTS graft_atomic; \
+             CREATE TABLE graft_atomic (id INTEGER PRIMARY KEY); \
+             INSERT INTO graft_atomic VALUES (1)",
+        ))
+        .await
+        .unwrap();
+
+        let failing_script = "BEGIN; INSERT INTO graft_atomic VALUES (2); \
+             INSERT INTO graft_atomic VALUES (1); INSERT INTO graft_atomic VALUES (3); COMMIT;";
+        let error = run(SqlToRun::Transaction(failing_script))
+            .await
+            .unwrap_err();
+        assert!(error.message.ends_with(ROLLED_BACK_NOTICE), "{error:?}");
+        assert_eq!(sessions.is_in_transaction(&config).await, Some(false));
+        // SQLite refuses a COMMIT without a transaction; the servers ignore it.
+        let _ = run(SqlToRun::Script("COMMIT")).await;
+        assert_eq!(count_rows().await, serde_json::Value::from(1));
+
+        run(SqlToRun::Script("BEGIN")).await.unwrap();
+        run(SqlToRun::Script("INSERT INTO graft_atomic VALUES (10)"))
+            .await
+            .unwrap();
+        let script = "BEGIN; INSERT INTO graft_atomic VALUES (2); COMMIT;";
+        let refusal = run(SqlToRun::Transaction(script)).await.unwrap_err();
+        assert_eq!(refusal.message, OPEN_TRANSACTION_REFUSAL);
+        assert_eq!(sessions.is_in_transaction(&config).await, Some(true));
+        run(SqlToRun::Script("ROLLBACK")).await.unwrap();
+        assert_eq!(count_rows().await, serde_json::Value::from(1));
+
+        run(SqlToRun::Transaction(script)).await.unwrap();
+        assert_eq!(count_rows().await, serde_json::Value::from(2));
+        run(SqlToRun::Script("DROP TABLE graft_atomic"))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn applies_a_sqlite_transaction_script_entirely_or_not_at_all() {
+        let (dir, config) = temporary_database("atomic");
+        applies_a_transaction_script_entirely_or_not_at_all(config, None).await;
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Needs `GRAFT_TEST_POSTGRES` (see `test_support.rs`).
+    #[tokio::test]
+    async fn applies_a_postgres_transaction_script_entirely_or_not_at_all() {
+        let Some((server, password)) =
+            super::super::test_support::server_from_env("GRAFT_TEST_POSTGRES")
+        else {
+            return;
+        };
+        let config = ConnectionConfig::Postgres(server);
+        applies_a_transaction_script_entirely_or_not_at_all(config, Some(password)).await;
+    }
+
+    /// Needs `GRAFT_TEST_MYSQL` (see `test_support.rs`).
+    #[tokio::test]
+    async fn applies_a_mysql_transaction_script_entirely_or_not_at_all() {
+        let Some((server, password)) =
+            super::super::test_support::server_from_env("GRAFT_TEST_MYSQL")
+        else {
+            return;
+        };
+        let config = ConnectionConfig::Mysql(server);
+        applies_a_transaction_script_entirely_or_not_at_all(config, Some(password)).await;
     }
 
     /// Start a long statement, cancel it from the side, and check it stopped
