@@ -314,7 +314,10 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
        chaque instruction a touché **une ligne et une seule**. Une ligne
        supprimée entre-temps par quelqu'un d'autre annule tout, et l'erreur
        montre l'instruction en cause. Même chose pour une clé `real` / `float`
-       que le résultat arrondit (`0.1`) : la base ne la retrouve pas. Ce
+       que le résultat arrondit (`0.1`) : la base ne la retrouve pas. Autres
+       causes possibles : une autre suppression du même bloc a déjà emporté la
+       ligne (`ON DELETE CASCADE`, par exemple un parent et son enfant dans la
+       même table : ne supprime que le parent), ou un trigger l'a ignorée. Ce
        contrôle ne vaut plus si tu modifies le SQL du bloc à la main.
      - **Appliqué une seule fois** : le bloc affiche *Applied* et garde son SQL,
        aussi après réouverture du projet. *Run all*, les chaînes et les zones

@@ -275,8 +275,9 @@ fn row_count_message(statement: &str, changed_rows: u64) -> String {
     let statement = shortened_statement(statement);
     if changed_rows == 0 {
         return format!(
-            "No row was changed by: {statement}\nThe row was deleted or its key changed since the \
-             table was read, or its key is a rounded number that can't be matched exactly."
+            "No row was changed by: {statement}\nThe row may have been deleted, or its key changed, since \
+             the table was read. Or another change here already deleted it (ON DELETE CASCADE), a \
+             trigger skipped it, or its key is a rounded number that can't be matched exactly."
         );
     }
     format!("{changed_rows} rows instead of one were changed by: {statement}")
