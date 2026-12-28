@@ -15,7 +15,9 @@
 //! A script that opens and commits its own transaction
 //! ([`SqlToRun::Transaction`]) is all or nothing: when a statement fails, the
 //! session does not stay inside the half-done transaction, where a later
-//! commit would keep the statements that had passed.
+//! commit would keep the statements that had passed. The changes made in a
+//! result's rows ([`SqlToRun::RowChanges`]) are too, and a statement that does
+//! not change exactly one row counts as a failure.
 
 use sqlx::mysql::MySqlConnection;
 use sqlx::postgres::PgConnection;
@@ -23,10 +25,12 @@ use sqlx::sqlite::SqliteConnection;
 use sqlx::Connection;
 use std::collections::HashMap;
 use std::sync::{Mutex as SyncMutex, MutexGuard};
+use std::time::Instant;
 use tokio::sync::Mutex;
 
 use super::{
-    mysql, postgres, sqlite, ConnectionConfig, QueryResult, ServerConnection, SqlError, SqlToRun,
+    mysql, postgres, sqlite, ConnectionConfig, ParameterizedStatement, QueryResult,
+    ServerConnection, SqlError, SqlToRun,
 };
 
 enum EngineConnection {
@@ -79,27 +83,80 @@ impl EngineConnection {
         &mut self,
         work: SqlToRun<'_>,
         max_rows: usize,
+    ) -> Result<QueryResult, RunFailure> {
+        match work {
+            SqlToRun::Script(sql) | SqlToRun::Transaction(sql) => {
+                Ok(self.run_script(sql, max_rows).await?)
+            }
+            SqlToRun::RowChanges(statements) => self.apply_row_changes(statements).await,
+            SqlToRun::Parameterized(statement) => {
+                Ok(self.run_parameterized(statement, max_rows).await?)
+            }
+        }
+    }
+
+    async fn run_script(&mut self, sql: &str, max_rows: usize) -> Result<QueryResult, sqlx::Error> {
+        match self {
+            Self::Sqlite(connection) => sqlite::run_on(connection, sql, max_rows).await,
+            Self::Postgres(connection) => postgres::run_on(connection, sql, max_rows).await,
+            Self::Mysql(connection) => mysql::run_on(connection, sql, max_rows).await,
+        }
+    }
+
+    async fn run_parameterized(
+        &mut self,
+        statement: &ParameterizedStatement,
+        max_rows: usize,
     ) -> Result<QueryResult, sqlx::Error> {
-        match (self, work) {
-            (Self::Sqlite(connection), SqlToRun::Script(sql) | SqlToRun::Transaction(sql)) => {
-                sqlite::run_on(connection, sql, max_rows).await
-            }
-            (Self::Postgres(connection), SqlToRun::Script(sql) | SqlToRun::Transaction(sql)) => {
-                postgres::run_on(connection, sql, max_rows).await
-            }
-            (Self::Mysql(connection), SqlToRun::Script(sql) | SqlToRun::Transaction(sql)) => {
-                mysql::run_on(connection, sql, max_rows).await
-            }
-            (Self::Sqlite(connection), SqlToRun::Parameterized(statement)) => {
+        match self {
+            Self::Sqlite(connection) => {
                 sqlite::run_parameterized_on(connection, statement, max_rows).await
             }
-            (Self::Postgres(connection), SqlToRun::Parameterized(statement)) => {
+            Self::Postgres(connection) => {
                 postgres::run_parameterized_on(connection, statement, max_rows).await
             }
-            (Self::Mysql(connection), SqlToRun::Parameterized(statement)) => {
+            Self::Mysql(connection) => {
                 mysql::run_parameterized_on(connection, statement, max_rows).await
             }
         }
+    }
+
+    /// Run the statements one by one, to check each of them before `COMMIT`.
+    /// A failure leaves the transaction open: the caller rolls it back.
+    async fn apply_row_changes(
+        &mut self,
+        statements: &[String],
+    ) -> Result<QueryResult, RunFailure> {
+        let started = Instant::now();
+        let mut rows_affected = 0;
+        let mut statement_start = 0;
+        for (index, statement) in statements.iter().enumerate() {
+            let changed_rows = self
+                .run_script(statement, 1)
+                .await
+                .map_err(|error| RunFailure::Sql {
+                    error,
+                    statement_start,
+                })?
+                .rows_affected;
+            let is_begin_or_commit = index == 0 || index == statements.len() - 1;
+            if !is_begin_or_commit {
+                if changed_rows != 1 {
+                    let leading_space = statement.len() - statement.trim_start().len();
+                    return Err(RunFailure::RowCount(SqlError {
+                        message: row_count_message(statement.trim(), changed_rows),
+                        position: Some(statement_start + leading_space),
+                    }));
+                }
+                rows_affected += 1;
+            }
+            statement_start += statement.chars().count();
+        }
+        Ok(QueryResult {
+            rows_affected,
+            elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            ..QueryResult::default()
+        })
     }
 
     async fn is_in_transaction(&mut self) -> Option<bool> {
@@ -115,8 +172,21 @@ impl EngineConnection {
     async fn roll_back(&mut self) -> bool {
         // Refused when the engine already ended the transaction itself: the
         // check below is what tells.
-        let _ = self.run(SqlToRun::Script("ROLLBACK"), 1).await;
+        let _ = self.run_script("ROLLBACK", 1).await;
         self.is_in_transaction().await == Some(false)
+    }
+
+    /// Why a transaction script can't run inside the transaction already open.
+    async fn open_transaction_refusal(&mut self) -> &'static str {
+        let is_autocommit_off = match self {
+            Self::Mysql(connection) => mysql::is_autocommit_off(connection).await,
+            Self::Sqlite(_) | Self::Postgres(_) => false,
+        };
+        if is_autocommit_off {
+            AUTOCOMMIT_OFF_REFUSAL
+        } else {
+            OPEN_TRANSACTION_REFUSAL
+        }
     }
 
     async fn close(self) {
@@ -157,7 +227,77 @@ struct Session {
 /// `COMMIT`, SQLite refuses to nest.
 const OPEN_TRANSACTION_REFUSAL: &str = "A transaction is already open on this database. \
      Commit it or roll it back first, then run this script again. Nothing was run.";
+/// Without autocommit, ending a transaction is not enough: MySQL is at once
+/// inside the next one.
+const AUTOCOMMIT_OFF_REFUSAL: &str = "Autocommit is off on this session, so a transaction is \
+     always open. Commit it or roll it back, run SET autocommit = 1, then run this script again. \
+     Nothing was run.";
 const ROLLED_BACK_NOTICE: &str = "The script's transaction was rolled back.";
+
+/// Why a run stopped.
+enum RunFailure {
+    /// The engine refused a statement, which starts `statement_start`
+    /// characters into the SQL submitted.
+    Sql {
+        error: sqlx::Error,
+        statement_start: usize,
+    },
+    /// A change did not touch exactly its row.
+    RowCount(SqlError),
+}
+
+impl From<sqlx::Error> for RunFailure {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Sql {
+            error,
+            statement_start: 0,
+        }
+    }
+}
+
+impl RunFailure {
+    fn into_sql_error(self) -> SqlError {
+        match self {
+            Self::Sql {
+                error,
+                statement_start,
+            } => SqlError {
+                position: postgres::error_position(&error)
+                    .map(|position| statement_start + position),
+                message: error.to_string(),
+            },
+            Self::RowCount(error) => error,
+        }
+    }
+}
+
+fn row_count_message(statement: &str, changed_rows: u64) -> String {
+    let statement = shortened_statement(statement);
+    if changed_rows == 0 {
+        return format!(
+            "No row was changed by: {statement}\nThe row was deleted or its key changed since the \
+             table was read, or its key is a rounded number that can't be matched exactly."
+        );
+    }
+    format!("{changed_rows} rows instead of one were changed by: {statement}")
+}
+
+/// Characters of a statement kept on each side of the cut: the table, and the
+/// condition that tells which row.
+const STATEMENT_EXCERPT_LENGTH: usize = 150;
+
+fn shortened_statement(statement: &str) -> String {
+    let length = statement.chars().count();
+    if length <= 2 * STATEMENT_EXCERPT_LENGTH {
+        return statement.to_owned();
+    }
+    let start: String = statement.chars().take(STATEMENT_EXCERPT_LENGTH).collect();
+    let end: String = statement
+        .chars()
+        .skip(length - STATEMENT_EXCERPT_LENGTH)
+        .collect();
+    format!("{start} … {end}")
+}
 
 #[derive(Default)]
 pub struct SessionStore {
@@ -194,36 +334,35 @@ impl SessionStore {
             );
         }
         let session = sessions.get_mut(&key).expect("the session was just opened");
-        let is_transaction_script = matches!(work, SqlToRun::Transaction(_));
+        let is_transaction_script =
+            matches!(work, SqlToRun::Transaction(_) | SqlToRun::RowChanges(_));
         // A session that cannot answer (None) is broken: running tells why.
         if is_transaction_script && session.connection.is_in_transaction().await == Some(true) {
-            return Err(SqlError::from(OPEN_TRANSACTION_REFUSAL.to_string()));
+            let refusal = session.connection.open_transaction_refusal().await;
+            return Err(SqlError::from(refusal.to_string()));
         }
         *self.lock_cancel_target() = session.cancel_target.clone();
         let outcome = session.connection.run(work, max_rows).await;
         *self.lock_cancel_target() = None;
         match outcome {
             Ok(result) => Ok(result),
-            Err(error) => {
-                if is_connection_lost(&error) {
-                    sessions.remove(&key);
-                    return Err(SqlError::from(format!(
-                        "{error} (the connection was lost; the next run reconnects)"
-                    )));
-                }
-                let position = postgres::error_position(&error);
+            Err(RunFailure::Sql { error, .. }) if is_connection_lost(&error) => {
+                sessions.remove(&key);
+                Err(SqlError::from(format!(
+                    "{error} (the connection was lost; the next run reconnects)"
+                )))
+            }
+            Err(failure) => {
+                let SqlError { message, position } = failure.into_sql_error();
                 if !is_transaction_script {
-                    return Err(SqlError {
-                        message: error.to_string(),
-                        position,
-                    });
+                    return Err(SqlError { message, position });
                 }
                 if !session.connection.roll_back().await {
                     // Dropping the connection makes the engine roll back.
                     sessions.remove(&key);
                 }
                 Err(SqlError {
-                    message: format!("{error}\n{ROLLED_BACK_NOTICE}"),
+                    message: format!("{message}\n{ROLLED_BACK_NOTICE}"),
                     position,
                 })
             }
@@ -610,6 +749,129 @@ mod tests {
         };
         let config = ConnectionConfig::Mysql(server);
         applies_a_transaction_script_entirely_or_not_at_all(config, Some(password)).await;
+    }
+
+    /// Every statement must change its own row and no other, or nothing is kept.
+    async fn applies_row_changes_only_when_each_changes_one_row(
+        config: ConnectionConfig,
+        password: Option<String>,
+    ) {
+        let sessions = SessionStore::default();
+        let setup = SqlToRun::Script(
+            "DROP TABLE IF EXISTS graft_row_changes; \
+             CREATE TABLE graft_row_changes (id INTEGER PRIMARY KEY, name VARCHAR(20)); \
+             INSERT INTO graft_row_changes VALUES (1, 'a'), (2, 'a'), (3, 'c')",
+        );
+        sessions
+            .run(&config, || Ok(password.clone()), setup, 10)
+            .await
+            .unwrap();
+        let apply = |changes: &[&str]| {
+            let mut statements = vec!["-- é\nBEGIN;".to_owned()];
+            statements.extend(changes.iter().map(|change| format!("\n{change};")));
+            statements.push("\nCOMMIT;".to_owned());
+            statements
+        };
+        let missing = "UPDATE graft_row_changes SET name = 'x' WHERE id = 9";
+        let several = "DELETE FROM graft_row_changes WHERE name = 'a'";
+        let attempts = [missing, several].map(|wrong| {
+            let valid = "UPDATE graft_row_changes SET name = 'z' WHERE id = 3";
+            (wrong, apply(&[valid, wrong]))
+        });
+        // Writing the value already there still finds the row.
+        let valid_changes = apply(&[
+            "UPDATE graft_row_changes SET name = 'a' WHERE id = 1",
+            "DELETE FROM graft_row_changes WHERE id = 3",
+            "INSERT INTO graft_row_changes VALUES (4, 'd')",
+        ]);
+        let run = |work| sessions.run(&config, || Ok(password.clone()), work, 10);
+        let names = || async {
+            let read = SqlToRun::Script("SELECT name FROM graft_row_changes ORDER BY id");
+            serde_json::to_string(&run(read).await.unwrap().rows).unwrap()
+        };
+
+        for (wrong, statements) in &attempts {
+            let error = run(SqlToRun::RowChanges(statements)).await.unwrap_err();
+            assert!(error.message.contains(wrong), "{error:?}");
+            assert!(error.message.ends_with(ROLLED_BACK_NOTICE), "{error:?}");
+            let sql: Vec<char> = statements.concat().chars().collect();
+            let located: String = sql[error.position.unwrap()..].iter().collect();
+            assert!(located.starts_with(wrong), "{located}");
+            assert_eq!(sessions.is_in_transaction(&config).await, Some(false));
+            assert_eq!(names().await, r#"[["a"],["a"],["c"]]"#);
+        }
+
+        let applied = run(SqlToRun::RowChanges(&valid_changes)).await.unwrap();
+        assert_eq!(applied.rows_affected, 3);
+        assert_eq!(names().await, r#"[["a"],["a"],["d"]]"#);
+        run(SqlToRun::Script("DROP TABLE graft_row_changes"))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn applies_sqlite_row_changes_only_when_each_changes_one_row() {
+        let (dir, config) = temporary_database("row-changes");
+        applies_row_changes_only_when_each_changes_one_row(config, None).await;
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Needs `GRAFT_TEST_POSTGRES` (see `test_support.rs`).
+    #[tokio::test]
+    async fn applies_postgres_row_changes_only_when_each_changes_one_row() {
+        let Some((server, password)) =
+            super::super::test_support::server_from_env("GRAFT_TEST_POSTGRES")
+        else {
+            return;
+        };
+        let config = ConnectionConfig::Postgres(server);
+        applies_row_changes_only_when_each_changes_one_row(config, Some(password)).await;
+    }
+
+    /// Needs `GRAFT_TEST_MYSQL` (see `test_support.rs`).
+    #[tokio::test]
+    async fn applies_mysql_row_changes_only_when_each_changes_one_row() {
+        let Some((server, password)) =
+            super::super::test_support::server_from_env("GRAFT_TEST_MYSQL")
+        else {
+            return;
+        };
+        let config = ConnectionConfig::Mysql(server);
+        applies_row_changes_only_when_each_changes_one_row(config, Some(password)).await;
+    }
+
+    /// Needs `GRAFT_TEST_MYSQL` (see `test_support.rs`).
+    #[tokio::test]
+    async fn says_how_to_leave_a_mysql_session_without_autocommit() {
+        let Some((server, password)) =
+            super::super::test_support::server_from_env("GRAFT_TEST_MYSQL")
+        else {
+            return;
+        };
+        let config = ConnectionConfig::Mysql(server);
+        let sessions = SessionStore::default();
+        let run = |work| sessions.run(&config, || Ok(Some(password.clone())), work, 10);
+        run(SqlToRun::Script("SET autocommit = 0; BEGIN"))
+            .await
+            .unwrap();
+        let script = SqlToRun::Transaction("BEGIN; SELECT 1; COMMIT;");
+        let refusal = run(script).await.unwrap_err();
+        assert_eq!(refusal.message, AUTOCOMMIT_OFF_REFUSAL);
+        run(SqlToRun::Script("ROLLBACK; SET autocommit = 1"))
+            .await
+            .unwrap();
+        let script = SqlToRun::Transaction("BEGIN; SELECT 1; COMMIT;");
+        assert!(run(script).await.is_ok(), "the advice works");
+    }
+
+    #[test]
+    fn keeps_both_ends_of_a_long_statement() {
+        let statement = format!("UPDATE t SET a = '{}' WHERE id = 2;", "é".repeat(1000));
+        let shortened = shortened_statement(&statement);
+        assert!(shortened.starts_with("UPDATE t SET a = "));
+        assert!(shortened.ends_with("WHERE id = 2;"));
+        assert!(shortened.chars().count() < 320);
+        assert_eq!(shortened_statement("DELETE FROM t"), "DELETE FROM t");
     }
 
     /// Start a long statement, cancel it from the side, and check it stopped

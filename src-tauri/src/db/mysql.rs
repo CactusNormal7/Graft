@@ -259,6 +259,17 @@ pub(super) async fn is_in_transaction(connection: &mut MySqlConnection) -> Optio
     }
 }
 
+/// Whether `connection` turned `autocommit` off: the server then opens a
+/// transaction again as soon as one ends.
+pub(super) async fn is_autocommit_off(connection: &mut MySqlConnection) -> bool {
+    match connection.fetch_one("SELECT @@autocommit = 0").await {
+        Ok(row) => row
+            .try_get_unchecked::<i64, _>(0)
+            .is_ok_and(|is_off| is_off != 0),
+        Err(_) => false,
+    }
+}
+
 /// MySQL error number for a savepoint that does not exist.
 const ER_SP_DOES_NOT_EXIST: u16 = 1305;
 

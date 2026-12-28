@@ -360,6 +360,27 @@ pub async fn execute_sql(
         .await
 }
 
+/// Apply the changes made in a result's rows, entirely or not at all (see
+/// [`SqlToRun::RowChanges`]). The statements put end to end are the block's
+/// SQL: an error is located in it.
+#[tauri::command]
+pub async fn apply_row_changes(
+    sessions: State<'_, SessionStore>,
+    connection: ConnectionConfig,
+    statements: Vec<String>,
+) -> Result<QueryResult, SqlError> {
+    let resolve_password = || match &connection {
+        ConnectionConfig::Sqlite { .. } => Ok(None),
+        ConnectionConfig::Postgres(server) | ConnectionConfig::Mysql(server) => {
+            server.resolve_password(None)
+        }
+    };
+    let work = SqlToRun::RowChanges(&statements);
+    sessions
+        .run(&connection, resolve_password, work, DEFAULT_MAX_ROWS)
+        .await
+}
+
 /// One statement whose `:name` parameters the frontend cut out: the SQL reads
 /// `fragments[0]`, parameter 1, `fragments[1]`, …, `fragments[n]`. The values
 /// never enter the SQL text: each engine binds them on the session first (see
@@ -419,6 +440,10 @@ pub(crate) enum SqlToRun<'a> {
     /// A script that begins with `BEGIN` and ends with `COMMIT`: refused when
     /// the session is already inside a transaction, rolled back when it fails.
     Transaction(&'a str),
+    /// The changes made in a result's rows: a transaction cut after each `;`,
+    /// from `BEGIN` to `COMMIT`. Every statement between them must change
+    /// exactly one row, or none of them is applied.
+    RowChanges(&'a [String]),
     /// One statement with bound `:name` parameters.
     Parameterized(&'a ParameterizedStatement),
 }

@@ -151,7 +151,8 @@ début de la transaction) ; l'erreur `25P02` d'une transaction avortée compte
 comme « ouverte ». MariaDB : `@@in_transaction`. MySQL n'a pas cette variable :
 Graft y pose un `SAVEPOINT` puis le libère, ce qui n'échoue (erreur 1305) que
 hors transaction ; avec `autocommit = 0`, la réponse est donc toujours
-« ouverte ». SQLite : un `BEGIN` refusé (« within a
+« ouverte », et le refus d'un script-transaction explique comment en sortir
+(`AUTOCOMMIT_OFF_REFUSAL`). SQLite : un `BEGIN` refusé (« within a
 transaction ») signifie ouverte ; accepté, il est aussitôt annulé (`ROLLBACK`
 d'une transaction vide, sans verrou pris). La barre d'état affiche alors
 *Transaction open* avec **Commit** / **Rollback** (`endTransaction`, qui exécute
@@ -165,6 +166,14 @@ la session est déjà dans une transaction (elle appartient à l'utilisateur),
 `ROLLBACK` après un échec, et session fermée si ce `ROLLBACK` ne peut pas être
 confirmé. Sans cela, l'échec laisserait la transaction ouverte avec les
 premières instructions, qu'un `COMMIT` ultérieur validerait.
+
+**Changements de lignes** (`SqlToRun::RowChanges`, commande `apply_row_changes`) :
+même garantie, avec un contrôle en plus. Les instructions arrivent séparées et
+sont exécutées une à une ; entre `BEGIN` et `COMMIT`, chacune doit toucher
+exactement une ligne, sinon `ROLLBACK` et une erreur qui cite l'instruction
+(`RunFailure::RowCount`), située dans le bloc. MySQL compte les lignes
+**trouvées** (`CLIENT_FOUND_ROWS`, posé par sqlx) : réécrire la même valeur
+n'est pas une erreur.
 
 **Annulation** : à l'ouverture, la session note son identifiant sur le serveur
 (`pg_backend_pid()`, `CONNECTION_ID()`) dans un `CancelTarget`. Pendant une
@@ -855,7 +864,8 @@ positions (`findTableReferences` : tables de `FROM`, `JOIN`, `INSERT INTO`,
 |----------|-----------|------|
 | `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>, is_transaction: Option<bool>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; `is_transaction` : tout ou rien (voir « Script-transaction ») ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
 | `execute_parameterized_sql` | `(connection: ConnectionConfig, statement: { fragments: Vec<String>, values: Vec<Option<String>> }, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute **une** instruction aux paramètres `:nom` découpée par le front (`fragments.len() == values.len() + 1`, au moins une valeur) ; les valeurs sont liées, jamais insérées dans le SQL (voir Sécurité) |
-| `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines, enums, sequences }` : tables/vues avec colonnes (type, notnull, pk, `generated`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`) ; **enums** PostgreSQL (`pg_enum`, valeurs dans l'ordre `enumsortorder`, absent si aucun ; ceux d'extensions exclus) ; **sequences** PostgreSQL (`pg_sequence` : type, pas, colonne propriétaire via `pg_depend` pour `serial` / `identity`, absent si aucune ; celles d'extensions exclues). Une vue matérialisée est une `view` avec `materialized: true`. PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
+| `apply_row_changes` | `(connection: ConnectionConfig, statements: Vec<String>) -> Result<QueryResult, SqlError>` | applique les changements d'un bloc de relecture : `BEGIN`, une instruction par ligne, `COMMIT` ; chacune touche exactement une ligne, ou tout est annulé (voir « Changements de lignes »). Mises bout à bout, les instructions sont le SQL du bloc : `position` s'y rapporte |
+| `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines, enums, sequences }` : tables/vues avec colonnes (type, notnull, pk, `generated`, `computed`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`) ; **enums** PostgreSQL (`pg_enum`, valeurs dans l'ordre `enumsortorder`, absent si aucun ; ceux d'extensions exclus) ; **sequences** PostgreSQL (`pg_sequence` : type, pas, colonne propriétaire via `pg_depend` pour `serial` / `identity`, absent si aucune ; celles d'extensions exclues). Une vue matérialisée est une `view` avec `materialized: true`. PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
 | `reset_session` | `(connection: Option<ConnectionConfig>) -> Result<(), String>` | ferme la session de cette base, ou toutes sans argument (transaction en cours annulée) |
 | `transaction_state` | `(connection: ConnectionConfig) -> Result<Option<bool>, String>` | la session de cette base est-elle dans une transaction ? (`None` : la session n'a pas pu répondre) |
 | `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours, quelle que soit sa base (tous moteurs) ; `false` si rien ne s'exécute |
