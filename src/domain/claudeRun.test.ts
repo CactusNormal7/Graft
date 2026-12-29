@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   claudeRunSummary,
   findClaudeRunNews,
   isEditedSinceRun,
   mayHaveChangedStructure,
+  onRunCutShort,
   recordsClaudeRun,
   shownOutcome,
   type ClaudeRun,
@@ -50,6 +51,25 @@ describe("Claude's records", () => {
     expect(shownOutcome(run("applied"), 600_000)).toBe("applied");
   });
 
+  it("turn unknown by themselves, unless no longer watched", () => {
+    vi.useFakeTimers();
+    try {
+      const shown: ClaudeRunOutcome[] = [];
+      const watch = (watched: ClaudeRun) => onRunCutShort(watched, () => shown.push(shownOutcome(watched)));
+      const stillRunning = run("running", Date.now());
+      const stop = watch(stillRunning);
+      watch(stillRunning);
+      watch(run("applied", Date.now()));
+      vi.advanceTimersByTime(119_000);
+      expect(shown).toEqual([]);
+      stop();
+      vi.advanceTimersByTime(600_000);
+      expect(shown).toEqual(["unknown"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sum up what each statement did", () => {
     expect(claudeRunSummary(run("applied"))).toBe("UPDATE (1 row), CREATE TABLE");
   });
@@ -59,6 +79,8 @@ describe("Claude's records", () => {
     expect(mayHaveChangedStructure(run("failed"))).toBe(false);
     const rowsOnly = { ...run("applied"), statements: [{ label: "UPDATE" }, { label: "WITH … DELETE" }] };
     expect(mayHaveChangedStructure(rowsOnly)).toBe(false);
+    expect(mayHaveChangedStructure({ ...rowsOnly, statements: [{ label: "SELECT INTO" }] })).toBe(true);
+    expect(mayHaveChangedStructure({ ...rowsOnly, statements: [{ label: "SELECT" }] })).toBe(false);
   });
 
   it("tell the runs that started and those that finished", () => {
@@ -69,5 +91,3 @@ describe("Claude's records", () => {
     expect(findClaudeRunNews([page("a", run("failed"))], [page("a", run("failed"))]).finished).toEqual([]);
   });
 });
-    expect(mayHaveChangedStructure({ ...rowsOnly, statements: [{ label: "SELECT INTO" }] })).toBe(true);
-    expect(mayHaveChangedStructure({ ...rowsOnly, statements: [{ label: "SELECT" }] })).toBe(false);

@@ -47,6 +47,18 @@ export function shownOutcome(run: ClaudeRun, now: number = Date.now()): ClaudeRu
   return run.outcome === "running" && now - run.startedAt > LONGEST_RUN_MS ? "unknown" : run.outcome;
 }
 
+/** Timers count from the start of the page, not from the clock: a little late
+ *  is sure to be past the limit. */
+const TIMER_MARGIN_MS = 1000;
+
+/** Call back once a run still marked as running is over its limit, when
+ *  `shownOutcome` changes by itself. Answers how to stop waiting. */
+export function onRunCutShort(run: ClaudeRun, callback: () => void): () => void {
+  if (shownOutcome(run) !== "running") return () => {};
+  const timer = setTimeout(callback, run.startedAt + LONGEST_RUN_MS - Date.now() + TIMER_MARGIN_MS);
+  return () => clearTimeout(timer);
+}
+
 export function isEditedSinceRun({ sql, claudeRun }: ClaudeRunHolder): boolean {
   return claudeRun !== undefined && claudeRun.sqlFingerprint !== fingerprintSql(sql);
 }

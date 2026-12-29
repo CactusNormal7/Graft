@@ -1,7 +1,9 @@
+import { useEffect, useReducer } from "react";
 import { Bot } from "lucide-react";
 import {
   claudeRunSummary,
   isEditedSinceRun,
+  onRunCutShort,
   shownOutcome,
   type ClaudeRun,
   type ClaudeRunOutcome,
@@ -19,6 +21,8 @@ const ICON_SIZE = 14;
 
 /** What came of the SQL Claude ran, under the block that records it. */
 export function ClaudeRunStrip({ run, sql }: { run: ClaudeRun; sql: string }) {
+  const [, renderAgain] = useReducer((count: number) => count + 1, 0);
+  useEffect(() => onRunCutShort(run, renderAgain), [run]);
   const outcome = shownOutcome(run);
   const startedAt = new Date(run.startedAt);
   return (
