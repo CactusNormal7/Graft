@@ -43,6 +43,20 @@ describe("mergeExternalBlocks", () => {
     expect(merged?.[0].nodes[1].data).toMatchObject({ sql: "SELECT 20", title: "Renamed", tags: ["x"] });
   });
 
+  it("takes the outcome of Claude's run, even on a block I edited", () => {
+    const traced = (sql: string, outcome: string) => {
+      const node = block("a", sql);
+      return { ...node, data: { ...node.data, claudeRun: { outcome } } } as unknown as NotebookNode;
+    };
+    const merged = mergeExternalBlocks(
+      file([traced("UPDATE t", "running")]),
+      file([traced("UPDATE t", "applied")]),
+      mine([traced("UPDATE t -- mine", "running")]),
+      toNode,
+    );
+    expect(merged?.[0].nodes[0].data).toMatchObject({ sql: "UPDATE t -- mine", claudeRun: { outcome: "applied" } });
+  });
+
   it("gives up on a conflict, a deletion or a change it does not merge", () => {
     const theirEdit = file([block("a", "SELECT 10"), block("b", "SELECT 2")]);
     expect(

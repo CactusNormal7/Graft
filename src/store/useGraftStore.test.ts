@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SqlBlockData } from "../types";
 import type { DbConnection } from "../domain/connections";
+import { fingerprintSql } from "../domain/migrationStatus";
 import { setCell, totalRowEdits } from "../domain/rowEdits";
 import { NO_CHANGES_SQL } from "../domain/rowEditsSql";
 import { col, table } from "../test/schema";
@@ -21,6 +22,9 @@ let failingSql: string | null = null;
 /** What the backend rejects `failingSql` with. */
 let failure: unknown = new Error("boom");
 let sessionResets = 0;
+/** What the backend keeps about Claude: allowed databases by project, and production servers. */
+const claudeGrants = new Map<string, unknown[]>();
+let productionServers: unknown[] = [];
 let isInTransaction: boolean | null = false;
 let introspectedTables: unknown[] = [];
 /** What `/tmp/other.db` answers, for schema comparisons. */
@@ -83,6 +87,28 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
       if (sql === failingSql) throw failure;
       return { columns: [], rows: [], rows_affected: statements.length - 2, elapsed_ms: 1 };
     }
+    case "claude_write_access": {
+      const databases = args!.databases as unknown[];
+      const granted = claudeGrants.get(args!.projectPath as string);
+      const isGranted = (database: unknown) =>
+        granted?.some((candidate) => JSON.stringify(candidate) === JSON.stringify(database)) ?? false;
+      return { isAllowed: granted !== undefined, covered: databases.map(isGranted) };
+    }
+    case "allow_claude_writes":
+      claudeGrants.set(args!.projectPath as string, args!.databases as unknown[]);
+      return null;
+    case "forbid_claude_writes":
+      claudeGrants.delete(args!.projectPath as string);
+      return null;
+    case "cover_database_for_claude":
+      claudeGrants.get(args!.projectPath as string)?.push(args!.database);
+      return claudeGrants.has(args!.projectPath as string);
+    case "sync_production_servers":
+      productionServers = [...productionServers, ...(args!.servers as unknown[])];
+      return productionServers;
+    case "set_production_server":
+      productionServers = args!.isProduction ? [...productionServers, args!.server] : [];
+      return null;
     case "execute_sql": {
       const sql = args!.sql as string;
       executedSql.push(sql);
@@ -141,6 +167,8 @@ beforeEach(async () => {
   appliedRowChanges.length = 0;
   executedStatements.length = 0;
   keychain.clear();
+  claudeGrants.clear();
+  productionServers = [];
   failingSql = null;
   failure = new Error("boom");
   introspectedTables = [];
@@ -2003,5 +2031,114 @@ describe("editing the rows of a result", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("Claude's writes", () => {
+  const SERVER: DbConnection = {
+    engine: "postgres",
+    host: "db",
+    port: 5432,
+    database: "app",
+    user: "me",
+    sslMode: "prefer",
+  };
+  const PROJECT = "/p/a.graft";
+  const TRACE_SQL = "UPDATE t SET a = 1 WHERE id = 1";
+
+  /** graft-mcp adds or completes the record of a run in the project file. */
+  function writeTrace(outcome: "running" | "applied") {
+    const file = JSON.parse(files.get(PROJECT)!);
+    const claudeRun = {
+      outcome,
+      startedAt: Date.now(),
+      database: "Main (x.db)",
+      sqlFingerprint: fingerprintSql(TRACE_SQL),
+      statements: [{ label: "UPDATE", ...(outcome === "applied" ? { rowsAffected: 1 } : {}) }],
+    };
+    const data = { title: "Claude: UPDATE", blockType: "script", sql: TRACE_SQL, claudeRun };
+    const others = file.pages[0].nodes.filter((node: { id: string }) => node.id !== "trace");
+    file.pages[0].nodes = [...others, { id: "trace", type: "sqlBlock", position: { x: 0, y: 0 }, data }];
+    files.set(PROJECT, JSON.stringify(file));
+  }
+  const traceData = () => store.getState().nodes.find((node) => node.id === "trace")?.data as SqlBlockData;
+
+  it("are off until allowed after a warning, then off again", async () => {
+    await store.getState().refreshClaudeAccess();
+    expect(store.getState().claudeWriteAccess.isAllowed).toBe(false);
+    await store.getState().setClaudeWrites(true);
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(claudeGrants.has(PROJECT)).toBe(false);
+
+    confirmDialog.mockResolvedValueOnce(true);
+    await store.getState().setClaudeWrites(true);
+    expect(store.getState().claudeWriteAccess).toEqual({ isAllowed: true, covered: [true] });
+    await store.getState().setClaudeWrites(false);
+    expect(store.getState().claudeWriteAccess.isAllowed).toBe(false);
+  });
+
+  it("include a database the user adds, not one the file came to name", async () => {
+    confirmDialog.mockResolvedValueOnce(true);
+    await store.getState().setClaudeWrites(true);
+    await store.getState().addDatabase("Reporting", SERVER, null);
+    expect(store.getState().claudeWriteAccess.covered).toEqual([true, true]);
+
+    await store.getState().saveProject();
+    writeProject(PROJECT, "a", { dbPath: "/tmp/elsewhere.db" });
+    await store.getState().openProjectByPath(PROJECT);
+    await store.getState().refreshClaudeAccess();
+    expect(store.getState().claudeWriteAccess).toEqual({ isAllowed: true, covered: [false] });
+  });
+
+  it("are told the production marks, which only leave on purpose", async () => {
+    store.setState({ savedConnections: [{ id: "c", connection: SERVER, lastUsedAt: "" }] });
+    await store.getState().setSavedConnectionProduction("c", true);
+    expect(productionServers).toEqual([SERVER]);
+
+    await store.getState().forgetSavedConnection("c");
+    expect(store.getState().savedConnections).toHaveLength(1);
+
+    // The webview lost its list: the mark comes back from the backend.
+    store.setState({ savedConnections: [] });
+    await store.getState().syncProductionMarks();
+    expect(store.getState().savedConnections).toMatchObject([{ connection: SERVER, isProduction: true }]);
+    confirmDialog.mockResolvedValueOnce(true);
+    await store.getState().forgetSavedConnection(store.getState().savedConnections[0].id);
+    expect(productionServers).toEqual([]);
+  });
+
+  it("show on the open canvas, even when the outcome lands during a check", async () => {
+    const mineId = store.getState().addBlock("query");
+    await store.getState().saveProject();
+    store.getState().updateSql(mineId, "SELECT 'unsaved'");
+    writeTrace("running");
+    const firstCheck = store.getState().checkProjectFileOnDisk();
+    const secondCheck = firstCheck.then(() => writeTrace("applied"));
+    await secondCheck;
+    await store.getState().checkProjectFileOnDisk();
+    expect(traceData().claudeRun?.outcome).toBe("applied");
+    expect(store.getState().nodes[0].data.sql).toBe("SELECT 'unsaved'");
+    expect(store.getState().toasts.map((toast) => toast.message)).toContain("Claude changed Main (x.db).");
+
+    await store.getState().saveProject();
+    expect(files.get(PROJECT)).toContain('"outcome": "applied"');
+  });
+
+  it("are left out of Run all, and run again only when asked twice", async () => {
+    store.getState().addBlock("query");
+    await store.getState().saveProject();
+    writeTrace("applied");
+    await store.getState().checkProjectFileOnDisk();
+    await store.getState().runAll();
+    expect(executedSql).not.toContain(TRACE_SQL);
+    expect(executedSql).toHaveLength(1);
+
+    expect(await store.getState().runBlock("trace")).toBe(false);
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(executedSql).not.toContain(TRACE_SQL);
+
+    store.getState().duplicateBlock("trace");
+    const copy = store.getState().nodes[store.getState().nodes.length - 1];
+    expect(copy.data.claudeRun).toBeUndefined();
   });
 });

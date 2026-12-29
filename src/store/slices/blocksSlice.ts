@@ -21,6 +21,7 @@ import { recordApplication } from "../../domain/migrationStatus";
 import type { MigrationSource } from "../../domain/migrationFiles";
 import { migrationRollback } from "../../domain/migrationRollback";
 import { showStatementResult } from "../../domain/resultSets";
+import { recordsClaudeRun } from "../../domain/claudeRun";
 import { holdsRowChanges } from "../../domain/rowChanges";
 import { migrationTargetOfBlock } from "../pendingMigrations";
 import { ENGINE_LABEL } from "../../domain/connections";
@@ -525,6 +526,10 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
         get().notify("info", "Row changes can't be split.", "They are applied together or not at all.");
         return;
       }
+      if (block.data.claudeRun) {
+        get().notify("info", "The record of what Claude ran can't be split.", "Duplicate it first.");
+        return;
+      }
       const split = splitScript(block.data.sql);
       if (!split.isSplittable) {
         get().notify("info", "This block can't be split.", split.reason);
@@ -577,6 +582,10 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
       if (selectedIds.size < 2) return;
       if (selectedBlocks.some((block) => holdsRowChanges(block.data))) {
         get().notify("info", "Row changes can't be merged.", "Their block is launched on its own, once.");
+        return;
+      }
+      if (selectedBlocks.some((block) => recordsClaudeRun(block.data))) {
+        get().notify("info", "The record of what Claude ran can't be merged.", "Duplicate it first.");
         return;
       }
       const databaseIds = new Set(selectedBlocks.map((block) => block.data.databaseId ?? null));
@@ -633,6 +642,7 @@ export const createBlocksSlice: SliceCreator<BlocksSlice> = (set, get) => {
           rowEdits: undefined,
           linkedResultId: null,
           appliedMigration: undefined,
+          claudeRun: undefined,
         },
       };
       addSqlNode(copy);

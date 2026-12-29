@@ -71,6 +71,7 @@ import {
   StatementResultSwitcher,
   StatusPill,
 } from "./blockChrome";
+import { ClaudeRunStrip } from "./ClaudeRunStrip";
 import { useEditableTitle } from "./useEditableTitle";
 import { migrationState } from "../../domain/migrationStatus";
 import { explainAnalyzeRefusal } from "../../domain/explainPlan";
@@ -480,6 +481,8 @@ export function SqlBlockNode({ id, data, selected }: NodeProps<SqlNode>) {
           onRun={() => runFromEditor()}
         />
       )}
+
+      {!isCollapsed && data.claudeRun && <ClaudeRunStrip run={data.claudeRun} sql={data.sql} />}
 
       {!isCollapsed && data.status === "error" && data.error && !isResultSeparate && (
 <BlockError blockId={id} sql={data.sql} error={data.error} errorRange={data.errorRange ?? null} />

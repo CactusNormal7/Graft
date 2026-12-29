@@ -41,6 +41,7 @@ import {
   rememberProjectFileContents,
 } from "../projectFileSync";
 import { mergeExternalBlocks } from "../../domain/externalMerge";
+import { findClaudeRunNews, type FinishedRun } from "../../domain/claudeRun";
 import { describeSchemaChanges, diffSchemas, hasSchemaChanges, summarizeSchemaChanges } from "../../domain/schemaChanges";
 import { compareSchemas } from "../../domain/schemaCompare";
 import {
@@ -229,7 +230,9 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     });
   };
 
-  let isCheckingProjectFile = false;
+  /** The last check of the project file asked for: they run one after the
+   *  other, so a change written during one is seen by the next. */
+  let lastProjectFileCheck: Promise<boolean> = Promise.resolve(false);
 
   /** Put the project read from `contents` on screen, on `preferredPageId`
    *  when it still exists. Throws when the file cannot be read as a project. */
@@ -259,6 +262,18 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     rememberProjectFileContents(contents);
     markProjectSaved(get());
     set({ isDirty: false });
+    void get().refreshClaudeAccess();
+  };
+
+  /** Tell what came of the SQL Claude ran, and show what it changed. */
+  const reportClaudeRuns = (finishedRuns: FinishedRun[]) => {
+    for (const { title, pageName, run } of finishedRuns) {
+      const where = `See "${title}" on page "${pageName}".`;
+      if (run.outcome === "applied") get().notify("success", `Claude changed ${run.database}.`, where);
+      else if (run.outcome === "failed") get().notify("error", `Claude's change to ${run.database} failed.`, where);
+      else get().notify("error", `Claude's change to ${run.database}: outcome unknown.`, where);
+    }
+    if (finishedRuns.some(({ run }) => run.outcome !== "failed")) void get().refreshSchema();
   };
 
   /** Merge the blocks Claude created or edited in the file (graft-mcp) into
@@ -276,7 +291,8 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       return false; // Not JSON any more: the reload question reports it.
     }
     const hadUnsavedChanges = hasUnsavedChanges(get());
-    const merged = mergeExternalBlocks(base, theirs, pagesWithActiveCommitted(get()), (node) =>
+    const pagesBefore = pagesWithActiveCommitted(get());
+    const merged = mergeExternalBlocks(base, theirs, pagesBefore, (node) =>
       deserializeNodes([node])[0],
     );
     if (!merged) return false;
@@ -288,7 +304,36 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     // unsaved, and the next save writes the merged result.
     if (!hadUnsavedChanges) markProjectSaved(get());
     set({ isDirty: hasUnsavedChanges(get()) });
+    const { finished, hasStarted } = findClaudeRunNews(pagesBefore, pages);
+    reportClaudeRuns(finished);
+    // A run that starts is reported once it is over.
+    if (finished.length === 0 && !hasStarted) {
+      get().notify("info", "Blocks changed outside Graft (by Claude) are on the canvas.");
+    }
     return true;
+  };
+
+  /** One check of the project file; see `checkProjectFileOnDisk`. */
+  const checkProjectFileNow = async (): Promise<boolean> => {
+    const { projectPath } = get();
+    if (!projectPath) return false;
+    try {
+      const changedContents = await readOutsideChange(projectPath);
+      if (changedContents === null) return false;
+      if (mergeOutsideBlockChanges(changedContents)) return true;
+      if (unsavedWork(get()).length > 0 && !(await confirmReloadOverUnsavedChanges(get()))) {
+        // Keeping the open version: the next save replaces the outside one, as chosen.
+        rememberProjectFileContents(changedContents);
+        return false;
+      }
+      showProject(projectPath, changedContents, get().activePageId);
+      get().notify("info", `Reloaded "${get().projectName}": the file changed outside Graft.`);
+      void get().refreshSchema();
+      return true;
+    } catch (error) {
+      get().notify("error", "Could not reload the project changed on disk.", String(error));
+      return false;
+    }
   };
 
   return {
@@ -365,32 +410,9 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       void get().refreshSchema();
     },
 
-    checkProjectFileOnDisk: async () => {
-      const { projectPath } = get();
-      if (!projectPath || isCheckingProjectFile) return false;
-      isCheckingProjectFile = true;
-      try {
-        const changedContents = await readOutsideChange(projectPath);
-        if (changedContents === null) return false;
-        if (mergeOutsideBlockChanges(changedContents)) {
-          get().notify("info", "Blocks changed outside Graft (by Claude) are on the canvas.");
-          return true;
-        }
-        if (unsavedWork(get()).length > 0 && !(await confirmReloadOverUnsavedChanges(get()))) {
-          // Keeping the open version: the next save replaces the outside one, as chosen.
-          rememberProjectFileContents(changedContents);
-          return false;
-        }
-        showProject(projectPath, changedContents, get().activePageId);
-        get().notify("info", `Reloaded "${get().projectName}": the file changed outside Graft.`);
-        void get().refreshSchema();
-        return true;
-      } catch (error) {
-        get().notify("error", "Could not reload the project changed on disk.", String(error));
-        return false;
-      } finally {
-        isCheckingProjectFile = false;
-      }
+    checkProjectFileOnDisk: () => {
+      lastProjectFileCheck = lastProjectFileCheck.then(checkProjectFileNow);
+      return lastProjectFileCheck;
     },
 
     openProjectFromDialog: async () => {

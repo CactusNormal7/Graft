@@ -7,8 +7,8 @@
  *  - theirs: the file on disk now;
  *  - mine:   the open project's pages, maybe with unsaved edits.
  *
- * Only what graft-mcp does is merged: new SQL blocks, and a block's SQL,
- * title or type. Anything else that differs (pages, zones, links, favorites,
+ * Only what graft-mcp does is merged: new SQL blocks, a block's SQL, title or
+ * type, and the record of a run by Claude (which only graft-mcp writes). Anything else that differs (pages, zones, links, favorites,
  * connections), a block both sides changed differently, a block they deleted
  * or a block mine deleted and theirs changed → null: the caller falls back to
  * asking the user, as for any outside change.
@@ -78,13 +78,18 @@ function mergePageBlocks<Node extends MergeNode>(
       nodes.push(toNode(their));
       continue;
     }
+    const theirRun = (their.data as Partial<SqlBlockData>).claudeRun;
+    if (!isDeepEqual((baseNode.data as Partial<SqlBlockData>).claudeRun, theirRun)) {
+      if (!mineNode) return null; // the record of a run I deleted
+      nodes[mineIndex] = { ...mineNode, data: { ...(mineNode.data as object), claudeRun: theirRun } };
+    }
     const theirFields = editableFields(their.data);
     if (sameFields(editableFields(baseNode.data), theirFields)) continue;
     if (!mineNode) return null; // they edited a block I deleted
     const mineFields = editableFields(mineNode.data);
     const bothChanged = !sameFields(editableFields(baseNode.data), mineFields);
     if (bothChanged && !sameFields(mineFields, theirFields)) return null;
-    nodes[mineIndex] = { ...mineNode, data: { ...(mineNode.data as object), ...theirFields } };
+    nodes[mineIndex] = { ...mineNode, data: { ...(nodes[mineIndex].data as object), ...theirFields } };
   }
   return nodes;
 }
