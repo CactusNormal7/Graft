@@ -71,7 +71,7 @@ une connexion PostgreSQL à travers lui.
 **Connexions enregistrées** (`src/store/savedConnections.ts`) : toute connexion
 serveur qui a fonctionné (introspection réussie, à la création, à l'ouverture
 ou après un changement de connexion) est mémorisée dans `localStorage`
-(`graft.savedConnections`, max 20, la plus récente en tête). Une entrée par
+(`graft.savedConnections`, max 20 hors serveurs de production, la plus récente en tête). Une entrée par
 cible (moteur, bastion SSH, hôte sans casse, port, base, utilisateur : `isSameServerTarget`) ;
 elle ne porte que le `credentialId`, jamais le mot de passe, et un `name`
 facultatif (`withSavedConnectionName`, conservé quand la connexion resert ; la
@@ -293,6 +293,7 @@ Graft/
 │   ├── App.tsx               # routeur de vue (home / canvas), coquille, raccourcis globaux (⌘S, ⌘K)
 │   ├── types.ts              # types domaine (BlockType, QueryResult, NotebookFile…)
 │   ├── native.ts             # dialogues natifs + confirmation + état « non sauvegardé » (commandes backend)
+│   ├── claudeAccess.ts       # appels au backend : autorisation d'écrire de Claude, serveurs de production
 │   ├── database.ts           # appels au backend base de données : exécution, introspection, test, trousseau
 │   ├── test/schema.ts        # fixtures de schéma partagées par les tests Vitest
 │   ├── lsp/                  # serveur de langage SQL (sql-language-server dans un Web Worker)
@@ -343,6 +344,7 @@ Graft/
 │   │   ├── tableHover.ts     # infobulle au survol d'une table (colonnes, types, clés)
 │   │   ├── textReplace.ts    # chercher / remplacer du texte littéral (casse, mots entiers)
 │   │   ├── queryParameters.ts # paramètres :nom : repérage, liaison des valeurs, plan d'exécution d'un bloc
+│   │   ├── claudeRun.ts      # compte rendu d'une écriture de Claude sur un bloc : lecture, résumé, nouveautés
 │   │   ├── sqlStatements.ts  # découpage d'un script en instructions, détection des écritures (garde production)
 │   │   ├── explainPlan.ts    # instruction EXPLAIN par moteur et plan d'exécution remis en arbre
 │   │   ├── blockTags.ts      # tags des blocs : normalisation, saisie, liste du projet, texte de recherche
@@ -374,6 +376,7 @@ Graft/
 │   │   └── slices/           # un slice par responsabilité
 │   │       ├── projectSlice.ts      # cycle de vie du projet, base de données, schéma, sauvegarde
 │   │       ├── databasesSlice.ts    # bases ajoutées au projet : ajout, renommage, changement de connexion, retrait, base explorée, base d'un bloc
+│   │       ├── claudeAccessSlice.ts # interrupteur « Claude peut écrire » du projet, marques de production partagées avec graft-mcp
 │   │       ├── pagesSlice.ts        # pages (onglets) : ajout, renommage, duplication, suppression
 │   │       ├── blocksSlice.ts       # nœuds : blocs SQL, blocs résultat, zones
 │   │       ├── linksSlice.ts        # liens stockés (flow, result) : tracé, légende, inversion
@@ -397,6 +400,7 @@ Graft/
 │   │   ├── CommandPalette.tsx       # ⌘K : commandes, recherche plein texte dans le SQL de tous les blocs (toutes pages), favoris
 │   │   ├── NewProjectModal.tsx      # création : nom, dossier, base nouvelle/existante, canvas d'exemple
 │   │   ├── ProjectSettingsModal.tsx # renommer, voir/changer la base principale, fermer le projet
+│   │   ├── ClaudeAccessSection.tsx # réglages du projet : interrupteur « Claude peut écrire », état de chaque base
 │   │   ├── ProjectDatabasesSection.tsx # réglages : autres bases du projet (liste, renommer, changer la connexion, explorer, retirer, ajouter)
 │   │   ├── ServerConnectionEditor.tsx # formulaire de connexion serveur partagé (base principale, base ajoutée)
 │   │   ├── DatabaseSwitcher.tsx # sidebar : base montrée par l'explorateur (dès deux bases)
@@ -427,7 +431,7 @@ Graft/
 │       ├── useCanvasEditShortcuts.ts # hors éditeur : ⌘Z / ⇧⌘Z annuler / rétablir, ⌘C / ⌘X / ⌘V copier / couper / coller des nœuds
 │       ├── canvasKeyTarget.ts # une touche vise-t-elle le canvas (pas un champ, un éditeur, une modale) ?
 │       ├── EmptyCanvas.tsx   # aide sur une page vide : nouveaux blocs, départs depuis la base
-│       ├── nodes/            # SqlBlockNode, ResultBlockNode, GroupNode, NoteNode, TableNode, BlockConnectors, RunHistoryModal, BlockTagsModal, BlockParameters, blockChrome, useEditableTitle
+│       ├── nodes/            # SqlBlockNode, ClaudeRunStrip, ResultBlockNode, GroupNode, NoteNode, TableNode, BlockConnectors, RunHistoryModal, BlockTagsModal, BlockParameters, blockChrome, useEditableTitle
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
 │       └── results/          # ResultTable, CellValueModal (visionneuse de valeur), RowRecordModal (ligne en fiche), JsonTreeView, ChartView, PlanView/usePlan, clipboard
 └── src-tauri/                # backend Rust (Tauri)
@@ -439,9 +443,15 @@ Graft/
         ├── bin/graft-mcp.rs  # serveur MCP pour Claude (stdio) : graft_lib::mcp::serve_stdio(projets)
         ├── bridge.rs         # pont en direct app ↔ graft-mcp (127.0.0.1 + jeton, bridge.json)
         ├── known_projects.rs # projets ouverts dans Graft (projects.json), servis par graft-mcp sans argument
+        ├── claude_access.rs  # autorisation d'écrire de Claude par projet et serveurs de production (claude-access.json) + tests
         ├── claude_desktop.rs # « Install in Claude Desktop… » : entrée graft dans claude_desktop_config.json
         ├── mcp/
-        │   ├── mod.rs        # tools MCP (projets, schéma, blocs, requêtes en lecture seule, édition de blocs)
+        │   ├── mod.rs        # tools MCP (projets, schéma, blocs, requêtes en lecture seule, édition de blocs, écriture en base)
+        │   ├── execute_write.rs # déroulé d'une écriture en base : autorisation, analyse, confirmation, trace, exécution + tests
+        │   ├── write_guard.rs # ce qu'une écriture peut contenir : autorisé, à confirmer, refusé + tests
+        │   ├── sql_lexer.rs  # lexer SQL tolérant par dialecte, pour write_guard + tests
+        │   ├── confirmations.rs # jetons de confirmation à usage unique + tests
+        │   ├── write_trace.rs # bloc qui garde la trace d'une écriture (data.claudeRun) + tests
         │   ├── project.rs    # lecture des .graft (toutes versions) côté Rust + tests
         │   ├── blocks.rs     # create_block / update_block sur le JSON du .graft
         │   ├── prompts.rs    # prompts MCP (migration, plan, documentation)
@@ -452,6 +462,7 @@ Graft/
         ├── db/
         │   ├── mod.rs        # ConnectionConfig, commandes execute_sql / execute_parameterized_sql / introspect_schema / test_connection, run_read_only (MCP) + tests
         │   ├── session.rs    # session partagée par les blocs (SET, transactions, tables temporaires) + tests
+        │   ├── write_batch.rs # lot d'écritures de Claude : tout ou rien, délai, issue inconnue + tests d'intégration
         │   ├── ssh_tunnel.rs # tunnels SSH par le client OpenSSH du système (ssh -N -L), un par bastion et serveur
         │   ├── test_support.rs # lecture des serveurs de test (GRAFT_TEST_POSTGRES / GRAFT_TEST_MYSQL)
         │   ├── results.rs    # agrégation des résultats d'un script, conversion texte → JSON + tests
@@ -684,7 +695,8 @@ oui.
   changements de SQL / titre / type d'un bloc que l'utilisateur n'a pas touché ;
   toute autre différence (suppression, conflit, autre champ) rend `null` et on
   retombe sur la question *Reload*. Les modifications non sauvegardées du
-  canvas sont gardées.
+  canvas sont gardées. Le compte rendu d'une écriture de Claude (`claudeRun`)
+  se fusionne à part : la version du disque gagne toujours.
 
 ### Projets récents
 Liste persistée dans **`localStorage`** (`graft.recentProjects`, max 12) :
@@ -1753,8 +1765,9 @@ travailler *dans* un projet Graft — lire le schéma, lire/écrire des blocs,
 exécuter des requêtes, proposer des migrations — depuis Claude Desktop, Claude
 Code ou claude.ai. Le véhicule standard est le **Model Context Protocol (MCP)**.
 
-**Fait : `graft-mcp`, serveur MCP local. Les bases sont seulement lues ; Claude
-peut écrire des blocs, jamais les exécuter.**
+**Fait : `graft-mcp`, serveur MCP local. Claude lit les bases et écrit des
+blocs ; il ne modifie une base que si l'utilisateur l'a autorisé pour ce projet
+(voir *Écriture en base*).**
 - Binaire `src-tauri/src/bin/graft-mcp.rs` dans le même crate que l'app
   (`default-run = "graft"` garde l'app comme binaire par défaut), logique dans
   `src-tauri/src/mcp/` : `project.rs` lit les `.graft` (toutes versions : `dbPath`
@@ -1786,7 +1799,7 @@ peut écrire des blocs, jamais les exécuter.**
   en gardant le reste du fichier, avec une copie `.json.bak` de l'ancien ; un
   fichier qui n'est pas un objet JSON est refusé, pas écrasé.
 - **Tools** : `list_projects` (bases avec moteur et emplacement, jamais de mot
-  de passe), `get_schema(project, database?)` (même introspection que l'app),
+  de passe, et `claude_can_write`), `get_schema(project, database?)` (même introspection que l'app),
   `list_blocks(project, page?)`, `read_block(project, block_id)`,
   `run_query(project, sql, database?)` (200 lignes au plus),
   `run_block(project, block_id)` (sur la base du bloc, favoris développés ; un
@@ -1796,7 +1809,8 @@ peut écrire des blocs, jamais les exécuter.**
   avertissements, rien n'est inséré), `create_block(project, sql, title?,
   block_type?, page?, database?)` (posé sous le nœud le plus bas de la page)
   et `update_block(project, block_id, sql?, title?, block_type?)` (un nouveau
-  SQL efface le dernier résultat). Une base se désigne par son nom (`Main` par
+  SQL efface le dernier résultat), `execute_write(project, sql, database?,
+  page?, confirmation_token?)` (seul à modifier une base). Une base se désigne par son nom (`Main` par
   défaut). Un fichier d'avant la v4 (sans pages) n'est pas modifié : l'app le
   réécrit au format courant à sa prochaine sauvegarde.
 - **Prompts** : `write_migration(project, goal, database?)` (schéma résumé
@@ -1867,11 +1881,66 @@ par l'app Tauri) auquel le serveur MCP parle quand l'app est ouverte, pour que
 les blocs créés par Claude apparaissent **en direct** sur le canvas (fait :
 voir *Pont en direct* ci-dessus).
 
+**Écriture en base (`execute_write`).** Seul tool qui modifie une base
+(annotations MCP : `readOnlyHint: false`, `destructiveHint: true`). Les tools de
+lecture gardent `db::run_read_only`, interrupteur allumé ou non. Un appel passe
+dans l'ordre par (`mcp/execute_write.rs`) :
+1. **Autorisation** (`claude_access.rs`), relue à chaque appel dans
+   `<données utilisateur>/Graft/claude-access.json` :
+   `{ productionServers, projects: { <chemin canonique>: { databases } } }`.
+   Refus si le fichier manque, est illisible, si l'app n'y a jamais écrit les
+   marques de production, si le projet ou la base visée n'y est pas. La clé est
+   le chemin canonique et les bases sont figées à l'activation : une copie, un
+   *Save as* ou un `.graft` modifié qui pointe ailleurs ne sont pas couverts.
+   Une base ajoutée dans l'app est incluse (`cover_database_for_claude`) ;
+   créer un projet à un chemin oublie l'autorisation qu'il portait
+   (`forget_project`). Vaut aussi pour les projets donnés en argument. Aucun
+   tool ne touche ce fichier.
+   **Production** : les marques vivent dans `localStorage`
+   (`graft.savedConnections`), illisible par `graft-mcp` ; l'app en envoie
+   l'union au démarrage, avant d'activer l'interrupteur et à chaque changement
+   (`sync_production_servers`, `set_production_server`), et reprend celles que
+   le webview aurait perdues. Une entrée marquée n'est jamais évincée des 20.
+2. **Analyse du SQL** (`write_guard.rs`, sur `sql_lexer.rs`, un lexer tolérant
+   par dialecte) : liste d'instructions autorisées ; le reste est refusé, et ce
+   qui est risqué ou douteux demande confirmation. MySQL / MariaDB : un
+   changement de structure doit être seul (validation implicite).
+3. **Ce que seule la base sait** (`WriteConnection::surroundings`) : autres
+   bases MySQL nommées ou tables sans rollback (MyISAM, Aria) → refus ;
+   fonctions définies dans la base → confirmation.
+4. **Confirmation** (`confirmations.rs`) : le refus donne un jeton aléatoire,
+   gardé en mémoire, lié au projet, à la base et au SQL exact, valable 15 min et
+   une fois. Le serveur ne peut pas vérifier que l'utilisateur a dit oui.
+5. **Trace d'abord** (`write_trace.rs`) : un bloc `script` avec
+   `data.claudeRun` (`outcome` : `running` puis `applied` / `failed` /
+   `unknown`, `startedAt`, `database`, `sqlFingerprint`, `statements` avec
+   `rowsAffected`, `elapsedMs`, `error`) est enregistré avant l'exécution. S'il
+   ne peut pas l'être, rien n'est exécuté. Un bloc resté `running` signale une
+   écriture dont l'issue est inconnue. Les refus (étapes 1 à 4) n'en laissent
+   pas ; un serveur injoignable, si. Les lignes d'un `RETURNING` vont à Claude,
+   pas dans le projet.
+6. **Exécution** (`db/write_batch.rs`) : connexion neuve, une transaction,
+   instructions une à une, `ROLLBACK` au premier échec, 40 s au plus
+   (interruption côté serveur). Connexion perdue pendant le `COMMIT` : la
+   réponse et le bloc disent « issue inconnue ».
+
+Dans l'app : interrupteur `ClaudeAccessSection`, badge dans `StatusBar`,
+`ClaudeRunStrip` sous le bloc. La fusion accepte `claudeRun` à part (la version
+du disque gagne, même sur un bloc modifié), et `checkProjectFileOnDisk` met ses
+vérifications en file pour ne pas manquer l'issue arrivée pendant la première.
+Les traces sont écartées des lancements groupés, ni scindées ni fusionnées, et
+`update_block` les refuse ; une copie perd son `claudeRun`.
+
+Limites : un trigger, une vue ou une condition toujours vraie ne sont pas
+repérés ; plusieurs `graft-mcp` ne se verrouillent pas entre eux ; un programme
+qui peut écrire dans les données utilisateur (un shell donné à Claude) peut
+modifier `claude-access.json`.
+
 **Garde-fous (non négociables pour une audience DBA) :**
 - `run_query` **en lecture seule par défaut** (connexion SQLite ouverte en
   `read_only`, transaction en lecture seule côté Postgres/MySQL) ; écritures
-  (DML/DDL) uniquement via un tool distinct, opt-in par projet, avec
-  confirmation côté client.
+  (DML/DDL) uniquement via un tool distinct, `execute_write`, autorisé projet
+  par projet, jamais sur un serveur de production (voir ci-dessus).
 - Plafond de lignes réutilisé (`max_rows`) pour ne pas saturer le contexte.
 - Accès fichiers limité aux projets connus — même principe que la protection
   du webview (§ Sécurité du webview : `.graft` uniquement, sinon chemins
@@ -1882,7 +1951,7 @@ voir *Pont en direct* ci-dessus).
 **Phasage :** serveur MCP stdio en lecture seule, trois moteurs (fait) →
 surveillance de fichier dans l'app (faite) → édition de blocs (faite) → pont
 live (fait) → binaire livré en sidecar + « Installer dans Claude Desktop »
-(fait) → écritures opt-in → connecteur distant si une brique cloud voit le jour.
+(fait) → écritures opt-in (faites) → connecteur distant si une brique cloud voit le jour.
 
 > Distinct de l'autre direction possible — **Claude dans Graft** (panneau
 > assistant appelant l'API Claude depuis l'app) — qui peut venir en complément

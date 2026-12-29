@@ -107,9 +107,11 @@ et pouvoir rejouer une séquence de travail dans le bon ordre.
   (`graft-mcp`, livré avec l'app, ajouté à Claude Desktop en un clic) laisse
   Claude lire les projets, leur schéma et leurs blocs, exécuter des requêtes en
   lecture seule et **écrire des blocs** que l'utilisateur relit et exécute ;
-  ils apparaissent en direct sur le canvas ouvert. Les écritures en base
-  opt-in puis un **connecteur personnalisé** (MCP distant) pour claude.ai
-  viendront ensuite. Direction, surface
+  ils apparaissent en direct sur le canvas ouvert. Claude ne **modifie une
+  base** que si l'utilisateur l'autorise, projet par projet et sur sa machine ;
+  chaque écriture laisse un bloc sur le canvas (le SQL et son résultat), et un
+  serveur marqué production lui reste interdit sans exception. Un **connecteur
+  personnalisé** (MCP distant) pour claude.ai viendra ensuite. Direction, surface
   et garde-fous dans `docs/technique.md` § Intégration Claude.
 
 ## Trajectoire (roadmap)

@@ -74,7 +74,10 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
     qui peut modifier la base (`INSERT`, `UPDATE`, `DELETE`, `CREATE`,
     `DROP`…) demande confirmation avant de partir ; une chaîne ou *Run all* ne
     demande qu'une fois. Les simples lectures (`SELECT`, `SHOW`, `EXPLAIN`)
-    passent sans question. Si tu modifies
+    passent sans question. **Claude ne modifie jamais un serveur marqué
+    production**, même dans un projet où il a le droit d'écrire ; oublier une
+    connexion marquée retire la marque, donc Graft le demande d'abord. Si tu
+    modifies
     l'hôte, le port, la base ou l'utilisateur, le mot de passe n'est plus
     partagé et tu dois le retaper ;
   - **Canvas d'exemple** : le projet démarre avec trois blocs déjà reliés
@@ -856,7 +859,9 @@ plateforme.
 tes projets Graft** : lire leurs bases, leur schéma et leurs blocs, exécuter des
 requêtes en **lecture seule** (toute écriture est refusée par la base
 elle-même), et **écrire des blocs** que tu relis et exécutes toi-même dans
-Graft. L'app n'a pas besoin d'être ouverte.
+Graft. Il ne modifie une base que si tu l'autorises, projet par projet (voir
+*Laisser Claude modifier les bases* ci-dessous). L'app n'a pas besoin d'être
+ouverte.
 
 Le plus simple : **Help ▸ Install in Claude Desktop…**, puis redémarrer
 Claude Desktop. Claude voit alors les projets que tu as ouverts dans Graft
@@ -903,6 +908,42 @@ Claude peut ensuite :
 Dans Claude, trois prompts sont proposés : écrire une migration, expliquer un
 plan d'exécution, documenter le schéma. Les mots de passe restent dans le
 trousseau.
+
+#### Laisser Claude modifier les bases
+Coupé par défaut. Pour un projet : **réglages du projet ▸ Claude ▸ *Let Claude
+change this project's databases***, puis confirmer l'avertissement. Claude en
+tient compte tout de suite, sans redémarrage, et la barre d'état affiche
+**Claude can write** (un clic ouvre les réglages). Décocher la case l'arrête
+dès l'écriture suivante.
+
+- **Ce que l'autorisation couvre** : ce projet, sur cet ordinateur, et ses bases
+  du moment. Elle n'est pas dans le `.graft` : partager, copier, déplacer ou
+  enregistrer sous un autre nom ne la transmet pas. Une base que tu ajoutes
+  ensuite dans Graft est incluse (un message le dit) ; une base arrivée par le
+  fichier (Git, un collègue) ne l'est pas, tant que tu n'as pas cliqué sur
+  **Include every database**.
+- **Production** : un serveur marqué production reste interdit, sans exception.
+  La marque vaut pour l'hôte, le port, la base et l'utilisateur exacts :
+  `localhost` et `127.0.0.1` sont deux serveurs différents.
+- **Trace** : chaque exécution, réussie ou non, laisse un bloc
+  « Claude: UPDATE… » avec le SQL, le résultat (lignes touchées ou erreur), la
+  base et l'heure. Il s'affiche tout de suite si le projet est ouvert, sinon à
+  la prochaine ouverture. *Run all*, les zones et les chaînes le sautent ; le
+  relancer à la main demande confirmation.
+- **Tout ou rien** : si une instruction échoue, rien n'est appliqué. MySQL et
+  MariaDB valident d'office les changements de structure : Claude doit donc les
+  envoyer un par un.
+- **Confirmation** : un `UPDATE` ou `DELETE` sans `WHERE`, un `DROP`, un
+  `TRUNCATE`, un `ALTER` qui retire quelque chose, une fonction ou un trigger
+  sont d'abord refusés ; Claude doit te montrer le SQL puis le confirmer dans un
+  second appel. C'est Claude qui confirme : Graft ne te pose pas la question.
+- **Toujours refusé** : droits et utilisateurs, `COPY` / `LOAD DATA`, `PRAGMA`,
+  `ATTACH`, `CALL` / `DO`, `BEGIN` / `COMMIT`, et tout ce que Graft ne
+  reconnaît pas. Claude peut alors écrire un bloc, que tu exécutes.
+
+Graft ne peut pas annuler ce que Claude a modifié : garde une sauvegarde.
+Limites : une condition toujours vraie (`WHERE id > 0`) et les effets d'un
+trigger ne sont pas repérés.
 
 ## 5. Construire un binaire distribuable
 
