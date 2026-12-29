@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::State;
 
+use crate::claude_access;
 use crate::known_projects;
 use crate::scope::{Access, FileScope};
 
@@ -250,6 +251,7 @@ pub fn create_project_paths(dir: String, name: String) -> Result<ProjectPaths, S
         ));
     }
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    claude_access::forget_project(&project_path)?;
     Ok(ProjectPaths {
         project_path: project_path.to_string_lossy().into_owned(),
         db_path: db_path.to_string_lossy().into_owned(),

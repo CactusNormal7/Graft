@@ -42,7 +42,7 @@ const DEFAULT_MAX_ROWS: usize = 5_000;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The database a project works on, as described by the frontend.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "engine", rename_all = "lowercase")]
 pub enum ConnectionConfig {
     Sqlite { path: String },
@@ -51,7 +51,7 @@ pub enum ConnectionConfig {
 }
 
 /// How a network connection negotiates TLS.
-#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SslMode {
     Disable,
@@ -63,7 +63,7 @@ pub enum SslMode {
 
 /// Settings shared by the PostgreSQL and MySQL engines. The password is never
 /// part of it: it lives in the OS keychain under `credential_id`.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerConnection {
     pub host: String,
@@ -73,14 +73,40 @@ pub struct ServerConnection {
     #[serde(default)]
     pub ssl_mode: SslMode,
     /// Keychain entry holding the password, if one was saved.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_id: Option<String>,
     /// The bastion to tunnel through when the server is not directly reachable.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh: Option<SshTunnelConfig>,
 }
 
+impl ConnectionConfig {
+    /// Whether both reach the same database, by the app's own rule
+    /// (`isSameTarget` in `src/domain/connections.ts`).
+    pub fn is_same_target(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Sqlite { path }, Self::Sqlite { path: other }) => path == other,
+            (Self::Postgres(server), Self::Postgres(other))
+            | (Self::Mysql(server), Self::Mysql(other)) => server.is_same_target(other),
+            _ => false,
+        }
+    }
+}
+
 impl ServerConnection {
+    /// Same server, database and user, through the same bastion: the password
+    /// and the TLS setting may differ (`isSameServerTarget` in the app).
+    fn is_same_target(&self, other: &Self) -> bool {
+        let is_same_host =
+            |first: &str, second: &str| first.trim().to_lowercase() == second.trim().to_lowercase();
+        let bastion = |server: &Self| server.ssh.as_ref().map_or("", |ssh| &ssh.host).to_owned();
+        is_same_host(&self.host, &other.host)
+            && is_same_host(&bastion(self), &bastion(other))
+            && self.port == other.port
+            && self.database.trim() == other.database.trim()
+            && self.user.trim() == other.user.trim()
+    }
+
     /// Where to open the database connection: the server itself, or the local
     /// end of its SSH tunnel.
     async fn endpoint(&self) -> Result<(String, u16), String> {

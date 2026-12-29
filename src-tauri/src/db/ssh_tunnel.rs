@@ -15,7 +15,7 @@ use std::process::Stdio;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
@@ -32,7 +32,7 @@ const TUNNEL_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const SERVER_ALIVE_INTERVAL_SECONDS: u32 = 30;
 
 /// The bastion host a server is reached through.
-#[derive(Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub struct SshTunnelConfig {
     pub host: String,
