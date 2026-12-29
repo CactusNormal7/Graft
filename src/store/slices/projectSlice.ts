@@ -41,7 +41,7 @@ import {
   rememberProjectFileContents,
 } from "../projectFileSync";
 import { keepClaudeRuns, mergeExternalBlocks } from "../../domain/externalMerge";
-import { findClaudeRunNews, type FinishedRun } from "../../domain/claudeRun";
+import { findClaudeRunNews, mayHaveChangedStructure, type FinishedRun } from "../../domain/claudeRun";
 import { describeSchemaChanges, diffSchemas, hasSchemaChanges, summarizeSchemaChanges } from "../../domain/schemaChanges";
 import { compareSchemas } from "../../domain/schemaCompare";
 import {
@@ -144,6 +144,9 @@ export interface ProjectSlice {
 function flattenSchema(dbSchema: DbSchema): Record<string, string[]> {
   return Object.fromEntries(dbSchema.map((table) => [table.name, table.columns.map((column) => column.name)]));
 }
+
+/** Without a write from Claude for this long, its burst is over. */
+const CLAUDE_PAUSE_MS = 500;
 
 const EMPTY_PROJECT = {
   projectName: null,
@@ -268,6 +271,14 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     void get().refreshClaudeAccess();
   };
 
+  let schemaRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Refresh the schema once Claude pauses, not at each of its writes. */
+  const refreshSchemaAfterClaude = () => {
+    clearTimeout(schemaRefreshTimer);
+    schemaRefreshTimer = setTimeout(() => void get().refreshSchema(), CLAUDE_PAUSE_MS);
+  };
+
   /** Tell what came of the SQL Claude ran, and show what it changed. */
   const reportClaudeRuns = (finishedRuns: FinishedRun[]) => {
     for (const { title, pageName, run } of finishedRuns) {
@@ -276,7 +287,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       else if (run.outcome === "failed") get().notify("error", `Claude's change to ${run.database} failed.`, where);
       else get().notify("error", `Claude's change to ${run.database}: outcome unknown.`, where);
     }
-    if (finishedRuns.some(({ run }) => run.outcome !== "failed")) void get().refreshSchema();
+    if (finishedRuns.some(({ run }) => mayHaveChangedStructure(run))) refreshSchemaAfterClaude();
   };
 
   const showPages = (changedPages: Page[]): Page[] => {

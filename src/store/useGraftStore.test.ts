@@ -2059,14 +2059,14 @@ describe("Claude's writes", () => {
   const TRACE_SQL = "UPDATE t SET a = 1 WHERE id = 1";
 
   /** graft-mcp adds or completes the record of a run in the project file. */
-  function writeTrace(outcome: "running" | "applied") {
+  function writeTrace(outcome: "running" | "applied", label = "UPDATE") {
     const file = JSON.parse(files.get(PROJECT)!);
     const claudeRun = {
       outcome,
       startedAt: Date.now(),
       database: "Main (x.db)",
       sqlFingerprint: fingerprintSql(TRACE_SQL),
-      statements: [{ label: "UPDATE", ...(outcome === "applied" ? { rowsAffected: 1 } : {}) }],
+      statements: [{ label, ...(outcome === "applied" ? { rowsAffected: 1 } : {}) }],
     };
     const data = { title: "Claude: UPDATE", blockType: "script", sql: TRACE_SQL, claudeRun };
     const others = file.pages[0].nodes.filter((node: { id: string }) => node.id !== "trace");
@@ -2174,6 +2174,28 @@ describe("Claude's writes", () => {
     const saved = JSON.parse(files.get(PROJECT)!);
     expect(saved.name).toBe("a");
     expect(saved.pages[0].nodes.map((node: { id: string }) => node.id)).toContain("trace");
+  });
+
+  it("refresh the schema once per burst, and only when they change it", async () => {
+    await store.getState().saveProject();
+    vi.useFakeTimers();
+    const refreshes = () => invoke.mock.calls.filter(([command]) => command === "introspect_schema").length;
+    try {
+      const before = refreshes();
+      const burst = async (label: string) => {
+        for (const outcome of ["running", "applied", "running", "applied"] as const) {
+          writeTrace(outcome, label);
+          await store.getState().checkProjectFileOnDisk();
+        }
+        await vi.advanceTimersByTimeAsync(1000);
+      };
+      await burst("UPDATE");
+      expect(refreshes()).toBe(before);
+      await burst("CREATE TABLE");
+      expect(refreshes()).toBe(before + 1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("show on the open canvas, even when the outcome lands during a check", async () => {

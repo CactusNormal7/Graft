@@ -66,6 +66,13 @@ export function claudeRunSummary(run: ClaudeRun): string {
     .join(", ");
 }
 
+const STRUCTURE_LABEL = /^(CREATE|ALTER|DROP|RENAME)\b/;
+
+/** Whether the run may have changed the database's structure, and not only rows. */
+export function mayHaveChangedStructure(run: ClaudeRun): boolean {
+  return run.outcome !== "failed" && run.statements.some(({ label }) => STRUCTURE_LABEL.test(label));
+}
+
 /** A page, as far as its records are concerned. */
 interface RecordedPage {
   name: string;

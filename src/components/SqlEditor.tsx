@@ -51,6 +51,79 @@ const BASIC_SETUP = {
   closeBrackets: false,
 };
 
+/** One theme for every editor and for good: each `EditorView.theme()` adds its
+ *  rules to the page and never removes them. Built with the extensions, it added
+ *  a copy per editor at every schema refresh, until the page froze. */
+const EDITOR_THEME = EditorView.theme(
+  {
+    "&": {
+      backgroundColor: "var(--editor-bg)",
+      fontSize: "var(--mono-size)",
+      // Fill the (flex) editor wrapper so the editor grows when the block
+      // is resized taller; scroll internally past that.
+      height: "100%",
+    },
+    ".cm-content": {
+      fontFamily: "var(--font-mono)",
+      minHeight: "84px",
+      caretColor: "var(--accent)",
+    },
+    ".cm-scroller": {
+      fontFamily: "var(--font-mono)",
+      overflow: "auto",
+    },
+    ".cm-gutters": {
+      backgroundColor: "var(--editor-bg)",
+      color: "var(--muted-2)",
+      border: "none",
+      borderRight: "1px solid var(--border)",
+    },
+    ".cm-activeLineGutter": {
+      backgroundColor: "var(--panel-2)",
+      color: "var(--text-2)",
+    },
+    ".cm-activeLine": { backgroundColor: "rgba(255,255,255,0.02)" },
+    ".cm-matchingBracket, .cm-nonmatchingBracket": {
+      backgroundColor: "var(--accent-dim)",
+      outline: "1px solid var(--accent)",
+    },
+    ".cm-sql-error": {
+      textDecoration: "underline wavy var(--error)",
+      textDecorationSkipInk: "none",
+      textUnderlineOffset: "3px",
+    },
+    ".cm-sql-error-line": { backgroundColor: "var(--error-dim)" },
+    ".cm-sql-unknown-name": {
+      textDecoration: "underline wavy var(--warning)",
+      textDecorationSkipInk: "none",
+      textUnderlineOffset: "3px",
+    },
+    ".cm-selectionBackground, ::selection": {
+      backgroundColor: "var(--accent-dim)",
+    },
+    "&.cm-focused": { outline: "none" },
+    ".cm-tooltip": {
+      backgroundColor: "var(--panel)",
+      border: "1px solid var(--border-2)",
+      borderRadius: "6px",
+      boxShadow: "var(--shadow-float)",
+      fontFamily: "var(--font-mono)",
+    },
+    ".table-hover": { padding: "6px 10px", fontSize: "11px", maxWidth: "360px" },
+    ".table-hover__title": { marginBottom: "4px", color: "var(--text)", fontWeight: "600" },
+    ".table-hover__column": { display: "flex", gap: "8px", lineHeight: "1.6" },
+    ".table-hover__key": { width: "16px", color: "var(--accent)", fontSize: "9px", fontWeight: "600" },
+    ".table-hover__name": { color: "var(--text)" },
+    ".table-hover__type, .table-hover__more": { color: "var(--muted)" },
+    ".table-hover__reference": { color: "var(--link-reference)" },
+    ".cm-tooltip-autocomplete ul li[aria-selected]": {
+      backgroundColor: "var(--accent-dim)",
+      color: "var(--accent)",
+    },
+  },
+  { dark: true },
+);
+
 interface SqlEditorProps {
   blockId: string;
   value: string;
@@ -119,8 +192,8 @@ export function SqlEditor({
   onLeave,
   tableJump,
 }: SqlEditorProps) {
-  // Keep callbacks current without rebuilding the editor extensions: that
-  // injects a new style sheet per editor, enough to freeze a page of blocks.
+  // Keep callbacks current without rebuilding the editor extensions, which
+  // reconfigures the whole editor.
   const changeRef = useRef(onChange);
   changeRef.current = onChange;
   const runRef = useRef(onRun);
@@ -258,75 +331,7 @@ export function SqlEditor({
           return true;
         },
       }),
-      EditorView.theme(
-        {
-          "&": {
-            backgroundColor: "var(--editor-bg)",
-            fontSize: "var(--mono-size)",
-            // Fill the (flex) editor wrapper so the editor grows when the block
-            // is resized taller; scroll internally past that.
-            height: "100%",
-          },
-          ".cm-content": {
-            fontFamily: "var(--font-mono)",
-            minHeight: "84px",
-            caretColor: "var(--accent)",
-          },
-          ".cm-scroller": {
-            fontFamily: "var(--font-mono)",
-            overflow: "auto",
-          },
-          ".cm-gutters": {
-            backgroundColor: "var(--editor-bg)",
-            color: "var(--muted-2)",
-            border: "none",
-            borderRight: "1px solid var(--border)",
-          },
-          ".cm-activeLineGutter": {
-            backgroundColor: "var(--panel-2)",
-            color: "var(--text-2)",
-          },
-          ".cm-activeLine": { backgroundColor: "rgba(255,255,255,0.02)" },
-          ".cm-matchingBracket, .cm-nonmatchingBracket": {
-            backgroundColor: "var(--accent-dim)",
-            outline: "1px solid var(--accent)",
-          },
-          ".cm-sql-error": {
-            textDecoration: "underline wavy var(--error)",
-            textDecorationSkipInk: "none",
-            textUnderlineOffset: "3px",
-          },
-          ".cm-sql-error-line": { backgroundColor: "var(--error-dim)" },
-          ".cm-sql-unknown-name": {
-            textDecoration: "underline wavy var(--warning)",
-            textDecorationSkipInk: "none",
-            textUnderlineOffset: "3px",
-          },
-          ".cm-selectionBackground, ::selection": {
-            backgroundColor: "var(--accent-dim)",
-          },
-          "&.cm-focused": { outline: "none" },
-          ".cm-tooltip": {
-            backgroundColor: "var(--panel)",
-            border: "1px solid var(--border-2)",
-            borderRadius: "6px",
-            boxShadow: "var(--shadow-float)",
-            fontFamily: "var(--font-mono)",
-          },
-          ".table-hover": { padding: "6px 10px", fontSize: "11px", maxWidth: "360px" },
-          ".table-hover__title": { marginBottom: "4px", color: "var(--text)", fontWeight: "600" },
-          ".table-hover__column": { display: "flex", gap: "8px", lineHeight: "1.6" },
-          ".table-hover__key": { width: "16px", color: "var(--accent)", fontSize: "9px", fontWeight: "600" },
-          ".table-hover__name": { color: "var(--text)" },
-          ".table-hover__type, .table-hover__more": { color: "var(--muted)" },
-          ".table-hover__reference": { color: "var(--link-reference)" },
-          ".cm-tooltip-autocomplete ul li[aria-selected]": {
-            backgroundColor: "var(--accent-dim)",
-            color: "var(--accent)",
-          },
-        },
-        { dark: true },
-      ),
+      EDITOR_THEME,
     ];
   }, [schema, engine, knownTables, schemaTables, enumTypes, languageClient, blockId]);
 

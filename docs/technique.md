@@ -1968,6 +1968,12 @@ fichiers temporaires ont un nom unique, et un lien symbolique est suivi, jamais
 remplacé. Si l'issue d'une écriture ne peut pas être enregistrée, la réponse
 porte un `WARNING`.
 
+**Rafales.** L'app ne relit le schéma qu'après un changement de structure, une
+fois Claude en pause (500 ms). Le thème de `SqlEditor` est une constante du
+module : chaque appel à `EditorView.theme()` ajoute une feuille de style que
+CodeMirror ne retire jamais, et une par éditeur et par relecture du schéma
+finissait par geler la page.
+
 Limites : un trigger, une vue, un opérateur ou une conversion définis dans la
 base, ou une condition toujours vraie comme `id > 0` ne sont pas repérés ; un
 serveur de production joint par un alias DNS ou une autre adresse IP n'est pas

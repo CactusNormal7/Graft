@@ -3,6 +3,7 @@ import {
   claudeRunSummary,
   findClaudeRunNews,
   isEditedSinceRun,
+  mayHaveChangedStructure,
   recordsClaudeRun,
   shownOutcome,
   type ClaudeRun,
@@ -51,6 +52,13 @@ describe("Claude's records", () => {
 
   it("sum up what each statement did", () => {
     expect(claudeRunSummary(run("applied"))).toBe("UPDATE (1 row), CREATE TABLE");
+  });
+
+  it("tell whether they may have changed the structure", () => {
+    expect(mayHaveChangedStructure(run("applied"))).toBe(true);
+    expect(mayHaveChangedStructure(run("failed"))).toBe(false);
+    const rowsOnly = { ...run("applied"), statements: [{ label: "UPDATE" }, { label: "WITH … DELETE" }] };
+    expect(mayHaveChangedStructure(rowsOnly)).toBe(false);
   });
 
   it("tell the runs that started and those that finished", () => {
