@@ -5,13 +5,44 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use sqlx::{Executor, Row};
+use sqlx::{Executor, MySqlConnection, Row};
 
 use super::session::{CancelTarget, EngineConnection};
-use super::{mysql, postgres, ConnectionConfig, QueryResult};
+use super::{mysql, postgres, sqlite, ConnectionConfig, QueryResult};
 
 /// How long a statement may take to give up once interrupted.
 const INTERRUPTION_GRACE: Duration = Duration::from_secs(5);
+
+/// Only a volatile function may change data, end a session, write a file… The
+/// native ones that only compute are left out, as are the handlers that
+/// `TABLESAMPLE system (1)` names.
+const POSTGRES_ACTING_FUNCTIONS: &str = "SELECT DISTINCT p.proname::text FROM pg_proc p \
+    JOIN pg_type t ON t.oid = p.prorettype \
+    WHERE p.provolatile = 'v' AND t.typname <> 'tsm_handler' \
+    AND NOT (p.pronamespace = 'pg_catalog'::regnamespace AND p.proname IN (\
+        'nextval', 'currval', 'lastval', 'random', 'random_normal', 'gen_random_uuid', \
+        'uuidv4', 'uuidv7', 'clock_timestamp', 'timeofday', 'current_query', \
+        'array_sample', 'array_shuffle'))";
+const POSTGRES_ROW_FUNCTIONS: &str = "SELECT DISTINCT p.proname::text FROM pg_proc p \
+    JOIN pg_type t ON t.oid = p.proargtypes[0] \
+    WHERE p.provolatile = 'v' AND p.pronargs = 1 AND t.typtype IN ('c', 'p')";
+/// What each server knows of the functions loaded from a library; which of the
+/// two tables exists, and may be read, depends on the server and the user.
+const MYSQL_LOADED_FUNCTIONS: [&str; 2] = [
+    "SELECT CAST(name AS CHAR) FROM mysql.func",
+    "SELECT CAST(UDF_NAME AS CHAR) FROM performance_schema.user_defined_functions",
+];
+/// Modes that change what a quote or a backslash means, and those that bring them.
+const MYSQL_LEXICAL_MODES: [&str; 8] = [
+    "NO_BACKSLASH_ESCAPES",
+    "ANSI_QUOTES",
+    "ANSI",
+    "DB2",
+    "MAXDB",
+    "MSSQL",
+    "ORACLE",
+    "POSTGRESQL",
+];
 
 /// A statement of the batch, already checked to be a single one.
 pub struct BatchStatement<'a> {
@@ -26,8 +57,11 @@ pub struct BatchStatement<'a> {
 pub struct WriteSurroundings {
     /// Other databases a statement could name (MySQL).
     pub other_databases: Vec<String>,
-    /// Functions defined in the database, which may change anything.
+    /// Functions that may change anything: those of the database, and in
+    /// PostgreSQL the native ones that are volatile.
     pub routines: Vec<String>,
+    /// Those that take one row, which PostgreSQL also calls as `users.purge`.
+    pub row_routines: Vec<String>,
     /// Tables whose changes can't be rolled back (MySQL: MyISAM, Aria…).
     pub tables_without_rollback: Vec<String>,
 }
@@ -47,8 +81,18 @@ pub enum WriteFailure {
 
 pub struct WriteConnection {
     connection: EngineConnection,
+    /// Sent before each statement: the settings `sql_lexer` reads the SQL
+    /// with, whatever the server, the role or an earlier statement chose.
+    lexical_settings: Option<String>,
     cancel_target: Option<CancelTarget>,
     password: Option<String>,
+}
+
+struct Batch<'a> {
+    statements: &'a [BatchStatement<'a>],
+    lexical_settings: Option<&'a str>,
+    is_in_transaction: bool,
+    max_rows: usize,
 }
 
 /// Where a batch is, shared with the timer that watches it.
@@ -82,10 +126,11 @@ impl WriteConnection {
         password: Option<String>,
     ) -> Result<Self, String> {
         let mut connection = EngineConnection::open(config, password.as_deref()).await?;
-        connection.read_strings_by_the_standard().await?;
+        let lexical_settings = connection.lexical_settings().await?;
         let cancel_target = connection.cancel_target(config).await?;
         Ok(Self {
             connection,
+            lexical_settings,
             cancel_target,
             password,
         })
@@ -114,9 +159,13 @@ impl WriteConnection {
         };
         let cancel_target = self.cancel_target.take();
         let outcome = {
-            let run =
-                self.connection
-                    .run_statements(statements, is_in_transaction, max_rows, &progress);
+            let batch = Batch {
+                statements,
+                lexical_settings: self.lexical_settings.as_deref(),
+                is_in_transaction,
+                max_rows,
+            };
+            let run = self.connection.run_statements(&batch, &progress);
             tokio::pin!(run);
             match tokio::time::timeout(time_limit, &mut run).await {
                 Ok(outcome) => outcome,
@@ -162,44 +211,44 @@ impl WriteConnection {
 }
 
 impl EngineConnection {
-    /// `write_guard` reads a backslash in a string as the engines do by
-    /// default: make sure this session does too.
-    async fn read_strings_by_the_standard(&mut self) -> Result<(), String> {
-        let outcome = match self {
-            Self::Sqlite(_) => return Ok(()),
-            Self::Postgres(connection) => connection
-                .execute("SET standard_conforming_strings = on")
-                .await
-                .map(|_| ()),
-            Self::Mysql(connection) => connection
-                .execute(
-                    "SET SESSION sql_mode = REPLACE(@@SESSION.sql_mode, 'NO_BACKSLASH_ESCAPES', ''), \
-                     autocommit = 1",
-                )
-                .await
-                .map(|_| ()),
-        };
-        outcome.map_err(|error| error.to_string())
+    /// The statement that sets how this session reads quotes and backslashes,
+    /// as `sql_lexer` does. SQLite has none: it is set here, for good.
+    async fn lexical_settings(&mut self) -> Result<Option<String>, String> {
+        match self {
+            Self::Sqlite(connection) => {
+                sqlite::read_double_quotes_as_names(connection).await?;
+                Ok(None)
+            }
+            Self::Postgres(_) => Ok(Some("SET standard_conforming_strings = on".into())),
+            Self::Mysql(connection) => {
+                // Once only: it would commit an open transaction.
+                connection
+                    .execute("SET SESSION autocommit = 1")
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let row = connection
+                    .fetch_one("SELECT CAST(@@SESSION.sql_mode AS CHAR)")
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let mode: String = row.try_get(0).map_err(|error| error.to_string())?;
+                Ok(Some(format!(
+                    "SET SESSION sql_mode = '{}'",
+                    without_lexical_modes(&mode)
+                )))
+            }
+        }
     }
 
     async fn read_surroundings(&mut self) -> Result<WriteSurroundings, sqlx::Error> {
         match self {
             Self::Sqlite(_) => Ok(WriteSurroundings::default()),
             Self::Postgres(connection) => Ok(WriteSurroundings {
-                // Only a volatile function may change data.
-                routines: names(
-                    connection
-                        .fetch_all(
-                            "SELECT p.proname::text FROM pg_proc p \
-                             JOIN pg_namespace n ON n.oid = p.pronamespace \
-                             WHERE p.provolatile = 'v' \
-                             AND n.nspname NOT IN ('pg_catalog', 'information_schema')",
-                        )
-                        .await?,
-                )?,
+                routines: names(connection.fetch_all(POSTGRES_ACTING_FUNCTIONS).await?)?,
+                row_routines: names(connection.fetch_all(POSTGRES_ROW_FUNCTIONS).await?)?,
                 ..WriteSurroundings::default()
             }),
             Self::Mysql(connection) => Ok(WriteSurroundings {
+                row_routines: Vec::new(),
                 other_databases: names(
                     connection
                         .fetch_all(
@@ -209,14 +258,7 @@ impl EngineConnection {
                         )
                         .await?,
                 )?,
-                routines: names(
-                    connection
-                        .fetch_all(
-                            "SELECT CAST(ROUTINE_NAME AS CHAR) FROM information_schema.ROUTINES \
-                             WHERE ROUTINE_TYPE = 'FUNCTION'",
-                        )
-                        .await?,
-                )?,
+                routines: mysql_routines(connection).await?,
                 tables_without_rollback: names(
                     connection
                         .fetch_all(
@@ -233,19 +275,23 @@ impl EngineConnection {
 
     async fn run_statements(
         &mut self,
-        statements: &[BatchStatement<'_>],
-        is_in_transaction: bool,
-        max_rows: usize,
+        batch: &Batch<'_>,
         progress: &Progress,
     ) -> Result<Vec<QueryResult>, Stop> {
+        let is_in_transaction = batch.is_in_transaction;
         if is_in_transaction {
             if let Err(error) = self.run_script(self.begin_statement(), 1).await {
                 return Err(self.undo(None, error).await);
             }
         }
-        let mut results = Vec::with_capacity(statements.len());
-        for (index, statement) in statements.iter().enumerate() {
-            match self.run_single(statement, max_rows).await {
+        let mut results = Vec::with_capacity(batch.statements.len());
+        for (index, statement) in batch.statements.iter().enumerate() {
+            if let Some(settings) = batch.lexical_settings {
+                if let Err(error) = self.run_script(settings, 1).await {
+                    return Err(self.undo(Some(index), error).await);
+                }
+            }
+            match self.run_single(statement, batch.max_rows).await {
                 Ok(result) => results.push(result),
                 Err(error) => return Err(self.undo(Some(index), error).await),
             }
@@ -319,6 +365,27 @@ impl CancelTarget {
             } => mysql::kill_query(server, password, *connection_id).await,
         }
     }
+}
+
+async fn mysql_routines(connection: &mut MySqlConnection) -> Result<Vec<String>, sqlx::Error> {
+    let stored = "SELECT CAST(ROUTINE_NAME AS CHAR) FROM information_schema.ROUTINES \
+                  WHERE ROUTINE_TYPE = 'FUNCTION'";
+    let mut routines = names(connection.fetch_all(stored).await?)?;
+    for loaded in MYSQL_LOADED_FUNCTIONS {
+        // Best effort: the user may not have the right to read these tables.
+        if let Ok(rows) = connection.fetch_all(loaded).await {
+            routines.extend(names(rows)?);
+        }
+    }
+    Ok(routines)
+}
+
+fn without_lexical_modes(sql_mode: &str) -> String {
+    let kept: Vec<&str> = sql_mode
+        .split(',')
+        .filter(|mode| !MYSQL_LEXICAL_MODES.contains(mode))
+        .collect();
+    kept.join(",")
 }
 
 fn names<R: Row>(rows: Vec<R>) -> Result<Vec<String>, sqlx::Error>
@@ -435,6 +502,10 @@ mod tests {
                                 SELECT max(n) FROM r",
         };
         applies_all_or_nothing(&database, "graft_batch").await;
+
+        let always_true = r#"SELECT 1 WHERE "1""#;
+        let failure = database.run(&[always_true], LIMIT).await.unwrap_err();
+        assert!(format!("{failure:?}").contains("no such column"));
         std::fs::remove_dir_all(directory).ok();
     }
 
@@ -457,12 +528,31 @@ mod tests {
 
         database
             .set_up(
-                "CREATE OR REPLACE FUNCTION graft_purge() RETURNS void LANGUAGE sql AS 'SELECT 1'",
+                "DROP TABLE IF EXISTS graft_purged CASCADE; CREATE TABLE graft_purged (id INT); \
+                 CREATE FUNCTION graft_purge(graft_purged) RETURNS int LANGUAGE sql AS 'SELECT 1'",
             )
             .await;
         let surroundings = database.connect().await.surroundings().await.unwrap();
-        assert!(surroundings.routines.contains(&"graft_purge".to_string()));
-        database.set_up("DROP FUNCTION graft_purge()").await;
+        database.set_up("DROP TABLE graft_purged CASCADE").await;
+        let is_routine = |name: &str| surroundings.routines.iter().any(|known| known == name);
+        for acting in [
+            "graft_purge",
+            "pg_terminate_backend",
+            "lo_export",
+            "setval",
+            "pg_reload_conf",
+        ] {
+            assert!(is_routine(acting), "{acting}");
+        }
+        for harmless in ["nextval", "gen_random_uuid", "random", "lower", "now"] {
+            assert!(!is_routine(harmless), "{harmless}");
+        }
+        assert!(surroundings
+            .row_routines
+            .contains(&"graft_purge".to_string()));
+
+        let after_a_change = ["SET standard_conforming_strings = off", r"SELECT '\'"];
+        database.run(&after_a_change, LIMIT).await.unwrap();
     }
 
     /// A deferred constraint only fails at `COMMIT`.
@@ -504,5 +594,22 @@ mod tests {
             .tables_without_rollback
             .contains(&"graft_no_rollback".to_string()));
         database.set_up("DROP TABLE graft_no_rollback").await;
+
+        let after_a_change = [
+            "SET SESSION sql_mode = 'ANSI,NO_BACKSLASH_ESCAPES'",
+            r#"SELECT "\"""#,
+        ];
+        database.run(&after_a_change, LIMIT).await.unwrap();
+    }
+
+    #[test]
+    fn keeps_only_the_modes_that_do_not_change_how_sql_reads() {
+        let ansi =
+            "REAL_AS_FLOAT,PIPES_AS_CONCAT,ANSI_QUOTES,IGNORE_SPACE,ANSI,STRICT_TRANS_TABLES";
+        assert_eq!(
+            without_lexical_modes(ansi),
+            "REAL_AS_FLOAT,PIPES_AS_CONCAT,IGNORE_SPACE,STRICT_TRANS_TABLES"
+        );
+        assert_eq!(without_lexical_modes("NO_BACKSLASH_ESCAPES"), "");
     }
 }

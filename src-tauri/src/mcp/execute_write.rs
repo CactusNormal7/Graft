@@ -132,7 +132,9 @@ impl GraftServer {
             .confirmations
             .lock()
             .map_err(|_| "Refused: the confirmations are out of order; restart graft-mcp.")?;
-        if let Some(token) = &args.confirmation_token {
+        // Some clients send an empty text for an argument left out.
+        let token = args.confirmation_token.as_deref().map(str::trim);
+        if let Some(token) = token.filter(|token| !token.is_empty()) {
             return confirmations.use_token(token, &request);
         }
         if concerns.is_empty() {
@@ -190,16 +192,18 @@ fn judge_with_surroundings(
                 statement.label
             ));
         }
-        let table = statement.find_used(&surroundings.tables_without_rollback);
-        if let (StatementKind::Rows, Some(table)) = (statement.kind, table) {
+        if let Some(table) = statement.find_changed_table(&surroundings.tables_without_rollback) {
             return Err(format!(
                 "the storage engine of {table} can't roll back, so a failure would leave half of \
                  the change."
             ));
         }
-        if let Some(routine) = statement.find_called(&surroundings.routines) {
+        let called = statement
+            .find_called(&surroundings.routines)
+            .or_else(|| statement.find_attribute(&surroundings.row_routines));
+        if let Some(routine) = called {
             statement.concerns.push(format!(
-                "{} calls {routine}, a function of this database that may change anything",
+                "{} calls {routine}, a function that may change anything",
                 statement.label
             ));
         }
@@ -473,7 +477,8 @@ mod tests {
             .write("INSERT INTO items VALUES (1)", None)
             .await
             .unwrap();
-        let refusal = scratch.write("DELETE FROM items", None).await.unwrap_err();
+        let blank = Some(String::new());
+        let refusal = scratch.write("DELETE FROM items", blank).await.unwrap_err();
         assert_eq!(scratch.outcomes().len(), 2);
         let token = refusal
             .split("confirmation_token \"")

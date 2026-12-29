@@ -933,17 +933,21 @@ dès l'écriture suivante.
 - **Tout ou rien** : si une instruction échoue, rien n'est appliqué. MySQL et
   MariaDB valident d'office les changements de structure : Claude doit donc les
   envoyer un par un.
-- **Confirmation** : un `UPDATE` ou `DELETE` sans `WHERE`, un `DROP`, un
-  `TRUNCATE`, un `ALTER` qui retire quelque chose, une fonction ou un trigger
-  sont d'abord refusés ; Claude doit te montrer le SQL puis le confirmer dans un
+- **Confirmation** : un `UPDATE` ou `DELETE` sans `WHERE`, ou dont le `WHERE` ne
+  choisit rien (`1 = 1`, `id = id`) ; un `INSERT` qui écrase des lignes à partir
+  d'une requête sans condition ; un `DROP`, un `TRUNCATE`, un `ALTER` qui retire
+  quelque chose ou change le moteur de stockage ; créer une fonction ou un
+  trigger, ou appeler une fonction qui agit ailleurs (`pg_terminate_backend`,
+  `setval`, `load_file`…) sont d'abord refusés ; Claude doit te montrer le SQL puis le confirmer dans un
   second appel. C'est Claude qui confirme : Graft ne te pose pas la question.
-- **Toujours refusé** : droits et utilisateurs, `COPY` / `LOAD DATA`, `PRAGMA`,
+- **Toujours refusé** : droits, propriétaires et utilisateurs, réglages de la
+  session (`SET`, `set_config`), `COPY` / `LOAD DATA`, `PRAGMA`,
   `ATTACH`, `CALL` / `DO`, `BEGIN` / `COMMIT`, et tout ce que Graft ne
   reconnaît pas. Claude peut alors écrire un bloc, que tu exécutes.
 
 Graft ne peut pas annuler ce que Claude a modifié : garde une sauvegarde.
-Limites : une condition toujours vraie (`WHERE id > 0`) et les effets d'un
-trigger ne sont pas repérés.
+Limites : une condition toujours vraie comme `WHERE id > 0` et les effets d'un
+trigger ou d'une vue ne sont pas repérés. Un appel est limité à 1 Mo de SQL.
 
 ## 5. Construire un binaire distribuable
 

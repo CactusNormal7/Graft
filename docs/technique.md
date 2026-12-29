@@ -450,6 +450,7 @@ Graft/
         │   ├── execute_write.rs # déroulé d'une écriture en base : autorisation, analyse, confirmation, trace, exécution + tests
         │   ├── write_guard.rs # ce qu'une écriture peut contenir : autorisé, à confirmer, refusé + tests
         │   ├── sql_lexer.rs  # lexer SQL tolérant par dialecte, pour write_guard + tests
+        │   ├── row_reach.rs  # une instruction touche-t-elle toutes les lignes ? pour write_guard + tests
         │   ├── confirmations.rs # jetons de confirmation à usage unique + tests
         │   ├── write_trace.rs # bloc qui garde la trace d'une écriture (data.claudeRun) + tests
         │   ├── project.rs    # lecture des .graft (toutes versions) côté Rust + tests
@@ -1903,11 +1904,20 @@ dans l'ordre par (`mcp/execute_write.rs`) :
    le webview aurait perdues. Une entrée marquée n'est jamais évincée des 20.
 2. **Analyse du SQL** (`write_guard.rs`, sur `sql_lexer.rs`, un lexer tolérant
    par dialecte) : liste d'instructions autorisées ; le reste est refusé, et ce
-   qui est risqué ou douteux demande confirmation. MySQL / MariaDB : un
+   qui est risqué ou douteux demande confirmation. `row_reach.rs` repère les
+   changements de table entière : pas de `WHERE`, un `WHERE` sans colonne ou qui
+   compare une colonne à elle-même, un upsert nourri par une requête sans
+   condition. Au plus 1 Mo et 500 parenthèses imbriquées. MySQL / MariaDB : un
    changement de structure doit être seul (validation implicite).
 3. **Ce que seule la base sait** (`WriteConnection::surroundings`) : autres
-   bases MySQL nommées ou tables sans rollback (MyISAM, Aria) → refus ;
-   fonctions définies dans la base → confirmation.
+   bases MySQL nommées, ou tables sans rollback (MyISAM, Aria) modifiées →
+   refus ; fonctions qui peuvent agir → confirmation. PostgreSQL : toute fonction
+   volatile, y compris celles de `pg_catalog` hors d'une courte liste sûre
+   (`nextval`, `random`, `gen_random_uuid`, `clock_timestamp`…), appelée ou
+   notée comme un attribut (`t.f`). MySQL / MariaDB : fonctions stockées et
+   chargées, plus une liste de fonctions natives (`load_file`, `get_lock`,
+   `sleep`…), que le serveur ne décrit pas ; SQLite : `load_extension`,
+   `writefile`… `set_config` est refusé.
 4. **Confirmation** (`confirmations.rs`) : le refus donne un jeton aléatoire,
    gardé en mémoire, lié au projet, à la base et au SQL exact, valable 15 min et
    une fois. Le serveur ne peut pas vérifier que l'utilisateur a dit oui.
@@ -1921,7 +1931,11 @@ dans l'ordre par (`mcp/execute_write.rs`) :
    pas dans le projet.
 6. **Exécution** (`db/write_batch.rs`) : connexion neuve, une transaction,
    instructions une à une, `ROLLBACK` au premier échec, 40 s au plus
-   (interruption côté serveur). Connexion perdue pendant le `COMMIT` : la
+   (interruption côté serveur). Les réglages dont dépend le lexer sont refixés
+   avant chaque instruction, quoi qu'aient choisi le serveur, le rôle ou la base :
+   `standard_conforming_strings` (PostgreSQL), `sql_mode` sans `ANSI_QUOTES` ni
+   `NO_BACKSLASH_ESCAPES` (MySQL / MariaDB) ; sur SQLite, `"1"` n'est jamais lu
+   comme un texte (`SQLITE_DBCONFIG_DQS_DML`). Connexion perdue pendant le `COMMIT` : la
    réponse et le bloc disent « issue inconnue ».
 
 Dans l'app : interrupteur `ClaudeAccessSection`, badge dans `StatusBar`,

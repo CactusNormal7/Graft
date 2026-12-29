@@ -49,6 +49,32 @@ pub(super) async fn run_read_only(
     outcome
 }
 
+/// Have `"name"` always name something: by default, SQLite reads one that
+/// matches no column as a text, so a mistyped condition would hold for every row.
+pub(super) async fn read_double_quotes_as_names(
+    connection: &mut SqliteConnection,
+) -> Result<(), String> {
+    const OFF: std::ffi::c_int = 0;
+    let mut handle = connection
+        .lock_handle()
+        .await
+        .map_err(|error| error.to_string())?;
+    // SAFETY: the handle is locked, and this option takes an int and a pointer that may be null.
+    let status = unsafe {
+        libsqlite3_sys::sqlite3_db_config(
+            handle.as_raw_handle().as_ptr(),
+            libsqlite3_sys::SQLITE_DBCONFIG_DQS_DML,
+            OFF,
+            std::ptr::null_mut::<std::ffi::c_int>(),
+        )
+    };
+    if status == libsqlite3_sys::SQLITE_OK {
+        Ok(())
+    } else {
+        Err(format!("SQLite refused a setting (code {status})."))
+    }
+}
+
 /// Interrupts the statement running on one SQLite connection. SQLite has no
 /// server to ask, but `sqlite3_interrupt` may be called from another thread.
 #[derive(Clone, Copy)]

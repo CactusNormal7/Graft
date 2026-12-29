@@ -8,6 +8,7 @@
 //! - let through otherwise.
 
 use super::inserts::Dialect;
+use super::row_reach::add_row_concerns;
 use super::sql_lexer::{tokenize, Token, TokenKind};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,6 +29,7 @@ pub struct WriteStatement {
     /// Why it needs a confirmation; empty when it does not.
     pub concerns: Vec<String>,
     names: Vec<NameUse>,
+    changed_tables: Vec<String>,
 }
 
 /// A name the statement uses, lowercase.
@@ -36,29 +38,41 @@ struct NameUse {
     name: String,
     is_qualifier: bool,
     is_called: bool,
+    is_after_dot: bool,
 }
 
 impl WriteStatement {
     /// The first of `candidates` written before a dot (`other.users`).
-    pub fn find_qualifier<'a>(&self, candidates: &'a [String]) -> Option<&'a String> {
+    pub fn find_qualifier<'a, N: AsRef<str>>(&self, candidates: &'a [N]) -> Option<&'a str> {
         self.find_name(candidates, |used| used.is_qualifier)
     }
 
     /// The first of `candidates` written before a parenthesis (`purge(…)`).
-    pub fn find_called<'a>(&self, candidates: &'a [String]) -> Option<&'a String> {
+    pub fn find_called<'a, N: AsRef<str>>(&self, candidates: &'a [N]) -> Option<&'a str> {
         self.find_name(candidates, |used| used.is_called)
     }
 
-    pub fn find_used<'a>(&self, candidates: &'a [String]) -> Option<&'a String> {
+    /// The first of `candidates` written after a dot, as a column is: how
+    /// PostgreSQL may call a function of a row (`users.purge`).
+    pub fn find_attribute<'a, N: AsRef<str>>(&self, candidates: &'a [N]) -> Option<&'a str> {
+        self.find_name(candidates, |used| used.is_after_dot)
+    }
+
+    pub fn find_changed_table<'a, N: AsRef<str>>(&self, candidates: &'a [N]) -> Option<&'a str> {
+        let is_changed = |candidate: &&str| self.changed_tables.contains(&candidate.to_lowercase());
+        candidates.iter().map(AsRef::as_ref).find(is_changed)
+    }
+
+    fn find_used<'a, N: AsRef<str>>(&self, candidates: &'a [N]) -> Option<&'a str> {
         self.find_name(candidates, |_| true)
     }
 
-    fn find_name<'a>(
+    fn find_name<'a, N: AsRef<str>>(
         &self,
-        candidates: &'a [String],
+        candidates: &'a [N],
         is_wanted: impl Fn(&NameUse) -> bool,
-    ) -> Option<&'a String> {
-        candidates.iter().find(|candidate| {
+    ) -> Option<&'a str> {
+        candidates.iter().map(AsRef::as_ref).find(|candidate| {
             let candidate = candidate.to_lowercase();
             self.names
                 .iter()
@@ -137,15 +151,47 @@ const LOSSY_ALTER_WORDS: [&str; 15] = [
     "DISABLE",
     "DETACH",
 ];
-/// Words of a condition that name no column.
-const CONDITION_WORDS: [&str; 14] = [
-    "WHERE", "TRUE", "FALSE", "NULL", "NOT", "AND", "OR", "XOR", "IS", "IN", "LIKE", "BETWEEN",
-    "EXISTS", "SELECT",
+/// Settings the lexer relies on, or that open a role: PostgreSQL changes them
+/// by a function or through a view too.
+const SETTING_NAMES: [&str; 2] = ["set_config", "pg_settings"];
+/// Native functions that do more than compute. PostgreSQL's come from its own
+/// catalog (`write_batch`); these engines don't say.
+const MYSQL_ACTING_FUNCTIONS: [&str; 12] = [
+    "get_lock",
+    "release_lock",
+    "release_all_locks",
+    "load_file",
+    "sleep",
+    "benchmark",
+    "setval",
+    "master_pos_wait",
+    "master_gtid_wait",
+    "source_pos_wait",
+    "wait_for_executed_gtid_set",
+    "wait_until_sql_thread_after_gtids",
 ];
-const CLAUSES_AFTER_WHERE: [&str; 3] = ["RETURNING", "ORDER", "LIMIT"];
+const SQLITE_ACTING_FUNCTIONS: [&str; 6] = [
+    "load_extension",
+    "readfile",
+    "writefile",
+    "edit",
+    "fts3_tokenizer",
+    "sqlite_log",
+];
+
+/// The SQL ends up in the project file: past this, it is a file to import.
+const MAX_SQL_BYTES: usize = 1024 * 1024;
+/// Each level is a call of `add_row_concerns`, and of the server's own parser.
+const MAX_NESTED_PARENTHESES: i32 = 500;
 
 /// The statements of `sql`, sorted; an error says why the batch is refused.
 pub fn review(sql: &str, dialect: Dialect) -> Result<Vec<WriteStatement>, String> {
+    if sql.len() > MAX_SQL_BYTES {
+        return Err(format!(
+            "The SQL is over {} KB: send it in several calls.",
+            MAX_SQL_BYTES / 1024
+        ));
+    }
     let tokens = tokenize(sql, dialect)?;
     let statements: Vec<WriteStatement> = split_statements(&tokens)?
         .into_iter()
@@ -200,13 +246,64 @@ fn review_statement(
     add_row_concerns(tokens, &mut concerns)?;
     concerns.dedup();
     let (first, last) = (&tokens[0], &tokens[tokens.len() - 1]);
-    Ok(WriteStatement {
+    let mut statement = WriteStatement {
         sql: sql[first.start..last.end].to_string(),
         label,
         kind,
         concerns,
         names: names_used(tokens),
-    })
+        changed_tables: changed_tables(main, kind),
+    };
+    review_names(&mut statement, dialect)?;
+    Ok(statement)
+}
+
+/// What the native names a statement uses tell about it.
+fn review_names(statement: &mut WriteStatement, dialect: Dialect) -> Result<(), String> {
+    let acting_functions: &[&str] = match dialect {
+        Dialect::Postgres => {
+            if let Some(name) = statement.find_used(&SETTING_NAMES) {
+                return Err(format!(
+                    "{name} changes the settings this SQL was checked with, or the role it runs as."
+                ));
+            }
+            &[]
+        }
+        Dialect::Mysql => &MYSQL_ACTING_FUNCTIONS,
+        Dialect::Sqlite => &SQLITE_ACTING_FUNCTIONS,
+    };
+    if let Some(function) = statement.find_called(acting_functions) {
+        let concern = format!(
+            "{} calls {function}, which acts outside the rows",
+            statement.label
+        );
+        statement.concerns.push(concern);
+    }
+    Ok(())
+}
+
+/// The tables whose rows a statement changes, in lowercase, with those it
+/// joins to choose them.
+fn changed_tables(main: &[Token], kind: StatementKind) -> Vec<String> {
+    const WORDS_AFTER_TABLES: [&str; 9] = [
+        "SET", "WHERE", "SELECT", "VALUES", "VALUE", "TABLE", "WITH", "ORDER", "LIMIT",
+    ];
+    if kind != StatementKind::Rows {
+        return Vec::new();
+    }
+    let mut depth = 0;
+    let mut tables = Vec::new();
+    for (index, token) in main.iter().enumerate().skip(1) {
+        depth += depth_change(token);
+        if keyword(main, index).is_some_and(|word| depth == 0 && WORDS_AFTER_TABLES.contains(&word))
+        {
+            break;
+        }
+        if matches!(token.kind, TokenKind::Word | TokenKind::QuotedName) {
+            tables.push(token.value.to_lowercase());
+        }
+    }
+    tables
 }
 
 fn review_read(tokens: &[Token], dialect: Dialect) -> Result<(), String> {
@@ -230,13 +327,20 @@ fn review_structure(
                 .into(),
         );
     }
-    if dialect == Dialect::Mysql && has_keyword(tokens, "CONNECTION") {
+    if dialect == Dialect::Mysql && has_connection_clause(tokens) {
         return Err("A CONNECTION clause reaches another server, and may hold a password.".into());
+    }
+    if dialect == Dialect::Postgres && changes_rights(tokens) {
+        return Err("Owners and rights are for the user to change, in a block.".into());
     }
     match (verb, dialect) {
         ("CREATE" | "ALTER" | "DROP", _) => {
             let object = object_kind(tokens, dialect).ok_or_else(|| refusal_of(verb, tokens))?;
             add_structure_concerns(verb, object, tokens, concerns);
+            if dialect == Dialect::Mysql && verb == "ALTER" && has_keyword(tokens, "ENGINE") {
+                concerns
+                    .push("a change of ENGINE may lose data, transactions or foreign keys".into());
+            }
             if verb == "DROP" && dialect == Dialect::Mysql && lists_several_objects(tokens) {
                 return Err("MySQL and MariaDB may drop some of these and then fail: drop one object per call.".into());
             }
@@ -252,6 +356,31 @@ fn review_structure(
         ("COMMENT" | "REFRESH", Dialect::Postgres) => Ok(verb.into()),
         _ => Err(refusal_of(verb, tokens)),
     }
+}
+
+/// `CONNECTION='mysql://…'`, and not a column of that name.
+fn has_connection_clause(tokens: &[Token]) -> bool {
+    (0..tokens.len()).any(|index| {
+        let value = match tokens.get(index + 1) {
+            Some(next) if next.is_symbol('=') => tokens.get(index + 2),
+            next => next,
+        };
+        keyword(tokens, index) == Some("CONNECTION")
+            && value.is_some_and(|value| value.kind == TokenKind::Text)
+    })
+}
+
+/// `OWNER TO`, `CREATE SCHEMA … AUTHORIZATION` or a `GRANT` inside it.
+fn changes_rights(tokens: &[Token]) -> bool {
+    (1..tokens.len()).any(|index| match keyword(tokens, index) {
+        // `RENAME [COLUMN] owner TO …` is about a column.
+        Some("OWNER") => {
+            keyword(tokens, index + 1) == Some("TO")
+                && !matches!(keyword(tokens, index - 1), Some("RENAME" | "COLUMN"))
+        }
+        Some("AUTHORIZATION" | "GRANT") => keyword(tokens, 1) == Some("SCHEMA"),
+        _ => false,
+    })
 }
 
 fn add_structure_concerns(verb: &str, object: &str, tokens: &[Token], concerns: &mut Vec<String>) {
@@ -344,29 +473,8 @@ fn lists_several_objects(tokens: &[Token]) -> bool {
     tokens.iter().any(|token| token.is_symbol(','))
 }
 
-/// Look for whole-table changes in the statement and in everything between
-/// its parentheses, where PostgreSQL's `WITH` hides changes too.
-fn add_row_concerns(tokens: &[Token], concerns: &mut Vec<String>) -> Result<(), String> {
-    let main = main_statement(tokens)?;
-    let main_verb = keyword(main, 0);
-    if let Some(verb @ ("UPDATE" | "DELETE")) = main_verb {
-        if !has_condition(main) {
-            concerns.push(format!(
-                "{verb} has no WHERE that names a column: it reaches every row"
-            ));
-        }
-    }
-    if main_verb == Some("MERGE") {
-        concerns.push("MERGE may update or delete many rows".into());
-    }
-    for group in parenthesized_groups(tokens) {
-        add_row_concerns(group, concerns)?;
-    }
-    Ok(())
-}
-
 /// The statement itself, past the `WITH` queries in front of it.
-fn main_statement(tokens: &[Token]) -> Result<&[Token], String> {
+pub(super) fn main_statement(tokens: &[Token]) -> Result<&[Token], String> {
     if keyword(tokens, 0) != Some("WITH") {
         return Ok(tokens);
     }
@@ -391,36 +499,6 @@ fn main_statement(tokens: &[Token]) -> Result<&[Token], String> {
     }
     // Nothing follows the queries: `WITH` itself is on no list, so it is refused.
     Ok(tokens)
-}
-
-/// A `WHERE` of the statement itself, not of a subquery, about some column:
-/// `WHERE 1 = 1` reaches every row as surely as none.
-fn has_condition(statement: &[Token]) -> bool {
-    let mut depth = 0;
-    let mut clause_start = None;
-    let mut clause_end = statement.len();
-    for (index, token) in statement.iter().enumerate() {
-        depth += depth_change(token);
-        let Some(word) = keyword(statement, index).filter(|_| depth == 0) else {
-            continue;
-        };
-        if word == "WHERE" && clause_start.is_none() {
-            clause_start = Some(index);
-        } else if clause_start.is_some() && CLAUSES_AFTER_WHERE.contains(&word) {
-            clause_end = index;
-            break;
-        }
-    }
-    let Some(clause_start) = clause_start else {
-        return false;
-    };
-    statement[clause_start..clause_end]
-        .iter()
-        .any(|token| match token.kind {
-            TokenKind::Word => !CONDITION_WORDS.contains(&token.value.as_str()),
-            TokenKind::QuotedName => true,
-            _ => false,
-        })
 }
 
 /// Cut at each `;`, except inside the `BEGIN … END` body of a routine or a trigger.
@@ -474,6 +552,11 @@ fn check_parentheses(tokens: &[Token]) -> Result<(), String> {
         if depth < 0 {
             break;
         }
+        if depth > MAX_NESTED_PARENTHESES {
+            return Err(format!(
+                "Over {MAX_NESTED_PARENTHESES} parentheses inside one another: simplify the statement."
+            ));
+        }
     }
     if depth == 0 {
         Ok(())
@@ -483,7 +566,7 @@ fn check_parentheses(tokens: &[Token]) -> Result<(), String> {
 }
 
 /// What is between each pair of outermost parentheses.
-fn parenthesized_groups(tokens: &[Token]) -> Vec<&[Token]> {
+pub(super) fn parenthesized_groups(tokens: &[Token]) -> Vec<&[Token]> {
     let mut groups = Vec::new();
     let mut depth = 0;
     let mut start = 0;
@@ -498,12 +581,12 @@ fn parenthesized_groups(tokens: &[Token]) -> Vec<&[Token]> {
     groups
 }
 
-fn depth_change(token: &Token) -> i32 {
+pub(super) fn depth_change(token: &Token) -> i32 {
     i32::from(token.is_symbol('(')) - i32::from(token.is_symbol(')'))
 }
 
 /// The word at `index`, unless it is a name (`t.where`) or a variable (`@where`).
-fn keyword(tokens: &[Token], index: usize) -> Option<&str> {
+pub(super) fn keyword(tokens: &[Token], index: usize) -> Option<&str> {
     let token = tokens.get(index)?;
     let previous = index.checked_sub(1).and_then(|index| tokens.get(index));
     let is_part_of_name =
@@ -529,6 +612,7 @@ fn names_used(tokens: &[Token]) -> Vec<NameUse> {
             name: token.value.to_lowercase(),
             is_qualifier: is_followed_by(index, '.'),
             is_called: is_followed_by(index, '('),
+            is_after_dot: index > 0 && tokens[index - 1].is_symbol('.'),
         })
         .collect()
 }
@@ -559,7 +643,7 @@ mod tests {
         for sql in [
             "INSERT INTO t (a) VALUES ('DROP TABLE t; DELETE FROM t')",
             "UPDATE t SET a = 1 WHERE id = 2;",
-            "DELETE FROM t WHERE \"id\" = 2 -- all of them",
+            "DELETE FROM t WHERE id = 2 -- all of them",
             "DELETE FROM t WHERE id IN (SELECT id FROM u)",
             "WITH old AS (SELECT id FROM t WHERE a < 3) DELETE FROM t WHERE id IN (SELECT id FROM old)",
             "CREATE TABLE u (id INTEGER REFERENCES t ON DELETE CASCADE)",
@@ -626,6 +710,13 @@ mod tests {
             "GRANT ALL ON t TO eve",
             "COPY t FROM '/etc/passwd'",
             "WITH a AS (SELECT 1) SEARCH DEPTH FIRST BY id SET o DELETE FROM t",
+            "INSERT INTO t SELECT set_config('standard_conforming_strings', 'off', false)",
+            "INSERT INTO t SELECT pg_catalog.\"set_config\"('role', 'eve', false)",
+            "UPDATE pg_settings SET setting = 'off' WHERE name = 'standard_conforming_strings'",
+            "INSERT INTO t SELECT U&\"\\0070urge\"()",
+            "ALTER TABLE t OWNER TO eve",
+            "CREATE SCHEMA s AUTHORIZATION eve",
+            "CREATE SCHEMA s GRANT ALL ON t TO eve",
             "(DELETE FROM t)",
             "DELETE FROM t WHERE id = (1",
             "",
@@ -697,9 +788,54 @@ mod tests {
     fn tells_the_names_a_statement_uses() {
         let statement =
             &review("INSERT INTO `Prod` . users SELECT purge(1)", Dialect::Mysql).unwrap()[0];
-        assert!(statement.find_qualifier(&["prod".into()]).is_some());
-        assert!(statement.find_qualifier(&["users".into()]).is_none());
-        assert!(statement.find_called(&["PURGE".into()]).is_some());
-        assert!(statement.find_used(&["users".into()]).is_some());
+        assert!(statement.find_qualifier(&["prod"]).is_some());
+        assert!(statement.find_qualifier(&["users"]).is_none());
+        assert!(statement.find_called(&["PURGE"]).is_some());
+        assert_eq!(statement.find_changed_table(&["users"]), Some("users"));
+
+        let sql = "INSERT INTO log (a) SELECT t.purge FROM t";
+        let statement = &review(sql, Dialect::Mysql).unwrap()[0];
+        assert!(statement.find_attribute(&["purge"]).is_some());
+        assert!(statement.find_called(&["purge"]).is_none());
+        assert!(statement.find_changed_table(&["t"]).is_none(), "only read");
+        let sql = "DELETE a FROM a JOIN b ON a.id = b.id WHERE b.id = 1";
+        let statement = &review(sql, Dialect::Mysql).unwrap()[0];
+        assert!(statement.find_changed_table(&["b"]).is_some());
+    }
+
+    #[test]
+    fn asks_before_native_functions_that_act() {
+        assert!(!concerns("INSERT INTO t SELECT GET_LOCK('a', 1)", Dialect::Mysql).is_empty());
+        assert!(!concerns("INSERT INTO t SELECT load_file('/a')", Dialect::Mysql).is_empty());
+        assert!(!concerns(
+            "UPDATE t SET a = load_extension('x') WHERE id = 1",
+            Dialect::Sqlite
+        )
+        .is_empty());
+        assert!(concerns("UPDATE t SET a = upper(a) WHERE id = 1", Dialect::Mysql).is_empty());
+    }
+
+    #[test]
+    fn tells_clauses_from_columns_of_the_same_name() {
+        for sql in [
+            "CREATE TABLE c (connection INT, `engine` INT)",
+            "ALTER TABLE c ADD connection VARCHAR(10) DEFAULT 'x'",
+        ] {
+            assert!(concerns(sql, Dialect::Mysql).is_empty(), "{sql}");
+        }
+        assert!(concerns("ALTER TABLE t RENAME owner TO boss", Dialect::Postgres).is_empty());
+        assert!(!concerns("ALTER TABLE t ENGINE=MyISAM", Dialect::Mysql).is_empty());
+    }
+
+    #[test]
+    fn limits_what_it_reads() {
+        let nested = |depth: usize| {
+            let (open, close) = ("(".repeat(depth), ")".repeat(depth));
+            format!("UPDATE t SET a = {open}1{close} WHERE id = 1")
+        };
+        assert!(concerns(&nested(400), Dialect::Sqlite).is_empty());
+        assert!(refusal(&nested(200_000), Dialect::Sqlite).contains("parentheses"));
+        let long = format!("INSERT INTO t VALUES ('{}')", "a".repeat(MAX_SQL_BYTES));
+        assert!(refusal(&long, Dialect::Sqlite).contains("KB"));
     }
 }

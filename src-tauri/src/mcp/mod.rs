@@ -23,6 +23,7 @@ mod inserts;
 mod project;
 mod prompts;
 mod resources;
+mod row_reach;
 mod sql_lexer;
 mod sql_text;
 mod write_guard;

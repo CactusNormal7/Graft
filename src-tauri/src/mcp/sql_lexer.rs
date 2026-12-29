@@ -9,7 +9,6 @@ use super::inserts::Dialect;
 pub enum TokenKind {
     /// A keyword or an unquoted name.
     Word,
-    /// A quoted name; in MySQL also `"…"`, a string or a name by its settings.
     QuotedName,
     Text,
     Number,
@@ -32,6 +31,9 @@ impl Token {
     }
 }
 
+/// `sql` in tokens, read as a session with the settings `write_batch` keeps:
+/// a backslash is plain in PostgreSQL's `'…'` and an escape in MySQL's, where
+/// `"…"` is a text.
 pub fn tokenize(sql: &str, dialect: Dialect) -> Result<Vec<Token>, String> {
     if sql.contains('\0') {
         return Err("The SQL holds a null character.".into());
@@ -74,7 +76,8 @@ impl Lexer<'_> {
             return self.skip_block_comment(rest);
         }
         match first {
-            '\'' => self.read_text(rest),
+            '\'' => self.read_text(rest, first),
+            '"' if self.dialect == Dialect::Mysql => self.read_text(rest, first),
             '"' | '`' => self.read_quoted_name(rest, first),
             '[' if self.dialect == Dialect::Sqlite => self.read_quoted_name(rest, ']'),
             '$' if self.dialect == Dialect::Postgres => self.read_dollar_quoted(rest),
@@ -135,13 +138,14 @@ impl Lexer<'_> {
         Ok(())
     }
 
-    fn read_text(&mut self, rest: &str) -> Result<(), String> {
+    fn read_text(&mut self, rest: &str, quote: char) -> Result<(), String> {
         let is_escape_string = self.follows_escape_prefix();
         if self.follows_escape_string() {
             return Err("Two strings side by side, the first one an E'…': join them.".into());
         }
         let has_escapes = self.dialect == Dialect::Mysql || is_escape_string;
-        let length = quoted_length(rest, '\'', has_escapes).ok_or("A ' quote is not closed.")?;
+        let length = quoted_length(rest, quote, has_escapes)
+            .ok_or_else(|| format!("A {quote} quote is not closed."))?;
         self.push(TokenKind::Text, rest[..length].to_string(), length);
         Ok(())
     }
@@ -152,6 +156,18 @@ impl Lexer<'_> {
             && self.tokens.last().is_some_and(|token| {
                 token.kind == TokenKind::Word && token.value == "E" && token.end == self.position
             })
+    }
+
+    /// Just before is the `U&` of PostgreSQL's `U&"\0064rop"`.
+    fn follows_unicode_prefix(&self) -> bool {
+        let [.., prefix, ampersand] = self.tokens.as_slice() else {
+            return false;
+        };
+        self.dialect == Dialect::Postgres
+            && prefix.value == "U"
+            && ampersand.is_symbol('&')
+            && prefix.end == ampersand.start
+            && ampersand.end == self.position
     }
 
     /// PostgreSQL joins strings split over lines, and the second keeps the
@@ -168,18 +184,16 @@ impl Lexer<'_> {
     }
 
     fn read_quoted_name(&mut self, rest: &str, closing: char) -> Result<(), String> {
+        if self.follows_unicode_prefix() {
+            return Err("A U&\"…\" name hides its letters: write the name itself.".into());
+        }
         let length = if closing == ']' {
             rest.find(closing).map(|end| end + 1)
         } else {
-            let has_escapes = self.dialect == Dialect::Mysql && closing == '"';
-            quoted_length(rest, closing, has_escapes)
+            quoted_length(rest, closing, false)
         };
         let length = length.ok_or_else(|| format!("A {closing} quote is not closed."))?;
         let content = &rest[1..length - 1];
-        if self.dialect == Dialect::Mysql && closing == '"' && content.contains('\\') {
-            // With ANSI_QUOTES this is a name, where a backslash escapes nothing.
-            return Err("A \"…\" text holds a backslash: write it between ' quotes.".into());
-        }
         let name = content.replace(&format!("{closing}{closing}"), &closing.to_string());
         self.push(TokenKind::QuotedName, name, length);
         Ok(())
@@ -203,14 +217,34 @@ impl Lexer<'_> {
             .find(|character| !is_word_character(character, self.dialect))
             .unwrap_or(rest.len());
         let word = &rest[..length];
-        let is_number = word.chars().all(|character| character.is_ascii_digit());
-        let kind = if is_number {
+        let kind = if is_number(word, self.dialect) {
             TokenKind::Number
         } else {
             TokenKind::Word
         };
         self.push(kind, word.to_ascii_uppercase(), length);
     }
+}
+
+/// `12`, `1e0`, `0xff`: no name starts with a digit, except in MySQL where
+/// only what reads as a number is one.
+fn is_number(word: &str, dialect: Dialect) -> bool {
+    if !word.starts_with(|first: char| first.is_ascii_digit()) {
+        return false;
+    }
+    if dialect != Dialect::Mysql {
+        return true;
+    }
+    let word = word.to_ascii_lowercase();
+    let is_all = |digits: &str, is_digit: fn(&char) -> bool| digits.chars().all(|c| is_digit(&c));
+    if let Some(digits) = word.strip_prefix("0x") {
+        return is_all(digits, char::is_ascii_hexdigit);
+    }
+    if let Some(digits) = word.strip_prefix("0b") {
+        return is_all(digits, |digit| matches!(digit, '0' | '1'));
+    }
+    let (digits, exponent) = word.split_once('e').unwrap_or((&word, ""));
+    is_all(digits, char::is_ascii_digit) && is_all(exponent, char::is_ascii_digit)
 }
 
 /// Every engine takes any character past ASCII in a name.
@@ -323,6 +357,22 @@ mod tests {
     }
 
     #[test]
+    fn tells_numbers_and_texts_from_names() {
+        let kinds = |sql: &str, dialect| -> Vec<TokenKind> {
+            let tokens = tokenize(sql, dialect).unwrap();
+            tokens.into_iter().map(|token| token.kind).collect()
+        };
+        use TokenKind::{Number, QuotedName, Text, Word};
+        assert_eq!(kinds("1e0 0xff 12", Dialect::Sqlite), [Number; 3]);
+        assert_eq!(
+            kinds("1e0 0xff 0b1 1ea", Dialect::Mysql),
+            [Number, Number, Number, Word]
+        );
+        assert_eq!(kinds(r#""1""#, Dialect::Sqlite), [QuotedName]);
+        assert_eq!(kinds(r#""a\" b" c"#, Dialect::Mysql), [Text, Word]);
+    }
+
+    #[test]
     fn refuses_what_it_cannot_read_for_sure() {
         assert!(tokenize("DELETE FROM t /*! WHERE id = 1 */", Dialect::Mysql).is_err());
         assert!(tokenize("DELETE FROM t /*M!100100 x */", Dialect::Mysql).is_err());
@@ -330,7 +380,7 @@ mod tests {
         assert!(tokenize("SELECT /* a", Dialect::Postgres).is_err());
         assert!(tokenize("SELECT $$ a", Dialect::Postgres).is_err());
         assert!(tokenize("SELECT E'a'\n'\\' b'", Dialect::Postgres).is_err());
-        assert!(tokenize(r#"SELECT "a\" b""#, Dialect::Mysql).is_err());
+        assert!(tokenize(r#"SELECT U&"\0070urge"()"#, Dialect::Postgres).is_err());
         assert!(tokenize("SELECT 1 \0", Dialect::Sqlite).is_err());
     }
 }
