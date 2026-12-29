@@ -19,6 +19,7 @@ mod sqlite;
 mod ssh_tunnel;
 #[cfg(test)]
 mod test_support;
+mod write_batch;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -31,6 +32,7 @@ use crate::credentials;
 pub use session::SessionStore;
 pub use ssh_tunnel::close_all as close_ssh_tunnels;
 use ssh_tunnel::SshTunnelConfig;
+pub use write_batch::{BatchStatement, WriteConnection, WriteFailure, WriteSurroundings};
 
 /// Default cap on how many rows are converted to JSON and shipped to the
 /// frontend. The UI paginates anyway, and serializing a very large result over

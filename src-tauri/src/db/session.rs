@@ -33,14 +33,17 @@ use super::{
     ServerConnection, SqlError, SqlToRun,
 };
 
-enum EngineConnection {
+pub(super) enum EngineConnection {
     Sqlite(SqliteConnection),
     Postgres(PgConnection),
     Mysql(MySqlConnection),
 }
 
 impl EngineConnection {
-    async fn open(config: &ConnectionConfig, password: Option<&str>) -> Result<Self, String> {
+    pub(super) async fn open(
+        config: &ConnectionConfig,
+        password: Option<&str>,
+    ) -> Result<Self, String> {
         Ok(match config {
             ConnectionConfig::Sqlite { path } => Self::Sqlite(
                 sqlite::connect(path)
@@ -55,7 +58,7 @@ impl EngineConnection {
     }
 
     /// How to interrupt this connection's statements from another one.
-    async fn cancel_target(
+    pub(super) async fn cancel_target(
         &mut self,
         config: &ConnectionConfig,
     ) -> Result<Option<CancelTarget>, String> {
@@ -95,7 +98,11 @@ impl EngineConnection {
         }
     }
 
-    async fn run_script(&mut self, sql: &str, max_rows: usize) -> Result<QueryResult, sqlx::Error> {
+    pub(super) async fn run_script(
+        &mut self,
+        sql: &str,
+        max_rows: usize,
+    ) -> Result<QueryResult, sqlx::Error> {
         match self {
             Self::Sqlite(connection) => sqlite::run_on(connection, sql, max_rows).await,
             Self::Postgres(connection) => postgres::run_on(connection, sql, max_rows).await,
@@ -169,7 +176,7 @@ impl EngineConnection {
 
     /// Undo what a failed script left in its transaction. Answers whether the
     /// connection is now known to be outside any transaction.
-    async fn roll_back(&mut self) -> bool {
+    pub(super) async fn roll_back(&mut self) -> bool {
         // Refused when the engine already ended the transaction itself: the
         // check below is what tells.
         let _ = self.run_script("ROLLBACK", 1).await;
@@ -189,7 +196,7 @@ impl EngineConnection {
         }
     }
 
-    async fn close(self) {
+    pub(super) async fn close(self) {
         // Closing politely only spares the server a dangling connection; a
         // failure here changes nothing for the user, the socket goes anyway.
         let _ = match self {
@@ -203,7 +210,7 @@ impl EngineConnection {
 /// What interrupting the session's running statement takes: for a server,
 /// the session's id on it, used from a second connection.
 #[derive(Clone)]
-enum CancelTarget {
+pub(super) enum CancelTarget {
     /// Only valid while the session's connection is open: the store only
     /// publishes it while a statement runs, under the lock closing also takes.
     Sqlite(sqlite::InterruptHandle),
