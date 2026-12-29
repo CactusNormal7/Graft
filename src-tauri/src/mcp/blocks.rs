@@ -2,7 +2,8 @@
 //!
 //! The file is edited as JSON, not through typed structs: every field this
 //! module does not know (results kept by the app, zones, links, settings of a
-//! newer version) is written back untouched. Nothing here runs SQL.
+//! newer version) is written back untouched. Nothing here runs SQL; a block
+//! that records what Claude ran (`write_trace`) is left as it is.
 //!
 //! Only files with pages (v4+) are edited; an older file is refused with a
 //! hint, since the app rewrites it in the current format on its next save.
@@ -21,6 +22,8 @@ pub const BLOCK_TYPES: [&str; 6] = [
     "script",
 ];
 const DEFAULT_BLOCK_TYPE: &str = "query";
+/// Holds the run of a block that records what Claude ran (see `write_trace`).
+pub const CLAUDE_RUN_FIELD: &str = "claudeRun";
 const DEFAULT_TITLE: &str = "Block from Claude";
 /// The app's default block height (`BLOCK_SIZE` in `src/store/canvasModel.ts`).
 const BLOCK_HEIGHT: f64 = 300.0;
@@ -86,6 +89,13 @@ pub fn update_block(file: &mut Value, block_id: &str, patch: BlockPatch) -> Resu
         .map(valid_block_type)
         .transpose()?;
     let data = find_block_data(file, block_id)?;
+    if data.contains_key(CLAUDE_RUN_FIELD) {
+        return Err(
+            "This block records what was run on the database: it can't be changed here. Create \
+             another one with create_block."
+                .into(),
+        );
+    }
     if let Some(title) = patch.title {
         data.insert("title".into(), Value::String(title));
     }
@@ -153,7 +163,7 @@ fn page_nodes(page: &mut Value) -> Result<&mut Vec<Value>, String> {
         .ok_or_else(|| "A page of this project has malformed nodes.".into())
 }
 
-fn find_block_data<'a>(
+pub fn find_block_data<'a>(
     file: &'a mut Value,
     block_id: &str,
 ) -> Result<&'a mut Map<String, Value>, String> {

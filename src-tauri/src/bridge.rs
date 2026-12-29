@@ -173,7 +173,7 @@ async fn answer(stream: TcpStream, token: &str, on_change: &(dyn Fn(String) + Se
 }
 
 /// A fresh random token (hex), from the OS random source.
-fn new_token() -> Result<String, String> {
+pub(crate) fn new_token() -> Result<String, String> {
     let mut bytes = [0u8; TOKEN_BYTES];
     getrandom::getrandom(&mut bytes).map_err(|error| format!("no random source: {error}"))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
