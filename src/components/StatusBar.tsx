@@ -1,4 +1,6 @@
+import { Bot } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
+import { canClaudeWrite } from "../claudeAccess";
 import { findDatabaseName } from "../domain/projectDatabases";
 import { activeConnection } from "../store/projectSnapshot";
 import { useGraftStore } from "../store/useGraftStore";
@@ -45,6 +47,7 @@ export function StatusBar() {
   const savedConnection = isServerConnection(connection)
     ? findSavedConnection(savedConnections, connection)
     : undefined;
+  const isClaudeAllowed = useGraftStore((s) => canClaudeWrite(s.claudeWriteAccess));
   const pendingMigrationCount = useGraftStore(outstandingMigrationCount);
   const actions = useGraftStore.getState;
   const completionStatus = COMPLETION_STATUS[useLanguageServerStatus()];
@@ -64,6 +67,15 @@ export function StatusBar() {
         <span className="production-badge" title="Changes on this server ask for confirmation before they run">
           production
         </span>
+      )}
+      {isClaudeAllowed && (
+        <button
+          className="claude-badge"
+          title="Claude can change this project's databases, except those on a server marked as production. Click to see or turn it off."
+          onClick={() => actions().setProjectSettingsOpen(true)}
+        >
+          <Bot size={12} /> Claude can write
+        </button>
       )}
       {isInTransaction && (
         <span className="statusbar__transaction" title="A block began a transaction: its changes are not saved yet">

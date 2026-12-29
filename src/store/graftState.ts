@@ -5,6 +5,7 @@
 import type { StateCreator } from "zustand";
 import type { AutoRefreshSlice } from "./slices/autoRefreshSlice";
 import type { BlocksSlice } from "./slices/blocksSlice";
+import type { ClaudeAccessSlice } from "./slices/claudeAccessSlice";
 import type { DataTransferSlice } from "./slices/dataTransferSlice";
 import type { DatabasesSlice } from "./slices/databasesSlice";
 import type { ExecutionSlice } from "./slices/executionSlice";
@@ -27,6 +28,7 @@ export type GraftState = ProjectSlice &
   UiSlice &
   HistorySlice &
   AutoRefreshSlice &
-  RowEditsSlice;
+  RowEditsSlice &
+  ClaudeAccessSlice;
 
 export type SliceCreator<Slice> = StateCreator<GraftState, [], [], Slice>;

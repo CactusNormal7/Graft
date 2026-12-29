@@ -1,8 +1,10 @@
 mod bridge;
+mod claude_access;
 mod claude_desktop;
 mod credentials;
 mod db;
 mod dialogs;
+mod file_lock;
 pub mod known_projects;
 pub mod mcp;
 mod menu;
@@ -108,6 +110,12 @@ pub fn run() {
             set_unsaved_changes,
             menu::set_project_commands_enabled,
             claude_desktop::install_in_claude_desktop,
+            claude_access::claude_write_access,
+            claude_access::allow_claude_writes,
+            claude_access::forbid_claude_writes,
+            claude_access::cover_database_for_claude,
+            claude_access::sync_production_servers,
+            claude_access::set_production_server,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -119,7 +127,10 @@ pub fn run() {
         }
         // App-level quit (e.g. Cmd+Q on macOS) bypasses the window close event.
         // `code: None` means a user/OS-initiated exit, not `app.exit(code)`.
-        if let RunEvent::ExitRequested { api, code: None, .. } = event {
+        if let RunEvent::ExitRequested {
+            api, code: None, ..
+        } = event
+        {
             if has_unsaved_changes(app) {
                 api.prevent_exit();
                 let handle = app.clone();

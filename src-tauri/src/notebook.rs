@@ -14,10 +14,13 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 use tauri::State;
 
+use crate::claude_access;
+use crate::file_lock;
 use crate::known_projects;
 use crate::scope::{Access, FileScope};
 
@@ -30,19 +33,39 @@ const FORBIDDEN_NAME_CHARS: &[char] = &['/', '\\', ':', '*', '?', '"', '<', '>',
 
 /// Write `contents` to `path` atomically: write a sibling temp file, then
 /// rename it over the target. A crash or a full disk mid-write leaves the
-/// previous file intact instead of a truncated project.
+/// previous file intact instead of a truncated project. The temp file is this
+/// write's own: the app and `graft-mcp` may be saving the same project.
 pub(crate) fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
     let file_name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
+    static WRITE_COUNT: AtomicU64 = AtomicU64::new(0);
+    let write_number = WRITE_COUNT.fetch_add(1, Ordering::Relaxed);
     let mut tmp_name = file_name.to_os_string();
-    tmp_name.push(".tmp");
+    tmp_name.push(format!(".{}-{write_number}.tmp", std::process::id()));
     let tmp = path.with_file_name(tmp_name);
 
-    fs::write(&tmp, contents)?;
-    fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
+    fs::write(&tmp, contents)
+        .and_then(|()| fs::rename(&tmp, path))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&tmp);
+        })
+}
+
+/// Write a project file. A link to it stays a link: the file it names is written.
+pub(crate) fn write_project(path: &Path, contents: &str) -> Result<(), String> {
+    let file = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    require_project_file(&file)?;
+    write_atomic(&file, contents).map_err(|error| error.to_string())
+}
+
+/// Whether `path` still holds `expected`. A file that is gone has nothing to lose.
+fn still_holds(path: &Path, expected: &str) -> Result<bool, String> {
+    match fs::read_to_string(path) {
+        Ok(current) => Ok(current == expected),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// `Ok` when `path` names a `.graft` project file.
@@ -170,14 +193,30 @@ pub fn read_text_file(scope: State<'_, FileScope>, path: String) -> Result<Strin
     read_granted(&scope, Path::new(&path))
 }
 
-/// Write notebook JSON (atomically) to a `.graft` file.
-#[tauri::command]
-pub fn save_notebook(path: String, contents: String) -> Result<(), String> {
+/// Write notebook JSON (atomically) to a `.graft` file. Given what the app
+/// `expected` there, answers false and writes nothing when the file changed
+/// since: the app has to look at that change first. Off the main thread, as it
+/// may wait for its turn.
+#[tauri::command(async)]
+pub fn save_notebook(
+    path: String,
+    contents: String,
+    expected: Option<String>,
+) -> Result<bool, String> {
     let path = Path::new(&path);
     require_project_file(path)?;
-    write_atomic(path, &contents).map_err(|e| e.to_string())?;
+    // Without the lock, saving still matters more than the narrow race left.
+    let _turn = file_lock::lock_files()
+        .inspect_err(|error| eprintln!("Saving without the lock: {error}"))
+        .ok();
+    if let Some(expected) = expected {
+        if !still_holds(path, &expected)? {
+            return Ok(false);
+        }
+    }
+    write_project(path, &contents)?;
     known_projects::remember_project(path);
-    Ok(())
+    Ok(true)
 }
 
 /// Read notebook JSON from a `.graft` file.
@@ -250,6 +289,7 @@ pub fn create_project_paths(dir: String, name: String) -> Result<ProjectPaths, S
         ));
     }
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    claude_access::forget_project(&project_path)?;
     Ok(ProjectPaths {
         project_path: project_path.to_string_lossy().into_owned(),
         db_path: db_path.to_string_lossy().into_owned(),
@@ -290,7 +330,7 @@ mod tests {
         let dir = scratch_dir("exists");
         let dir_str = dir.to_string_lossy().into_owned();
         let paths = create_project_paths(dir_str.clone(), "p".into()).unwrap();
-        save_notebook(paths.project_path, "{}".into()).unwrap();
+        save_notebook(paths.project_path, "{}".into(), None).unwrap();
         assert!(create_project_paths(dir_str, "p".into()).is_err());
         fs::remove_dir_all(&dir).ok();
     }
@@ -300,9 +340,9 @@ mod tests {
         let dir = scratch_dir("ext");
         let graft = dir.join("a.GRAFT").to_string_lossy().into_owned();
         let other = dir.join("a.txt").to_string_lossy().into_owned();
-        assert!(save_notebook(graft.clone(), "{}".into()).is_ok());
+        assert!(save_notebook(graft.clone(), "{}".into(), None).is_ok());
         assert_eq!(load_notebook(graft).unwrap(), "{}");
-        assert!(save_notebook(other.clone(), "x".into()).is_err());
+        assert!(save_notebook(other.clone(), "x".into(), None).is_err());
         assert!(load_notebook(other).is_err());
         fs::remove_dir_all(&dir).ok();
     }
@@ -345,7 +385,41 @@ mod tests {
         write_atomic(&file, "one").unwrap();
         write_atomic(&file, "two").unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "two");
-        assert!(!dir.join("n.graft.tmp").exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn does_not_save_over_a_change_the_app_has_not_seen() {
+        let dir = scratch_dir("expected");
+        let file = dir.join("n.graft");
+        let path = file.to_string_lossy().into_owned();
+        let save = |contents: &str, expected: &str| {
+            save_notebook(path.clone(), contents.into(), Some(expected.into())).unwrap()
+        };
+        assert!(save("one", "anything: there is no file"));
+        fs::write(&file, "from graft-mcp").unwrap();
+        assert!(!save("two", "one"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "from graft-mcp");
+        assert!(save("two", "from graft-mcp"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writes_through_a_link_to_a_project() {
+        let dir = scratch_dir("link");
+        let (file, link) = (dir.join("n.graft"), dir.join("link.graft"));
+        write_project(&file, "one").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        write_project(&link, "two").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "two");
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+
+        let elsewhere = dir.join("elsewhere.graft");
+        std::os::unix::fs::symlink(dir.join("notes.txt"), &elsewhere).unwrap();
+        fs::write(dir.join("notes.txt"), "mine").unwrap();
+        assert!(write_project(&elsewhere, "x").is_err(), "not a project");
         fs::remove_dir_all(&dir).ok();
     }
 

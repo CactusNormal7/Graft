@@ -4,24 +4,36 @@
 //! their databases.
 //!
 //! Guardrails:
-//! - the databases are only read: every query, block run and plan goes
-//!   through `db::run_read_only`, where the database itself refuses writes;
-//! - Claude may create and edit blocks, saved to the project file, but
-//!   nothing it writes is run: the user reviews and runs blocks in the app;
+//! - every query, block run and plan goes through `db::run_read_only`, where
+//!   the database itself refuses writes;
+//! - `execute_write` alone changes a database, when the user allowed it for
+//!   that project in Graft (`claude_access`), never on a server marked as
+//!   production, and leaves a block that records it (see `execute_write.rs`);
+//! - Claude may create and edit blocks, saved to the project file, but they
+//!   are not run: the user reviews and runs them in the app;
 //! - only the projects named on the command line are reachable, or, with no
 //!   argument, the projects opened in Graft (`known_projects`): never a path
 //!   the client sends;
 //! - passwords stay in the OS keychain, never in an answer.
 
 mod blocks;
+mod confirmations;
+mod execute_write;
 mod inserts;
 mod project;
 mod prompts;
 mod resources;
+mod row_reach;
+mod sql_lexer;
 mod sql_text;
+mod write_guard;
+mod write_trace;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
+use crate::claude_access;
+use crate::file_lock;
 use crate::known_projects::KnownProjects;
 
 use rmcp::handler::server::router::{prompt::PromptRouter, tool::ToolRouter};
@@ -38,9 +50,11 @@ use rmcp::{
     ServiceExt,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::db::{self, ConnectionConfig, QueryResult};
 use blocks::{BlockPatch, NewBlock};
+use confirmations::Confirmations;
 use inserts::Dialect;
 use project::{Project, ProjectDatabase};
 use resources::ResourceTarget;
@@ -53,11 +67,22 @@ const INSTRUCTIONS: &str = "Graft is a SQL editor on a canvas: a project holds S
 then get_schema and list_blocks. run_query, run_block, explain_query and generate_inserts only \
 read: the database refuses any statement that would change it. To propose a change (a migration, \
 a fix), write it into a block with create_block or update_block: it is saved to the project and \
-shown on the canvas, and the user reviews and runs it in Graft.";
+shown on the canvas, and the user reviews and runs it in Graft. execute_write runs a change \
+itself, when the user asks for it: it only works on projects whose claude_can_write is true, \
+which the user alone can turn on in Graft's project settings, and never on a server marked as \
+production. Each run is recorded as a block on the canvas. When it asks for a confirmation, ask \
+the user before you confirm.";
 
 #[derive(Clone)]
 pub struct GraftServer {
     projects: ProjectScope,
+    /// Where the user's permissions are; None without a user data directory.
+    access_file: Option<PathBuf>,
+    confirmations: Arc<Mutex<Confirmations>>,
+    /// Held by the write in progress.
+    write_turn: Arc<tokio::sync::Mutex<()>>,
+    /// Held while a project file is read, changed and written back.
+    file_turn: Arc<tokio::sync::Mutex<()>>,
     tool_router: ToolRouter<Self>,
     prompt_router: PromptRouter<Self>,
 }
@@ -144,10 +169,28 @@ struct InsertsArgs {
     database: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct ExecuteWriteArgs {
+    /// Project name or path, as list_projects gives it.
+    project: String,
+    /// One or more statements separated by `;`, in the database's dialect, without BEGIN or
+    /// COMMIT: they are applied together or not at all.
+    sql: String,
+    /// Database name, as list_projects gives it; the main database when left out.
+    database: Option<String>,
+    /// Page that receives the block recording this write; the first page when left out.
+    page: Option<String>,
+    /// Only for a call that was refused with a token: that token, once the user agreed.
+    confirmation_token: Option<String>,
+}
+
 #[derive(Serialize)]
 struct ProjectSummary {
     name: String,
     path: String,
+    /// Whether the user lets execute_write change its databases.
+    claude_can_write: bool,
     databases: Vec<DatabaseSummary>,
     block_count: usize,
 }
@@ -177,6 +220,10 @@ impl GraftServer {
     pub fn new(projects: ProjectScope) -> Self {
         Self {
             projects,
+            access_file: claude_access::default_path(),
+            confirmations: Arc::default(),
+            write_turn: Arc::default(),
+            file_turn: Arc::default(),
             tool_router: Self::tool_router(),
             prompt_router: Self::prompt_router(),
         }
@@ -188,7 +235,7 @@ impl GraftServer {
             .projects
             .paths()?
             .iter()
-            .map(|path| Project::load(path).map(|project| summarize(&project)))
+            .map(|path| Project::load(path).map(|project| self.summarize(&project)))
             .collect::<Result<_, _>>()?;
         to_json(&summaries)
     }
@@ -319,18 +366,16 @@ impl GraftServer {
     ) -> Result<String, String> {
         let project = self.find_project(&args.project)?;
         let database_id = project.database(args.database.as_deref())?.id.clone();
-        let mut file = project::read_project_json(&project.path)?;
-        let placed = blocks::create_block(
-            &mut file,
-            NewBlock {
-                sql: args.sql,
-                title: args.title,
-                block_type: args.block_type,
-                page: args.page,
-                database_id,
-            },
-        )?;
-        save_and_show(&project.path, &file).await?;
+        let new_block = NewBlock {
+            sql: args.sql,
+            title: args.title,
+            block_type: args.block_type,
+            page: args.page,
+            database_id,
+        };
+        let placed = self
+            .edit_project(&project.path, |file| blocks::create_block(file, new_block))
+            .await?;
         to_json(&serde_json::json!({ "id": placed.id, "page": placed.page }))
     }
 
@@ -342,15 +387,41 @@ impl GraftServer {
         Parameters(args): Parameters<UpdateBlockArgs>,
     ) -> Result<String, String> {
         let project = self.find_project(&args.project)?;
-        let mut file = project::read_project_json(&project.path)?;
         let patch = BlockPatch {
             sql: args.sql,
             title: args.title,
             block_type: args.block_type,
         };
-        blocks::update_block(&mut file, &args.block_id, patch)?;
-        save_and_show(&project.path, &file).await?;
+        self.edit_project(&project.path, |file| {
+            blocks::update_block(file, &args.block_id, patch)
+        })
+        .await?;
         to_json(&serde_json::json!({ "id": args.block_id }))
+    }
+
+    #[tool(
+        description = "Change a project's database: INSERT, UPDATE, DELETE, and changes of \
+                       structure (CREATE, ALTER, DROP…). Refused unless the user turned it on for \
+                       this project in Graft, and always on a server marked as production. The \
+                       statements run in one transaction: if one fails, none is applied. On MySQL \
+                       and MariaDB, send each change of structure alone. An UPDATE or DELETE \
+                       without WHERE, a DROP, a TRUNCATE and the like are first refused with a \
+                       confirmation_token: ask the user, then call again with it. Answers the rows \
+                       affected; every run is recorded as a block on the canvas. Use run_query to \
+                       read.",
+        annotations(
+            title = "Change a database",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn execute_write(
+        &self,
+        Parameters(args): Parameters<ExecuteWriteArgs>,
+    ) -> Result<String, String> {
+        self.run_write(args).await
     }
 }
 
@@ -466,22 +537,50 @@ impl GraftServer {
             )),
         }
     }
-}
 
-fn summarize(project: &Project) -> ProjectSummary {
-    ProjectSummary {
-        name: project.name.clone(),
-        path: project.path.to_string_lossy().into_owned(),
-        databases: project
-            .databases
-            .iter()
-            .map(|database| DatabaseSummary {
-                name: database.name.clone(),
-                engine: engine_name(&database.connection),
-                location: describe_location(&database.connection),
-            })
-            .collect(),
-        block_count: project.blocks.len(),
+    fn summarize(&self, project: &Project) -> ProjectSummary {
+        ProjectSummary {
+            name: project.name.clone(),
+            path: project.path.to_string_lossy().into_owned(),
+            claude_can_write: self
+                .access_file
+                .as_deref()
+                .is_some_and(|file| claude_access::is_project_allowed(file, &project.path)),
+            databases: project
+                .databases
+                .iter()
+                .map(|database| DatabaseSummary {
+                    name: database.name.clone(),
+                    engine: engine_name(&database.connection),
+                    location: describe_location(&database.connection),
+                })
+                .collect(),
+            block_count: project.blocks.len(),
+        }
+    }
+
+    /// Change a project file and, when the app has it open, have it show the
+    /// change at once (live bridge). A closed app is fine: it reads the file
+    /// when it next opens it.
+    async fn edit_project<T>(
+        &self,
+        path: &Path,
+        edit: impl FnOnce(&mut Value) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let outcome = {
+            let _turn = self.file_turn.lock().await;
+            // The app and the other graft-mcp processes write there too.
+            let _files = file_lock::lock_files()?;
+            let mut file = project::read_project_json(path)?;
+            let outcome = edit(&mut file)?;
+            project::write_project_json(path, &file)?;
+            outcome
+        };
+        if let Some(bridge_file) = crate::bridge::default_path() {
+            let project_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            crate::bridge::notify(&bridge_file, &project_path).await;
+        }
+        Ok(outcome)
     }
 }
 
@@ -501,18 +600,6 @@ fn describe_location(connection: &ConnectionConfig) -> String {
             server.user, server.host, server.port, server.database
         ),
     }
-}
-
-/// Save the edited project and, when the app has it open, have it show the
-/// change at once (live bridge). A closed app is fine: it reads the file when
-/// it next opens it.
-async fn save_and_show(path: &std::path::Path, file: &serde_json::Value) -> Result<(), String> {
-    project::write_project_json(path, file)?;
-    if let Some(bridge_file) = crate::bridge::default_path() {
-        let project_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        crate::bridge::notify(&bridge_file, &project_path).await;
-    }
-    Ok(())
 }
 
 /// `sql` run read-only on `database`, its first rows only.

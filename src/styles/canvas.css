@@ -428,6 +428,41 @@
   background: var(--error-dim);
 }
 
+/* What came of the SQL Claude ran, under the block that records it. */
+.claude-run {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 50%;
+  padding: 8px 12px;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+
+.claude-run--running { background: var(--panel-2); color: var(--text-2); }
+.claude-run--applied { background: var(--success-dim); color: var(--success-text); }
+.claude-run--failed { background: var(--error-dim); color: var(--error-text); }
+.claude-run--unknown { background: var(--warning-dim); color: var(--warning-text); }
+
+.claude-run__line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.claude-run__edited {
+  color: var(--warning-text);
+}
+
+.claude-run__error {
+  margin: 0;
+  font-size: var(--mono-size-sm);
+  white-space: pre-wrap;
+}
+
 /* Results get twice the editor's share of a block's height. */
 .block-result {
   display: flex;

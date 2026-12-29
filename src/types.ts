@@ -6,6 +6,7 @@ import type { RunRecord } from "./domain/runHistory";
 import type { MigrationApplication } from "./domain/migrationStatus";
 import type { RunCondition } from "./domain/runConditions";
 import type { ParameterValue } from "./domain/queryParameters";
+import type { ClaudeRun } from "./domain/claudeRun";
 import type { RowChanges } from "./domain/rowChanges";
 import type { RowEditsByResultSet } from "./domain/rowEdits";
 
@@ -125,6 +126,8 @@ export interface SqlBlockData {
   rowEdits?: RowEditsByResultSet;
   /** Blocks written from changes made in a result's rows. */
   rowChanges?: RowChanges;
+  /** Blocks recording SQL Claude ran: what came of it. Written by graft-mcp only. */
+  claudeRun?: ClaudeRun;
   /** Migration blocks: when and where it last ran in full without error. */
   appliedMigration?: MigrationApplication;
   /** The added project database it runs on (see domain/projectDatabases); absent: the main one. */

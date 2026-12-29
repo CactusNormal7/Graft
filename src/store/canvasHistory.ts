@@ -30,6 +30,7 @@ const LIVE_DATA_FIELDS = [
   "baseline",
   "rowEdits",
   "rowChanges",
+  "claudeRun",
   "appliedMigration",
   "linkedResultId",
   "emitToBlock",

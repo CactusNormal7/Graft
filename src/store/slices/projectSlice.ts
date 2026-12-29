@@ -26,12 +26,13 @@ import { confirmMovingDatabase, withoutRowEditsLeftBehind } from "../pendingRowE
 import { loadRecentProjects, withRecentProject, withoutRecentProject } from "../recentProjects";
 import {
   loadSavedConnections,
+  savedConnectionLabel,
   withSavedConnection,
-  withProductionFlag,
   withSavedConnectionName,
   withoutSavedConnection,
   type SavedConnection,
 } from "../savedConnections";
+import { NO_CLAUDE_ACCESS } from "./claudeAccessSlice";
 import { buildSampleCanvas } from "../sampleCanvas";
 import {
   forgetProjectFileContents,
@@ -39,7 +40,8 @@ import {
   readOutsideChange,
   rememberProjectFileContents,
 } from "../projectFileSync";
-import { mergeExternalBlocks } from "../../domain/externalMerge";
+import { keepClaudeRuns, mergeExternalBlocks } from "../../domain/externalMerge";
+import { findClaudeRunNews, mayHaveChangedStructure, type FinishedRun } from "../../domain/claudeRun";
 import { describeSchemaChanges, diffSchemas, hasSchemaChanges, summarizeSchemaChanges } from "../../domain/schemaChanges";
 import { compareSchemas } from "../../domain/schemaCompare";
 import {
@@ -110,9 +112,9 @@ export interface ProjectSlice {
   openProjectFromDialog: () => Promise<void>;
   closeProject: () => Promise<void>;
   removeRecentProject: (projectPath: string) => void;
-  forgetSavedConnection: (id: string) => void;
+  /** Asks first when the connection is marked as production: the mark goes with it. */
+  forgetSavedConnection: (id: string) => Promise<void>;
   renameSavedConnection: (id: string, name: string) => void;
-  setSavedConnectionProduction: (id: string, isProduction: boolean) => void;
   renameProject: (name: string) => void;
   /** Point the project at another SQLite file (picked in a native dialog). */
   relinkDatabaseFromDialog: () => Promise<void>;
@@ -143,6 +145,9 @@ function flattenSchema(dbSchema: DbSchema): Record<string, string[]> {
   return Object.fromEntries(dbSchema.map((table) => [table.name, table.columns.map((column) => column.name)]));
 }
 
+/** Without a write from Claude for this long, its burst is over. */
+const CLAUDE_PAUSE_MS = 500;
+
 const EMPTY_PROJECT = {
   projectName: null,
   projectPath: null,
@@ -161,6 +166,7 @@ const EMPTY_PROJECT = {
   edges: [],
   focusedBlockId: null,
   pageViewports: {},
+  claudeWriteAccess: NO_CLAUDE_ACCESS,
 };
 
 function singlePage(page: Omit<Page, "id" | "name">): Page {
@@ -190,10 +196,13 @@ async function closeDatabaseSession(state: GraftState) {
   await state.refreshTransactionState();
 }
 
-async function writeProjectFile(state: GraftState, projectPath: string) {
+/** Save the project; false, and nothing written, when the file on disk is no
+ *  longer `expected` (null: whatever it is). */
+async function writeProjectFile(state: GraftState, projectPath: string, expected: string | null): Promise<boolean> {
   const contents = JSON.stringify(serializeProject(snapshotProject(state)), null, 2);
-  await invoke("save_notebook", { path: projectPath, contents });
-  rememberProjectFileContents(contents);
+  const isWritten = await invoke<boolean>("save_notebook", { path: projectPath, contents, expected });
+  if (isWritten) rememberProjectFileContents(contents);
+  return isWritten;
 }
 
 /** Ask whether to reload a project file changed outside Graft, losing unsaved work. */
@@ -227,7 +236,9 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     });
   };
 
-  let isCheckingProjectFile = false;
+  /** The last check of the project file asked for: they run one after the
+   *  other, so a change written during one is seen by the next. */
+  let lastProjectFileCheck: Promise<boolean> = Promise.resolve(false);
 
   /** Put the project read from `contents` on screen, on `preferredPageId`
    *  when it still exists. Throws when the file cannot be read as a project. */
@@ -257,6 +268,52 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     rememberProjectFileContents(contents);
     markProjectSaved(get());
     set({ isDirty: false });
+    void get().refreshClaudeAccess();
+  };
+
+  let schemaRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Refresh the schema once Claude pauses, not at each of its writes. */
+  const refreshSchemaAfterClaude = () => {
+    clearTimeout(schemaRefreshTimer);
+    schemaRefreshTimer = setTimeout(() => void get().refreshSchema(), CLAUDE_PAUSE_MS);
+  };
+
+  /** Tell what came of the SQL Claude ran, and show what it changed. */
+  const reportClaudeRuns = (finishedRuns: FinishedRun[]) => {
+    for (const { title, pageName, run } of finishedRuns) {
+      const where = `See "${title}" on page "${pageName}".`;
+      if (run.outcome === "applied") get().notify("success", `Claude changed ${run.database}.`, where);
+      else if (run.outcome === "failed") get().notify("error", `Claude's change to ${run.database} failed.`, where);
+      else get().notify("error", `Claude's change to ${run.database}: outcome unknown.`, where);
+    }
+    if (finishedRuns.some(({ run }) => mayHaveChangedStructure(run))) refreshSchemaAfterClaude();
+  };
+
+  const showPages = (changedPages: Page[]): Page[] => {
+    const pages = changedPages.map((page) => ({ ...page, nodes: sortGroupsFirst(page.nodes) }));
+    const activePage = pages.find((page) => page.id === get().activePageId) ?? pages[0];
+    const knownIds = new Set(get().nodes.map((node) => node.id));
+    get().exemptFromUndo(activePage.nodes.filter((node) => "claudeRun" in node.data && !knownIds.has(node.id)));
+    set({ pages, nodes: activePage.nodes, edges: activePage.edges });
+    return pages;
+  };
+
+  /** The user keeps the open version: the next save replaces the one on disk,
+   *  except the records of what Claude ran, which are taken from it. */
+  const keepOpenVersion = (changedContents: string) => {
+    const baseContents = knownProjectFileContents();
+    rememberProjectFileContents(changedContents);
+    if (baseContents === null) return;
+    let base: NotebookFile;
+    let theirs: NotebookFile;
+    try {
+      base = JSON.parse(baseContents) as NotebookFile;
+      theirs = JSON.parse(changedContents) as NotebookFile;
+    } catch {
+      return; // Not JSON any more: it holds no record to keep.
+    }
+    showPages(keepClaudeRuns(base, theirs, pagesWithActiveCommitted(get()), (node) => deserializeNodes([node])[0]));
   };
 
   /** Merge the blocks Claude created or edited in the file (graft-mcp) into
@@ -274,19 +331,46 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       return false; // Not JSON any more: the reload question reports it.
     }
     const hadUnsavedChanges = hasUnsavedChanges(get());
-    const merged = mergeExternalBlocks(base, theirs, pagesWithActiveCommitted(get()), (node) =>
+    const pagesBefore = pagesWithActiveCommitted(get());
+    const merged = mergeExternalBlocks(base, theirs, pagesBefore, (node) =>
       deserializeNodes([node])[0],
     );
     if (!merged) return false;
-    const pages = merged.map((page) => ({ ...page, nodes: sortGroupsFirst(page.nodes) }));
-    const activePage = pages.find((page) => page.id === get().activePageId) ?? pages[0];
-    set({ pages, nodes: activePage.nodes, edges: activePage.edges });
+    const pages = showPages(merged);
     rememberProjectFileContents(changedContents);
     // Without local edits the project now matches the file; otherwise it stays
     // unsaved, and the next save writes the merged result.
     if (!hadUnsavedChanges) markProjectSaved(get());
     set({ isDirty: hasUnsavedChanges(get()) });
+    const { finished, hasStarted } = findClaudeRunNews(pagesBefore, pages);
+    reportClaudeRuns(finished);
+    // A run that starts is reported once it is over.
+    if (finished.length === 0 && !hasStarted) {
+      get().notify("info", "Blocks changed outside Graft (by Claude) are on the canvas.");
+    }
     return true;
+  };
+
+  /** One check of the project file; see `checkProjectFileOnDisk`. */
+  const checkProjectFileNow = async (): Promise<boolean> => {
+    const { projectPath } = get();
+    if (!projectPath) return false;
+    try {
+      const changedContents = await readOutsideChange(projectPath);
+      if (changedContents === null) return false;
+      if (mergeOutsideBlockChanges(changedContents)) return true;
+      if (unsavedWork(get()).length > 0 && !(await confirmReloadOverUnsavedChanges(get()))) {
+        keepOpenVersion(changedContents);
+        return false;
+      }
+      showProject(projectPath, changedContents, get().activePageId);
+      get().notify("info", `Reloaded "${get().projectName}": the file changed outside Graft.`);
+      void get().refreshSchema();
+      return true;
+    } catch (error) {
+      get().notify("error", "Could not reload the project changed on disk.", String(error));
+      return false;
+    }
   };
 
   return {
@@ -340,7 +424,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       // Introspecting also creates a new SQLite file, so the very first save
       // already carries the schema and the database exists on disk.
       await get().refreshSchema({ mayCreateDatabase: true });
-      await writeProjectFile(get(), paths.projectPath);
+      await writeProjectFile(get(), paths.projectPath, null);
       markProjectSaved(get());
       set({ isDirty: false });
       rememberCurrentProject();
@@ -363,32 +447,9 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       void get().refreshSchema();
     },
 
-    checkProjectFileOnDisk: async () => {
-      const { projectPath } = get();
-      if (!projectPath || isCheckingProjectFile) return false;
-      isCheckingProjectFile = true;
-      try {
-        const changedContents = await readOutsideChange(projectPath);
-        if (changedContents === null) return false;
-        if (mergeOutsideBlockChanges(changedContents)) {
-          get().notify("info", "Blocks changed outside Graft (by Claude) are on the canvas.");
-          return true;
-        }
-        if (unsavedWork(get()).length > 0 && !(await confirmReloadOverUnsavedChanges(get()))) {
-          // Keeping the open version: the next save replaces the outside one, as chosen.
-          rememberProjectFileContents(changedContents);
-          return false;
-        }
-        showProject(projectPath, changedContents, get().activePageId);
-        get().notify("info", `Reloaded "${get().projectName}": the file changed outside Graft.`);
-        void get().refreshSchema();
-        return true;
-      } catch (error) {
-        get().notify("error", "Could not reload the project changed on disk.", String(error));
-        return false;
-      } finally {
-        isCheckingProjectFile = false;
-      }
+    checkProjectFileOnDisk: () => {
+      lastProjectFileCheck = lastProjectFileCheck.then(checkProjectFileNow);
+      return lastProjectFileCheck;
     },
 
     openProjectFromDialog: async () => {
@@ -414,11 +475,22 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     removeRecentProject: (projectPath) =>
       set({ recentProjects: withoutRecentProject(get().recentProjects, projectPath) }),
 
-    forgetSavedConnection: (id) => set({ savedConnections: withoutSavedConnection(get().savedConnections, id) }),
+    forgetSavedConnection: async (id) => {
+      const saved = get().savedConnections.find((candidate) => candidate.id === id);
+      if (!saved) return;
+      if (saved.isProduction) {
+        const isConfirmed = await confirmDialog(
+          "Forget a production server?",
+          `${savedConnectionLabel(saved)} is marked as production. Forgotten, it is no longer: Graft stops asking before changes on it, and Claude may change it in the projects that allow Claude to.`,
+          "Forget",
+        );
+        if (!isConfirmed) return;
+        await get().setSavedConnectionProduction(id, false);
+      }
+      set({ savedConnections: withoutSavedConnection(get().savedConnections, id) });
+    },
     renameSavedConnection: (id, name) =>
       set({ savedConnections: withSavedConnectionName(get().savedConnections, id, name) }),
-    setSavedConnectionProduction: (id, isProduction) =>
-      set({ savedConnections: withProductionFlag(get().savedConnections, id, isProduction) }),
 
     renameProject: (name) => {
       const trimmed = name.trim();
@@ -446,6 +518,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       set(withoutRowEditsLeftBehind(get(), null, next));
       // The explorer follows the main database to its new place.
       set({ connection: next, activeDatabaseId: null, mainDbSchema: [] });
+      await get().includeDatabaseForClaude(next);
       await get().refreshSchema();
       if (get().dbStatus === "ok") get().notify("success", "Database connected.", describeConnection(next));
     },
@@ -532,7 +605,8 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       // Never write over an outside change unseen: this asks first, or reloads.
       if (await get().checkProjectFileOnDisk()) return;
       try {
-        await writeProjectFile(get(), projectPath);
+        // Changed since the check (graft-mcp is writing too): look at it first.
+        if (!(await writeProjectFile(get(), projectPath, knownProjectFileContents()))) return get().saveProject();
       } catch (error) {
         get().notify("error", "Could not save the project.", String(error));
         return;

@@ -38,6 +38,7 @@ import { describeConnection, describeTarget, isServerConnection, type DbConnecti
 import { databaseChoices, findDatabaseConnection, findDatabaseName } from "../../domain/projectDatabases";
 import { relativeTime } from "../../domain/relativeTime";
 import { cutAfterStatements, hasEveryStatement, holdsRowChanges, isAsWritten } from "../../domain/rowChanges";
+import { recordsClaudeRun } from "../../domain/claudeRun";
 import { totalRowEdits } from "../../domain/rowEdits";
 import { isTransactionScript } from "../../domain/transactionScript";
 import {
@@ -467,11 +468,23 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
     };
   };
 
+  /** Launching SQL that Claude already ran on the database. */
+  const claudeRunConcern = ({ id }: BlockRun): RunConcern | null => {
+    const block = findSqlBlock(get(), id);
+    if (!block?.data.claudeRun || !recordsClaudeRun(block.data) || block.data.claudeRun.outcome === "failed") return null;
+    return {
+      title: "Run what Claude ran again?",
+      message: `"${block.data.title}" records SQL that Claude already ran on ${block.data.claudeRun.database}. Running it makes its changes a second time.`,
+      okLabel: "Run again",
+    };
+  };
+
   /** Ask once, whatever there is to agree to. Resolves to whether the run
    *  may go ahead. */
   const confirmRun = async (runs: BlockRun[]): Promise<boolean> => {
     const concerns = [
       ...runs.map(rowChangesConcern),
+      ...runs.map(claudeRunConcern),
       pendingEditsConcern(runs.map(({ id }) => id)),
       productionConcern(runs),
     ].filter((concern) => concern !== null);
@@ -481,18 +494,18 @@ export const createExecutionSlice: SliceCreator<ExecutionSlice> = (set, get) => 
   };
 
   /** Run `ids` in order, after confirmation when they change production or
-   *  replace edited rows. Row changes stay out: each set of them is applied
-   *  once, by launching its own block. */
+   *  replace edited rows. Row changes and the records of what Claude ran stay
+   *  out: they are applied once, or again only by launching their own block. */
   const runConfirmedSequence = async (ids: string[]) => {
     const isLeftOut = (id: string) => {
       const block = findSqlBlock(get(), id);
-      return block !== undefined && holdsRowChanges(block.data);
+      return block !== undefined && (holdsRowChanges(block.data) || recordsClaudeRun(block.data));
     };
     const leftOutTitles = ids.filter(isLeftOut).map((id) => findSqlBlock(get(), id)!.data.title);
     const launchedIds = ids.filter((id) => !isLeftOut(id));
     if (!(await confirmRun(launchedIds.map((id) => ({ id }))))) return;
     if (leftOutTitles.length > 0) {
-      get().notify("info", `Left out ${quotedList(leftOutTitles)}.`, "Row changes only run when you launch their own block.");
+      get().notify("info", `Left out ${quotedList(leftOutTitles)}.`, "Row changes, and what Claude already ran, only run when you launch their own block.");
     }
     await runSequence(launchedIds);
   };

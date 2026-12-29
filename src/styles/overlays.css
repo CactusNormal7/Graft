@@ -654,3 +654,20 @@
   color: var(--muted-2);
   font-style: italic;
 }
+
+/* The databases Claude may change, under the switch that allows it. */
+.claude-databases {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 0 26px;
+  list-style: none;
+}
+
+.claude-databases__item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
