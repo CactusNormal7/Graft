@@ -8,10 +8,12 @@
  *  - mine:   the open project's pages, maybe with unsaved edits.
  *
  * Only what graft-mcp does is merged: new SQL blocks, a block's SQL, title or
- * type, and the record of a run by Claude (which only graft-mcp writes). Anything else that differs (pages, zones, links, favorites,
- * connections), a block both sides changed differently, a block they deleted
- * or a block mine deleted and theirs changed → null: the caller falls back to
- * asking the user, as for any outside change.
+ * type, and the record of a run by Claude (which only graft-mcp writes).
+ * Anything else that differs (pages, zones, links, favorites, connections), a
+ * block both sides changed differently, a block they deleted or a block mine
+ * deleted and theirs changed → null: the caller falls back to asking the user,
+ * as for any outside change. If the user keeps mine, `keepClaudeRuns` still
+ * takes the records of the runs: they tell what happened to a database.
  *
  * Pure module: no React, no store, no Tauri.
  */
@@ -78,8 +80,8 @@ function mergePageBlocks<Node extends MergeNode>(
       nodes.push(toNode(their));
       continue;
     }
-    const theirRun = (their.data as Partial<SqlBlockData>).claudeRun;
-    if (!isDeepEqual((baseNode.data as Partial<SqlBlockData>).claudeRun, theirRun)) {
+    const theirRun = runOf(their);
+    if (!isDeepEqual(runOf(baseNode), theirRun)) {
       if (!mineNode) return null; // the record of a run I deleted
       nodes[mineIndex] = { ...mineNode, data: { ...(mineNode.data as object), claudeRun: theirRun } };
     }
@@ -93,6 +95,35 @@ function mergePageBlocks<Node extends MergeNode>(
   }
   return nodes;
 }
+
+/** `mine` with the records of Claude's runs that are new or completed in
+ *  `theirs`, whatever else differs. One whose page is gone goes to the first. */
+export function keepClaudeRuns<Node extends MergeNode, Page extends MergePage<Node>>(
+  base: NotebookFile,
+  theirs: NotebookFile,
+  mine: Page[],
+  toNode: (node: NotebookNode) => Node,
+): Page[] {
+  const runBefore = new Map((base.pages ?? []).flatMap((page) => page.nodes.map((node) => [node.id, runOf(node)])));
+  const pages = mine.map((page) => ({ ...page, nodes: [...page.nodes] }));
+  for (const theirPage of theirs.pages ?? []) {
+    for (const their of theirPage.nodes) {
+      const claudeRun = runOf(their);
+      if (!claudeRun || isDeepEqual(claudeRun, runBefore.get(their.id))) continue;
+      const holder = pages.find((page) => page.nodes.some((node) => node.id === their.id));
+      if (holder) {
+        holder.nodes = holder.nodes.map((node) =>
+          node.id === their.id ? { ...node, data: { ...(node.data as object), claudeRun } } : node,
+        );
+      } else {
+        (pages.find((page) => page.id === theirPage.id) ?? pages[0]).nodes.push(toNode(their));
+      }
+    }
+  }
+  return pages;
+}
+
+const runOf = (node: MergeNode) => (node.data as Partial<SqlBlockData>).claudeRun;
 
 function editableFields(data: unknown): EditableFields {
   const block = data as Partial<SqlBlockData>;

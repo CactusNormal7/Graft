@@ -40,7 +40,7 @@ import {
   readOutsideChange,
   rememberProjectFileContents,
 } from "../projectFileSync";
-import { mergeExternalBlocks } from "../../domain/externalMerge";
+import { keepClaudeRuns, mergeExternalBlocks } from "../../domain/externalMerge";
 import { findClaudeRunNews, type FinishedRun } from "../../domain/claudeRun";
 import { describeSchemaChanges, diffSchemas, hasSchemaChanges, summarizeSchemaChanges } from "../../domain/schemaChanges";
 import { compareSchemas } from "../../domain/schemaCompare";
@@ -193,10 +193,13 @@ async function closeDatabaseSession(state: GraftState) {
   await state.refreshTransactionState();
 }
 
-async function writeProjectFile(state: GraftState, projectPath: string) {
+/** Save the project; false, and nothing written, when the file on disk is no
+ *  longer `expected` (null: whatever it is). */
+async function writeProjectFile(state: GraftState, projectPath: string, expected: string | null): Promise<boolean> {
   const contents = JSON.stringify(serializeProject(snapshotProject(state)), null, 2);
-  await invoke("save_notebook", { path: projectPath, contents });
-  rememberProjectFileContents(contents);
+  const isWritten = await invoke<boolean>("save_notebook", { path: projectPath, contents, expected });
+  if (isWritten) rememberProjectFileContents(contents);
+  return isWritten;
 }
 
 /** Ask whether to reload a project file changed outside Graft, losing unsaved work. */
@@ -276,6 +279,32 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     if (finishedRuns.some(({ run }) => run.outcome !== "failed")) void get().refreshSchema();
   };
 
+  const showPages = (changedPages: Page[]): Page[] => {
+    const pages = changedPages.map((page) => ({ ...page, nodes: sortGroupsFirst(page.nodes) }));
+    const activePage = pages.find((page) => page.id === get().activePageId) ?? pages[0];
+    const knownIds = new Set(get().nodes.map((node) => node.id));
+    get().exemptFromUndo(activePage.nodes.filter((node) => "claudeRun" in node.data && !knownIds.has(node.id)));
+    set({ pages, nodes: activePage.nodes, edges: activePage.edges });
+    return pages;
+  };
+
+  /** The user keeps the open version: the next save replaces the one on disk,
+   *  except the records of what Claude ran, which are taken from it. */
+  const keepOpenVersion = (changedContents: string) => {
+    const baseContents = knownProjectFileContents();
+    rememberProjectFileContents(changedContents);
+    if (baseContents === null) return;
+    let base: NotebookFile;
+    let theirs: NotebookFile;
+    try {
+      base = JSON.parse(baseContents) as NotebookFile;
+      theirs = JSON.parse(changedContents) as NotebookFile;
+    } catch {
+      return; // Not JSON any more: it holds no record to keep.
+    }
+    showPages(keepClaudeRuns(base, theirs, pagesWithActiveCommitted(get()), (node) => deserializeNodes([node])[0]));
+  };
+
   /** Merge the blocks Claude created or edited in the file (graft-mcp) into
    *  the open project, unsaved edits kept. False when the change is anything
    *  else, or conflicts: the caller then offers to reload. */
@@ -296,9 +325,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       deserializeNodes([node])[0],
     );
     if (!merged) return false;
-    const pages = merged.map((page) => ({ ...page, nodes: sortGroupsFirst(page.nodes) }));
-    const activePage = pages.find((page) => page.id === get().activePageId) ?? pages[0];
-    set({ pages, nodes: activePage.nodes, edges: activePage.edges });
+    const pages = showPages(merged);
     rememberProjectFileContents(changedContents);
     // Without local edits the project now matches the file; otherwise it stays
     // unsaved, and the next save writes the merged result.
@@ -322,8 +349,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       if (changedContents === null) return false;
       if (mergeOutsideBlockChanges(changedContents)) return true;
       if (unsavedWork(get()).length > 0 && !(await confirmReloadOverUnsavedChanges(get()))) {
-        // Keeping the open version: the next save replaces the outside one, as chosen.
-        rememberProjectFileContents(changedContents);
+        keepOpenVersion(changedContents);
         return false;
       }
       showProject(projectPath, changedContents, get().activePageId);
@@ -387,7 +413,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       // Introspecting also creates a new SQLite file, so the very first save
       // already carries the schema and the database exists on disk.
       await get().refreshSchema({ mayCreateDatabase: true });
-      await writeProjectFile(get(), paths.projectPath);
+      await writeProjectFile(get(), paths.projectPath, null);
       markProjectSaved(get());
       set({ isDirty: false });
       rememberCurrentProject();
@@ -568,7 +594,8 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       // Never write over an outside change unseen: this asks first, or reloads.
       if (await get().checkProjectFileOnDisk()) return;
       try {
-        await writeProjectFile(get(), projectPath);
+        // Changed since the check (graft-mcp is writing too): look at it first.
+        if (!(await writeProjectFile(get(), projectPath, knownProjectFileContents()))) return get().saveProject();
       } catch (error) {
         get().notify("error", "Could not save the project.", String(error));
         return;

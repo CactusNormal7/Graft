@@ -94,9 +94,10 @@ impl GraftServer {
         let location = format!("block {} on page \"{}\"", placed.id, placed.page);
         let trace_note = match recorded {
             Ok(()) => format!("Recorded in {location}."),
-            Err(error) => {
-                format!("The outcome could not be saved in {location} ({error}): tell the user.")
-            }
+            Err(error) => format!(
+                "WARNING: the outcome could not be saved in {location} ({error}), which still says \
+                 it is running: tell the user."
+            ),
         };
         answer(&statements, outcome, &trace_note)
     }
@@ -387,13 +388,10 @@ mod tests {
             );
             let access = json!({ "productionServers": [], "projects": projects });
             std::fs::write(&access_file, access.to_string()).unwrap();
-            let mut server = GraftServer::new(ProjectScope::Given(vec![project.clone()]));
-            server.access_file = Some(access_file);
-
             let scratch = Self {
+                server: server_for(&project, access_file),
                 directory,
                 project,
-                server,
             };
             scratch
                 .write("CREATE TABLE items (id INTEGER PRIMARY KEY)", None)
@@ -423,6 +421,12 @@ mod tests {
         fn drop(&mut self) {
             std::fs::remove_dir_all(&self.directory).ok();
         }
+    }
+
+    fn server_for(project: &Path, access_file: PathBuf) -> GraftServer {
+        let mut server = GraftServer::new(ProjectScope::Given(vec![project.into()]));
+        server.access_file = Some(access_file);
+        server
     }
 
     fn outcomes(project: &Path) -> Vec<String> {
@@ -470,6 +474,29 @@ mod tests {
         }
     }
 
+    /// The project disappears while the statement runs.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn says_when_the_outcome_could_not_be_saved() {
+        let scratch = Arc::new(Scratch::new("lost-trace").await);
+        let write = tokio::spawn({
+            let scratch = Arc::clone(&scratch);
+            async move {
+                let long_insert = "INSERT INTO items WITH RECURSIVE r(n) AS (SELECT 1 \
+                                   UNION ALL SELECT n + 1 FROM r WHERE n < 2000000) SELECT n FROM r";
+                scratch.write(long_insert, None).await
+            }
+        });
+        while scratch.outcomes().last().unwrap() != "running" {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        std::fs::remove_file(&scratch.project).unwrap();
+        let answer = write.await.unwrap().unwrap();
+        assert!(
+            answer.contains("WARNING: the outcome could not be saved"),
+            "{answer}"
+        );
+    }
+
     #[tokio::test]
     async fn a_risky_statement_waits_for_its_token() {
         let scratch = Scratch::new("token").await;
@@ -511,22 +538,30 @@ mod tests {
             .unwrap();
     }
 
-    #[tokio::test]
+    /// Through two servers, as when two conversations each start `graft-mcp`.
+    #[tokio::test(flavor = "multi_thread")]
     async fn writes_sent_together_all_keep_their_block() {
-        let scratch = Arc::new(Scratch::new("together").await);
-        let writes: Vec<_> = (0..8)
+        const WRITES: usize = 40;
+        let scratch = Scratch::new("together").await;
+        let access_file = scratch.directory.join("claude-access.json");
+        let other = server_for(&scratch.project, access_file);
+        let writes: Vec<_> = (0..WRITES)
             .map(|id| {
-                let scratch = Arc::clone(&scratch);
-                tokio::spawn(async move {
-                    scratch
-                        .write(&format!("INSERT INTO items VALUES ({id})"), None)
-                        .await
-                })
+                let server = if id % 2 == 0 { &scratch.server } else { &other };
+                let server = server.clone();
+                let args = ExecuteWriteArgs {
+                    project: "shop".into(),
+                    sql: format!("INSERT INTO items VALUES ({id})"),
+                    database: None,
+                    page: None,
+                    confirmation_token: None,
+                };
+                tokio::spawn(async move { server.run_write(args).await })
             })
             .collect();
         for write in writes {
             write.await.unwrap().unwrap();
         }
-        assert_eq!(scratch.outcomes(), vec!["applied"; 9]);
+        assert_eq!(scratch.outcomes(), vec!["applied"; WRITES + 1]);
     }
 }

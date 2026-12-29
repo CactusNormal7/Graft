@@ -4,6 +4,7 @@ mod claude_desktop;
 mod credentials;
 mod db;
 mod dialogs;
+mod file_lock;
 pub mod known_projects;
 pub mod mcp;
 mod menu;

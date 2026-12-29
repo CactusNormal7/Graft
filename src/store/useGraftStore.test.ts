@@ -39,7 +39,12 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
   switch (command) {
     case "load_notebook":
       return files.get(args!.path as string);
-    case "save_notebook":
+    case "save_notebook": {
+      const path = args!.path as string;
+      const isOutdated = args!.expected !== null && files.has(path) && files.get(path) !== args!.expected;
+      if (!isOutdated) files.set(path, args!.contents as string);
+      return !isOutdated;
+    }
     case "write_text_file":
       files.set(args!.path as string, args!.contents as string);
       return null;
@@ -2105,6 +2110,50 @@ describe("Claude's writes", () => {
     confirmDialog.mockResolvedValueOnce(true);
     await store.getState().forgetSavedConnection(store.getState().savedConnections[0].id);
     expect(productionServers).toEqual([]);
+  });
+
+  it("are never overwritten by a save that crosses them", async () => {
+    await store.getState().saveProject();
+    store.getState().addBlock("query");
+    invoke.mockImplementationOnce(async () => {
+      const contents = files.get(PROJECT);
+      writeTrace("applied"); // Right after the check that precedes the save.
+      return contents;
+    });
+    await store.getState().saveProject();
+    expect(traceData().claudeRun?.outcome).toBe("applied");
+    await store.getState().saveProject();
+    expect(JSON.parse(files.get(PROJECT)!).pages[0].nodes).toHaveLength(2);
+  });
+
+  it("stay on record when the user undoes their own edits", async () => {
+    vi.useFakeTimers();
+    try {
+      const mineId = store.getState().addBlock("query", { x: 0, y: 0 });
+      vi.advanceTimersByTime(CANVAS_STEP_DELAY_MS);
+      await store.getState().saveProject();
+      writeTrace("applied");
+      await store.getState().checkProjectFileOnDisk();
+      vi.advanceTimersByTime(CANVAS_STEP_DELAY_MS);
+      store.getState().undoCanvasChange();
+      expect(store.getState().nodes.map((node) => node.id)).toEqual(["trace"]);
+      store.getState().redoCanvasChange();
+      expect(store.getState().nodes.map((node) => node.id)).toEqual([mineId, "trace"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stay on record when the user keeps the open version", async () => {
+    await store.getState().saveProject();
+    store.getState().addBlock("query");
+    writeTrace("applied");
+    files.set(PROJECT, files.get(PROJECT)!.replace('"name":"a"', '"name":"pulled"'));
+    await store.getState().saveProject();
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    const saved = JSON.parse(files.get(PROJECT)!);
+    expect(saved.name).toBe("a");
+    expect(saved.pages[0].nodes.map((node: { id: string }) => node.id)).toContain("trace");
   });
 
   it("show on the open canvas, even when the outcome lands during a check", async () => {

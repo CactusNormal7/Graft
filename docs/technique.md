@@ -442,6 +442,7 @@ Graft/
         ├── main.rs           # appelle graft_lib::run()
         ├── bin/graft-mcp.rs  # serveur MCP pour Claude (stdio) : graft_lib::mcp::serve_stdio(projets)
         ├── bridge.rs         # pont en direct app ↔ graft-mcp (127.0.0.1 + jeton, bridge.json)
+        ├── file_lock.rs      # verrou entre l'app et les graft-mcp pour écrire un .graft (files.lock) + test
         ├── known_projects.rs # projets ouverts dans Graft (projects.json), servis par graft-mcp sans argument
         ├── claude_access.rs  # autorisation d'écrire de Claude par projet et serveurs de production (claude-access.json) + tests
         ├── claude_desktop.rs # « Install in Claude Desktop… » : entrée graft dans claude_desktop_config.json
@@ -683,7 +684,10 @@ oui.
   gardée si elle existe encore, session de base conservée) + notification ;
   différent avec des modifications, `confirmDialog` — *Reload* recharge, sinon
   le texte du disque devient la référence pour ne pas redemander, et la
-  prochaine sauvegarde l'écrase. Déclenché par l'événement `focus` de la
+  prochaine sauvegarde l'écrase, sauf les traces des écritures de Claude, qui
+  sont reprises (`keepClaudeRuns`). La sauvegarde passe à `save_notebook` le
+  texte connu : si le fichier a changé entre-temps, rien n'est écrit et
+  `saveProject` recommence par la comparaison. Déclenché par l'événement `focus` de la
   fenêtre (`useProjectFileWatch`, monté dans l'espace projet) et au début de
   `saveProject` (qui n'écrit pas si le projet vient d'être rechargé). Comparer
   le contenu plutôt qu'une date évite toute fausse alerte après nos propres
@@ -697,7 +701,9 @@ oui.
   toute autre différence (suppression, conflit, autre champ) rend `null` et on
   retombe sur la question *Reload*. Les modifications non sauvegardées du
   canvas sont gardées. Le compte rendu d'une écriture de Claude (`claudeRun`)
-  se fusionne à part : la version du disque gagne toujours.
+  se fusionne à part : la version du disque gagne toujours. Les traces qui
+  arrivent entrent dans tous les états retenus par l'annulation du canvas
+  (`exemptFromUndo`) : annuler ses propres gestes ne les efface pas.
 
 ### Projets récents
 Liste persistée dans **`localStorage`** (`graft.recentProjects`, max 12) :
@@ -898,7 +904,7 @@ positions (`findTableReferences` : tables de `FROM`, `JOIN`, `INSERT INTO`,
 | `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours, quelle que soit sa base (tous moteurs) ; `false` si rien ne s'exécute |
 | `test_connection` | `(connection: ConnectionConfig, password: Option<String>) -> Result<String, String>` | vérifie une connexion avant de l'enregistrer ; renvoie la version du serveur |
 | `save_password` / `delete_password` / `has_password` | `(credential_id, …)` | mot de passe d'une connexion dans le trousseau du système (jamais relu par le webview) |
-| `save_notebook` | `(path: String, contents: String) -> Result<(), String>` | écrit un `.graft` (atomique) |
+| `save_notebook` | `(path: String, contents: String, expected: Option<String>) -> Result<bool, String>` | écrit un `.graft` (atomique, sous le verrou de `file_lock.rs`) ; `false`, sans rien écrire, si le fichier ne contient plus `expected` |
 | `load_notebook` | `(path: String) -> Result<String, String>` | lit un `.graft` |
 | `write_text_file` | `(path: String, contents: String) -> Result<(), String>` | écrit un fichier texte (export `.sql`, atomique) — **chemin accordé en écriture** requis |
 | `read_text_file` | `(path: String) -> Result<String, String>` | lit un fichier texte (import `.json`/`.csv`/`.sql`) — **chemin accordé en lecture** requis |
@@ -1945,8 +1951,25 @@ vérifications en file pour ne pas manquer l'issue arrivée pendant la première
 Les traces sont écartées des lancements groupés, ni scindées ni fusionnées, et
 `update_block` les refuse ; une copie perd son `claudeRun`.
 
-Limites : un trigger, une vue ou une condition toujours vraie ne sont pas
-repérés ; plusieurs `graft-mcp` ne se verrouillent pas entre eux ; un programme
+**Écritures simultanées.** `graft-mcp` lit, modifie et réécrit le `.graft` sous
+un verrou commun à tous les `graft-mcp` et à l'app (`file_lock.rs`,
+`<données utilisateur>/Graft/files.lock`, 10 s de patience) ; `create_block` et
+`update_block` compris. L'app le prend pour vérifier que le fichier n'a pas
+changé et le remplacer ; si le verrou lui manque, elle enregistre quand même. Les
+fichiers temporaires ont un nom unique, et un lien symbolique est suivi, jamais
+remplacé. Si l'issue d'une écriture ne peut pas être enregistrée, la réponse
+porte un `WARNING`.
+
+**Rafales.** L'app ne relit le schéma qu'après un changement de structure, une
+fois Claude en pause (500 ms). Le thème de `SqlEditor` est une constante du
+module : chaque appel à `EditorView.theme()` ajoute une feuille de style que
+CodeMirror ne retire jamais, et une par éditeur et par relecture du schéma
+finissait par geler la page.
+
+Limites : un trigger, une vue, un opérateur ou une conversion définis dans la
+base, ou une condition toujours vraie comme `id > 0` ne sont pas repérés ; un
+serveur de production joint par un alias DNS ou une autre adresse IP n'est pas
+reconnu ; un programme
 qui peut écrire dans les données utilisateur (un shell donné à Claude) peut
 modifier `claude-access.json`.
 

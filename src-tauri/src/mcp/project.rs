@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::db::ConnectionConfig;
-use crate::notebook::write_atomic;
+use crate::notebook::write_project;
 
 use super::sql_text::Favorite;
 
@@ -223,9 +223,11 @@ pub fn read_project_json(path: &Path) -> Result<Value, String> {
 }
 
 /// Write the edited project back, atomically, laid out as the app writes it.
+/// The caller holds `file_lock` since it read the file.
 pub fn write_project_json(path: &Path, file: &Value) -> Result<(), String> {
     let text = serde_json::to_string_pretty(file).map_err(|error| error.to_string())?;
-    write_atomic(path, &text).map_err(|error| format!("Could not save {}: {error}", path.display()))
+    write_project(path, &text)
+        .map_err(|error| format!("Could not save {}: {error}", path.display()))
 }
 
 #[cfg(test)]

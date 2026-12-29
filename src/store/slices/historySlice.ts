@@ -3,6 +3,7 @@
  * for what counts as one). A step is taken once the canvas has been still
  * for a moment, so a drag is one step, not one per frame.
  */
+import type { AnyNode } from "../canvasModel";
 import type { SliceCreator } from "../graftState";
 import { restoreStructure, structureSignature, type CanvasSnapshot } from "../canvasHistory";
 
@@ -14,6 +15,9 @@ export interface HistorySlice {
   /** Called on every change of the canvas, page or project (store
    *  subscription): records steps, and starts afresh on another page. */
   trackCanvasChange: (scope: string) => void;
+  /** Add nodes to every remembered state, before they join the canvas: undoing
+   *  the user's own edits then leaves them there. */
+  exemptFromUndo: (nodes: AnyNode[]) => void;
 }
 
 /** Quiet time that closes a step: longer than the gaps inside a drag. */
@@ -80,6 +84,13 @@ export const createHistorySlice: SliceCreator<HistorySlice> = (set, get) => {
       if (!next) return;
       past = [...past, settled];
       restore(next);
+    },
+
+    exemptFromUndo: (nodes) => {
+      const withNodes = (snapshot: CanvasSnapshot) => ({ ...snapshot, nodes: [...snapshot.nodes, ...nodes] });
+      past = past.map(withNodes);
+      future = future.map(withNodes);
+      settle(withNodes(settled));
     },
 
     trackCanvasChange: (scope) => {

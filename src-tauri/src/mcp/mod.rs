@@ -33,6 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::claude_access;
+use crate::file_lock;
 use crate::known_projects::KnownProjects;
 
 use rmcp::handler::server::router::{prompt::PromptRouter, tool::ToolRouter};
@@ -568,6 +569,8 @@ impl GraftServer {
     ) -> Result<T, String> {
         let outcome = {
             let _turn = self.file_turn.lock().await;
+            // The app and the other graft-mcp processes write there too.
+            let _files = file_lock::lock_files()?;
             let mut file = project::read_project_json(path)?;
             let outcome = edit(&mut file)?;
             project::write_project_json(path, &file)?;

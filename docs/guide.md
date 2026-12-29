@@ -928,8 +928,8 @@ dès l'écriture suivante.
 - **Trace** : chaque exécution, réussie ou non, laisse un bloc
   « Claude: UPDATE… » avec le SQL, le résultat (lignes touchées ou erreur), la
   base et l'heure. Il s'affiche tout de suite si le projet est ouvert, sinon à
-  la prochaine ouverture. *Run all*, les zones et les chaînes le sautent ; le
-  relancer à la main demande confirmation.
+  la prochaine ouverture. Annuler (⌘Z / Ctrl+Z) ne l'enlève pas. *Run all*, les
+  zones et les chaînes le sautent ; le relancer à la main demande confirmation.
 - **Tout ou rien** : si une instruction échoue, rien n'est appliqué. MySQL et
   MariaDB valident d'office les changements de structure : Claude doit donc les
   envoyer un par un.

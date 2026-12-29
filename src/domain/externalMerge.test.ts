@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NotebookFile, NotebookNode } from "../types";
-import { isDeepEqual, mergeExternalBlocks, type MergeNode } from "./externalMerge";
+import { isDeepEqual, keepClaudeRuns, mergeExternalBlocks, type MergeNode } from "./externalMerge";
 
 function block(id: string, sql: string, title = id): NotebookNode {
   return { id, type: "sqlBlock", position: { x: 0, y: 0 }, data: { title, blockType: "query", sql } } as NotebookNode;
@@ -86,5 +86,28 @@ describe("isDeepEqual", () => {
     expect(isDeepEqual({ a: 1, b: undefined }, { a: 1 })).toBe(true);
     expect(isDeepEqual({ a: 1 }, { a: 2 })).toBe(false);
     expect(isDeepEqual([1, 2], { 0: 1, 1: 2 })).toBe(false);
+  });
+});
+
+describe("keepClaudeRuns", () => {
+  const traced = (id: string, outcome: string) => {
+    const node = block(id, "UPDATE t");
+    return { ...node, data: { ...node.data, claudeRun: { outcome } } } as unknown as NotebookNode;
+  };
+  const base = file([block("a", "SELECT 1"), traced("old", "applied"), traced("run", "running")]);
+
+  it("takes new and completed records only", () => {
+    const theirs = file([block("a", "SELECT 'theirs'"), traced("old", "applied"), traced("run", "applied"), traced("new", "failed")]);
+    const kept = keepClaudeRuns(base, theirs, mine([block("a", "SELECT 'mine'"), traced("run", "running")]), toNode);
+    // "old" was deleted here on purpose, long after it was seen.
+    expect(kept[0].nodes.map(({ id }) => id)).toEqual(["a", "run", "new"]);
+    expect(kept[0].nodes[0].data).toMatchObject({ sql: "SELECT 'mine'" });
+    expect(kept[0].nodes[1].data).toMatchObject({ claudeRun: { outcome: "applied" } });
+  });
+
+  it("puts the record of a page that is gone on the first one", () => {
+    const theirs = file([], { pages: [{ id: "page-9", name: "Gone", nodes: [traced("new", "applied")], edges: [] }] });
+    const kept = keepClaudeRuns(base, theirs, mine([]), toNode);
+    expect(kept[0].nodes.map(({ id }) => id)).toEqual(["new"]);
   });
 });
