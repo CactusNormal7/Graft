@@ -124,7 +124,7 @@ fn overwrites_from_a_query(statement: &[Token]) -> bool {
     reads_a_query && overwrites
 }
 
-fn words_at_own_level(statement: &[Token]) -> Vec<&str> {
+pub(super) fn words_at_own_level(statement: &[Token]) -> Vec<&str> {
     let mut depth = 0;
     (0..statement.len())
         .filter_map(|index| {

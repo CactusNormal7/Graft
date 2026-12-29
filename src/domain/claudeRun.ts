@@ -66,7 +66,7 @@ export function claudeRunSummary(run: ClaudeRun): string {
     .join(", ");
 }
 
-const STRUCTURE_LABEL = /^(CREATE|ALTER|DROP|RENAME)\b/;
+const STRUCTURE_LABEL = /^(CREATE|ALTER|DROP|RENAME|SELECT INTO)\b/;
 
 /** Whether the run may have changed the database's structure, and not only rows. */
 export function mayHaveChangedStructure(run: ClaudeRun): boolean {

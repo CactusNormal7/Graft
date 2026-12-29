@@ -69,3 +69,5 @@ describe("Claude's records", () => {
     expect(findClaudeRunNews([page("a", run("failed"))], [page("a", run("failed"))]).finished).toEqual([]);
   });
 });
+    expect(mayHaveChangedStructure({ ...rowsOnly, statements: [{ label: "SELECT INTO" }] })).toBe(true);
+    expect(mayHaveChangedStructure({ ...rowsOnly, statements: [{ label: "SELECT" }] })).toBe(false);

@@ -8,7 +8,7 @@
 //! - let through otherwise.
 
 use super::inserts::Dialect;
-use super::row_reach::add_row_concerns;
+use super::row_reach::{add_row_concerns, words_at_own_level};
 use super::sql_lexer::{tokenize, Token, TokenKind};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -238,6 +238,10 @@ fn review_statement(
             "a SELECT may change data through the functions it calls (use run_query if it only reads)"
                 .to_string(),
         );
+        // PostgreSQL's other spelling of `CREATE TABLE … AS`.
+        if words_at_own_level(main).contains(&"INTO") {
+            label = "SELECT INTO".into();
+        }
         StatementKind::Read
     } else {
         label = review_structure(verb, tokens, dialect, &mut concerns)?;
@@ -653,6 +657,20 @@ mod tests {
             for dialect in DIALECTS {
                 assert_eq!(concerns(sql, dialect), Vec::<String>::new(), "{sql}");
             }
+        }
+    }
+
+    #[test]
+    fn tells_the_select_that_creates_a_table() {
+        for (sql, label) in [
+            ("SELECT * INTO u FROM t", "SELECT INTO"),
+            ("WITH a AS (SELECT 1) SELECT * INTO u FROM a", "SELECT INTO"),
+            (
+                "WITH a AS (INSERT INTO t VALUES (1) RETURNING id) SELECT * FROM a",
+                "SELECT",
+            ),
+        ] {
+            assert_eq!(review(sql, Dialect::Postgres).unwrap()[0].label, label);
         }
     }
 
