@@ -43,12 +43,14 @@ struct ProjectGrant {
 }
 
 /// What the app shows of a project's grant.
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct WriteAccess {
     is_allowed: bool,
     /// For each database asked about, whether the grant names it.
     covered: Vec<bool>,
+    /// For each of them, the mark that makes its server production, if one does.
+    production_servers: Vec<Option<ConnectionConfig>>,
 }
 
 pub fn default_path() -> Option<PathBuf> {
@@ -87,10 +89,10 @@ pub fn check_write(
                 .into(),
         );
     };
-    if contains(production_servers, connection) {
+    if production_mark(production_servers, connection).is_some() {
         return Err(format!(
             "Refused: {database_name} is on a server marked as production in Graft, which Claude \
-             never changes. Nothing was run. Write the SQL into a block with create_block for the \
+             never changes, whatever the user or the database. Nothing was run. Write the SQL into a block with create_block for the \
              user to run."
         ));
     }
@@ -115,6 +117,14 @@ fn contains(connections: &[ConnectionConfig], wanted: &ConnectionConfig) -> bool
     connections
         .iter()
         .any(|connection| connection.is_same_target(&wanted))
+}
+
+/// The mark that covers the server of `connection`, whatever its user and database.
+fn production_mark<'a>(
+    marks: &'a [ConnectionConfig],
+    connection: &ConnectionConfig,
+) -> Option<&'a ConnectionConfig> {
+    marks.iter().find(|mark| mark.may_share_server(connection))
 }
 
 /// A SQLite file by its canonical path, so a link that is pointed at another
@@ -262,11 +272,16 @@ pub fn claude_write_access(
 ) -> Result<WriteAccess, String> {
     let access = read(&access_file()?)?;
     let grant = access.grant_of(Path::new(&project_path));
+    let marks = access.production_servers.as_deref().unwrap_or_default();
     Ok(WriteAccess {
         is_allowed: grant.is_some(),
         covered: databases
             .iter()
             .map(|database| grant.is_some_and(|grant| contains(&grant.databases, database)))
+            .collect(),
+        production_servers: databases
+            .iter()
+            .map(|database| production_mark(marks, database).cloned())
             .collect(),
     })
 }
@@ -477,5 +492,22 @@ mod tests {
         assert_eq!(scratch.check(&database), Ok(()));
         mark_production(&scratch.file, database.clone(), true).unwrap();
         assert!(scratch.check(&database).is_err());
+    }
+
+    #[test]
+    fn a_production_mark_covers_the_whole_server() {
+        let scratch = Scratch::new("whole-server");
+        let other_database = server("LOCALHOST", "postgres");
+        allow(
+            &scratch.file,
+            &scratch.project,
+            std::slice::from_ref(&other_database),
+        )
+        .unwrap();
+        mark_production(&scratch.file, server("127.0.0.1", "shop"), true).unwrap();
+        assert!(scratch
+            .check(&other_database)
+            .unwrap_err()
+            .contains("marked as production"));
     }
 }

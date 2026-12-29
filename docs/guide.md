@@ -75,7 +75,8 @@ créer un projet, ouvrir un fichier `.graft`, ou reprendre un projet récent.
     `DROP`…) demande confirmation avant de partir ; une chaîne ou *Run all* ne
     demande qu'une fois. Les simples lectures (`SELECT`, `SHOW`, `EXPLAIN`)
     passent sans question. **Claude ne modifie jamais un serveur marqué
-    production**, même dans un projet où il a le droit d'écrire ; oublier une
+    production**, quels que soient la base et l'utilisateur, même dans un projet
+    où il a le droit d'écrire ; oublier une
     connexion marquée retire la marque, donc Graft le demande d'abord. Si tu
     modifies
     l'hôte, le port, la base ou l'utilisateur, le mot de passe n'est plus
@@ -918,13 +919,17 @@ dès l'écriture suivante.
 
 - **Ce que l'autorisation couvre** : ce projet, sur cet ordinateur, et ses bases
   du moment. Elle n'est pas dans le `.graft` : partager, copier, déplacer ou
-  enregistrer sous un autre nom ne la transmet pas. Une base que tu ajoutes
+  renommer le fichier ne la transmet pas. Une base que tu ajoutes
   ensuite dans Graft est incluse (un message le dit) ; une base arrivée par le
   fichier (Git, un collègue) ne l'est pas, tant que tu n'as pas cliqué sur
   **Include every database**.
 - **Production** : un serveur marqué production reste interdit, sans exception.
-  La marque vaut pour l'hôte, le port, la base et l'utilisateur exacts :
-  `localhost` et `127.0.0.1` sont deux serveurs différents.
+  Pour Claude, la marque couvre tout le serveur (moteur, hôte, port), quels que
+  soient l'utilisateur et la base ; `localhost` et `127.0.0.1` sont le même. Les
+  réglages indiquent *production: read only* sur chaque base concernée du
+  projet, et la connexion marquée qui l'explique. **Limite** : Graft ne
+  reconnaît pas un serveur joint par un autre nom (alias DNS) ou une autre
+  adresse IP ; marque aussi cette connexion-là.
 - **Trace** : chaque exécution, réussie ou non, laisse un bloc
   « Claude: UPDATE… » avec le SQL, le résultat (lignes touchées ou erreur), la
   base et l'heure. Il s'affiche tout de suite si le projet est ouvert, sinon à

@@ -17,13 +17,12 @@ import { databaseChoices } from "../../domain/projectDatabases";
 import { confirmDialog } from "../../native";
 import type { GraftState, SliceCreator } from "../graftState";
 import {
-  isProductionConnection,
   productionServers,
   withProductionFlag,
   withProductionServers,
 } from "../savedConnections";
 
-export const NO_CLAUDE_ACCESS: ClaudeWriteAccess = { isAllowed: false, covered: [] };
+export const NO_CLAUDE_ACCESS: ClaudeWriteAccess = { isAllowed: false, covered: [], productionServers: [] };
 
 export interface ClaudeAccessSlice {
   /** The open project's switch; `covered` follows the order of `databaseChoices`. */
@@ -42,17 +41,17 @@ const projectDatabases = (state: GraftState) => databaseChoices(state.connection
 
 function warningBeforeWrites(state: GraftState): string {
   const choices = projectDatabases(state);
-  const isProduction = (connection: DbConnection) => isProductionConnection(state.savedConnections, connection);
   const listOf = (databases: typeof choices) =>
     databases.map(({ name, connection }) => `${name} (${describeConnection(connection)})`).join(", ");
-  const writable = choices.filter(({ connection }) => !isProduction(connection));
-  const production = choices.filter(({ connection }) => isProduction(connection));
+  const { productionServers } = state.claudeWriteAccess;
+  const writable = choices.filter((_, index) => !productionServers[index]);
+  const production = choices.filter((_, index) => productionServers[index]);
   return [
     writable.length > 0
       ? `Claude will be able to add, change and delete rows and tables in ${listOf(writable)}, without Graft asking you each time.`
-      : "Every database of this project is marked as production: Claude won't be able to change any.",
+      : "Every database of this project is on a server marked as production: Claude won't be able to change any.",
     "Graft can't undo what Claude does there: keep a backup. Each write is recorded as a block on the canvas.",
-    production.length > 0 && writable.length > 0 && `Marked as production, never changed by Claude: ${listOf(production)}.`,
+    production.length > 0 && writable.length > 0 && `On a server marked as production, never changed by Claude: ${listOf(production)}.`,
     "This is for this project on this computer only. You can turn it off at any time.",
   ]
     .filter(Boolean)
@@ -80,12 +79,15 @@ export const createClaudeAccessSlice: SliceCreator<ClaudeAccessSlice> = (set, ge
     const { projectPath } = get();
     if (!projectPath) return;
     if (isAllowed) {
+      // First, so that the warning names what stays forbidden.
+      if (!(await get().syncProductionMarks())) return;
+      await get().refreshClaudeAccess();
       const isConfirmed = await confirmDialog(
         "Let Claude change these databases?",
         warningBeforeWrites(get()),
         "Let Claude write",
       );
-      if (!isConfirmed || !(await get().syncProductionMarks())) return;
+      if (!isConfirmed) return;
     }
     try {
       if (isAllowed) {
@@ -108,7 +110,8 @@ export const createClaudeAccessSlice: SliceCreator<ClaudeAccessSlice> = (set, ge
     if (!projectPath) return;
     try {
       const isIncluded = await coverDatabaseForClaude(projectPath, connection);
-      if (isIncluded && !isProductionConnection(get().savedConnections, connection)) {
+      const { productionServers } = await readClaudeWriteAccess(projectPath, [connection]);
+      if (isIncluded && !productionServers[0]) {
         get().notify(
           "info",
           `Claude can change ${describeConnection(connection)} too.`,
@@ -144,5 +147,6 @@ export const createClaudeAccessSlice: SliceCreator<ClaudeAccessSlice> = (set, ge
         : "Claude still can't change this server.";
       get().notify("error", "Could not save the production mark for Claude.", `${consequence}\n${String(error)}`);
     }
+    await get().refreshClaudeAccess();
   },
 });

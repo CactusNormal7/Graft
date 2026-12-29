@@ -14,6 +14,7 @@
 mod mysql;
 mod postgres;
 mod results;
+mod same_server;
 mod session;
 mod sqlite;
 mod ssh_tunnel;

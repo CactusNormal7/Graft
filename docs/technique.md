@@ -450,8 +450,8 @@ Graft/
         │   ├── mod.rs        # tools MCP (projets, schéma, blocs, requêtes en lecture seule, édition de blocs, écriture en base)
         │   ├── execute_write.rs # déroulé d'une écriture en base : autorisation, analyse, confirmation, trace, exécution + tests
         │   ├── write_guard.rs # ce qu'une écriture peut contenir : autorisé, à confirmer, refusé + tests
-        │   ├── sql_lexer.rs  # lexer SQL tolérant par dialecte, pour write_guard + tests
         │   ├── row_reach.rs  # une instruction touche-t-elle toutes les lignes ? pour write_guard + tests
+        │   ├── sql_lexer.rs  # lexer SQL tolérant par dialecte, pour write_guard + tests
         │   ├── confirmations.rs # jetons de confirmation à usage unique + tests
         │   ├── write_trace.rs # bloc qui garde la trace d'une écriture (data.claudeRun) + tests
         │   ├── project.rs    # lecture des .graft (toutes versions) côté Rust + tests
@@ -465,6 +465,7 @@ Graft/
         │   ├── mod.rs        # ConnectionConfig, commandes execute_sql / execute_parameterized_sql / introspect_schema / test_connection, run_read_only (MCP) + tests
         │   ├── session.rs    # session partagée par les blocs (SET, transactions, tables temporaires) + tests
         │   ├── write_batch.rs # lot d'écritures de Claude : tout ou rien, délai, issue inconnue + tests d'intégration
+        │   ├── same_server.rs # deux connexions peuvent-elles mener au même serveur ? (production pour Claude) + tests
         │   ├── ssh_tunnel.rs # tunnels SSH par le client OpenSSH du système (ssh -N -L), un par bastion et serveur
         │   ├── test_support.rs # lecture des serveurs de test (GRAFT_TEST_POSTGRES / GRAFT_TEST_MYSQL)
         │   ├── results.rs    # agrégation des résultats d'un script, conversion texte → JSON + tests
@@ -1897,8 +1898,8 @@ dans l'ordre par (`mcp/execute_write.rs`) :
    `{ productionServers, projects: { <chemin canonique>: { databases } } }`.
    Refus si le fichier manque, est illisible, si l'app n'y a jamais écrit les
    marques de production, si le projet ou la base visée n'y est pas. La clé est
-   le chemin canonique et les bases sont figées à l'activation : une copie, un
-   *Save as* ou un `.graft` modifié qui pointe ailleurs ne sont pas couverts.
+   le chemin canonique et les bases sont figées à l'activation : une copie
+   ou un `.graft` modifié qui pointe ailleurs ne sont pas couverts.
    Une base ajoutée dans l'app est incluse (`cover_database_for_claude`) ;
    créer un projet à un chemin oublie l'autorisation qu'il portait
    (`forget_project`). Vaut aussi pour les projets donnés en argument. Aucun
@@ -1908,6 +1909,13 @@ dans l'ordre par (`mcp/execute_write.rs`) :
    l'union au démarrage, avant d'activer l'interrupteur et à chaque changement
    (`sync_production_servers`, `set_production_server`), et reprend celles que
    le webview aurait perdues. Une entrée marquée n'est jamais évincée des 20.
+   Pour Claude, une marque couvre le **serveur** (`db/same_server.rs`) : moteur,
+   port et hôte normalisé (casse, espaces, point final, `localhost` = `127.x` =
+   `::1`), sans l'utilisateur ni la base. Une boucle locale derrière un bastion
+   désigne le bastion ; un autre hôte derrière un bastion est comparé sans le
+   bastion. L'app garde sa propre identité (utilisateur et base compris) pour
+   ses confirmations. `claude_write_access` renvoie la marque qui interdit
+   chaque base ; les réglages et l'avertissement l'affichent.
 2. **Analyse du SQL** (`write_guard.rs`, sur `sql_lexer.rs`, un lexer tolérant
    par dialecte) : liste d'instructions autorisées ; le reste est refusé, et ce
    qui est risqué ou douteux demande confirmation. `row_reach.rs` repère les
@@ -1959,12 +1967,6 @@ changé et le remplacer ; si le verrou lui manque, elle enregistre quand même. 
 fichiers temporaires ont un nom unique, et un lien symbolique est suivi, jamais
 remplacé. Si l'issue d'une écriture ne peut pas être enregistrée, la réponse
 porte un `WARNING`.
-
-**Rafales.** L'app ne relit le schéma qu'après un changement de structure, une
-fois Claude en pause (500 ms). Le thème de `SqlEditor` est une constante du
-module : chaque appel à `EditorView.theme()` ajoute une feuille de style que
-CodeMirror ne retire jamais, et une par éditeur et par relecture du schéma
-finissait par geler la page.
 
 Limites : un trigger, une vue, un opérateur ou une conversion définis dans la
 base, ou une condition toujours vraie comme `id > 0` ne sont pas repérés ; un

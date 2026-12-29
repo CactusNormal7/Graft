@@ -70,7 +70,7 @@ export function StatusBar() {
       {canClaudeWrite && (
         <button
           className="claude-badge"
-          title="Claude can change this project's databases, except those marked as production. Click to see or turn it off."
+          title="Claude can change this project's databases, except those on a server marked as production. Click to see or turn it off."
           onClick={() => actions().setProjectSettingsOpen(true)}
         >
           <Bot size={12} /> Claude can write

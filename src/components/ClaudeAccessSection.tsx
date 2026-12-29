@@ -1,15 +1,13 @@
 import { useEffect } from "react";
-import { describeConnection } from "../domain/connections";
+import { describeConnection, type ServerConnection } from "../domain/connections";
 import { databaseChoices } from "../domain/projectDatabases";
-import { isProductionConnection } from "../store/savedConnections";
 import { useGraftStore } from "../store/useGraftStore";
 
 /** Project settings: the switch that lets Claude change the project's databases. */
 export function ClaudeAccessSection() {
   const connection = useGraftStore((s) => s.connection);
   const addedDatabases = useGraftStore((s) => s.addedDatabases);
-  const savedConnections = useGraftStore((s) => s.savedConnections);
-  const { isAllowed, covered } = useGraftStore((s) => s.claudeWriteAccess);
+  const { isAllowed, covered, productionServers } = useGraftStore((s) => s.claudeWriteAccess);
   const actions = useGraftStore.getState;
   const choices = databaseChoices(connection, addedDatabases);
   const hasNewDatabase = isAllowed && covered.includes(false);
@@ -43,7 +41,7 @@ export function ClaudeAccessSection() {
               key={choice.id ?? "main"}
               name={choice.name}
               location={describeConnection(choice.connection)}
-              isProduction={isProductionConnection(savedConnections, choice.connection)}
+              productionServer={productionServers[index] ?? null}
               isCovered={covered[index] !== false}
             />
           ))}
@@ -63,20 +61,25 @@ export function ClaudeAccessSection() {
 interface DatabaseAccessProps {
   name: string;
   location: string;
-  isProduction: boolean;
+  /** The server marked as production it is on, if it is. */
+  productionServer: ServerConnection | null;
   /** False when the project file came to name it after the switch was turned on. */
   isCovered: boolean;
 }
 
-function DatabaseAccess({ name, location, isProduction, isCovered }: DatabaseAccessProps) {
+function DatabaseAccess({ name, location, productionServer, isCovered }: DatabaseAccessProps) {
   return (
     <li className="claude-databases__item">
       <strong>{name}</strong>
       <span className="text-muted">{location}</span>
-      {isProduction ? (
-        <span className="production-badge" title="Claude never changes a server marked as production">
-          production: read only
-        </span>
+      {productionServer ? (
+        <>
+          <span className="production-badge">production: read only</span>
+          <span className="field__hint">
+            Claude never changes a server marked as production, whatever the user or the database. Marked:{" "}
+            {describeConnection(productionServer)}.
+          </span>
+        </>
       ) : isCovered ? (
         <span className="claude-badge">Claude can write</span>
       ) : (

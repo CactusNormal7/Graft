@@ -97,7 +97,14 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
       const granted = claudeGrants.get(args!.projectPath as string);
       const isGranted = (database: unknown) =>
         granted?.some((candidate) => JSON.stringify(candidate) === JSON.stringify(database)) ?? false;
-      return { isAllowed: granted !== undefined, covered: databases.map(isGranted) };
+      // Same host is enough here; the backend has its own rule and tests.
+      const markedServer = (database: unknown) =>
+        productionServers.find((server) => (server as { host: string }).host === (database as { host?: string }).host);
+      return {
+        isAllowed: granted !== undefined,
+        covered: databases.map(isGranted),
+        productionServers: databases.map((database) => markedServer(database) ?? null),
+      };
     }
     case "allow_claude_writes":
       claudeGrants.set(args!.projectPath as string, args!.databases as unknown[]);
@@ -2077,7 +2084,7 @@ describe("Claude's writes", () => {
 
     confirmDialog.mockResolvedValueOnce(true);
     await store.getState().setClaudeWrites(true);
-    expect(store.getState().claudeWriteAccess).toEqual({ isAllowed: true, covered: [true] });
+    expect(store.getState().claudeWriteAccess).toMatchObject({ isAllowed: true, covered: [true] });
     await store.getState().setClaudeWrites(false);
     expect(store.getState().claudeWriteAccess.isAllowed).toBe(false);
   });
@@ -2092,7 +2099,7 @@ describe("Claude's writes", () => {
     writeProject(PROJECT, "a", { dbPath: "/tmp/elsewhere.db" });
     await store.getState().openProjectByPath(PROJECT);
     await store.getState().refreshClaudeAccess();
-    expect(store.getState().claudeWriteAccess).toEqual({ isAllowed: true, covered: [false] });
+    expect(store.getState().claudeWriteAccess).toMatchObject({ isAllowed: true, covered: [false] });
   });
 
   it("are told the production marks, which only leave on purpose", async () => {
@@ -2110,6 +2117,19 @@ describe("Claude's writes", () => {
     confirmDialog.mockResolvedValueOnce(true);
     await store.getState().forgetSavedConnection(store.getState().savedConnections[0].id);
     expect(productionServers).toEqual([]);
+  });
+
+  it("are announced without the other databases of a production server", async () => {
+    productionServers = [SERVER];
+    confirmDialog.mockResolvedValueOnce(true);
+    await store.getState().setClaudeWrites(true);
+    await store.getState().addDatabase("Other", { ...SERVER, database: "other", user: "someone" }, null);
+    expect(store.getState().claudeWriteAccess.productionServers).toEqual([null, SERVER]);
+    expect(store.getState().toasts.map((toast) => toast.message).join()).not.toContain("Claude can change someone@");
+
+    await store.getState().setClaudeWrites(true);
+    const [, warning] = confirmDialog.mock.lastCall as unknown as string[];
+    expect(warning).toContain("On a server marked as production, never changed by Claude: Other");
   });
 
   it("are never overwritten by a save that crosses them", async () => {

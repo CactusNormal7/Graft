@@ -10,6 +10,10 @@ export interface ClaudeWriteAccess {
   isAllowed: boolean;
   /** For each database asked about, whether the permission includes it. */
   covered: boolean[];
+  /** For each of them, the server marked as production it is on, which Claude
+   *  never changes. Broader than the app's own mark: any user or database of
+   *  that server counts. */
+  productionServers: (ServerConnection | null)[];
 }
 
 export const readClaudeWriteAccess = (projectPath: string, databases: DbConnection[]) =>
