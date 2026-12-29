@@ -119,7 +119,10 @@ pub fn run() {
         }
         // App-level quit (e.g. Cmd+Q on macOS) bypasses the window close event.
         // `code: None` means a user/OS-initiated exit, not `app.exit(code)`.
-        if let RunEvent::ExitRequested { api, code: None, .. } = event {
+        if let RunEvent::ExitRequested {
+            api, code: None, ..
+        } = event
+        {
             if has_unsaved_changes(app) {
                 api.prevent_exit();
                 let handle = app.clone();
