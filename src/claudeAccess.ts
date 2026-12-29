@@ -16,6 +16,11 @@ export interface ClaudeWriteAccess {
   productionServers: (ServerConnection | null)[];
 }
 
+/** Whether some database is within reach: with every one on a production
+ *  server, all writes are refused. */
+export const canClaudeWrite = ({ isAllowed, productionServers }: ClaudeWriteAccess) =>
+  isAllowed && productionServers.some((server) => server === null);
+
 export const readClaudeWriteAccess = (projectPath: string, databases: DbConnection[]) =>
   invoke<ClaudeWriteAccess>("claude_write_access", { projectPath, databases });
 

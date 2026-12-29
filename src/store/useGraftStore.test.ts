@@ -160,6 +160,7 @@ const { registerCanvasView } = await import("../canvas/canvasView");
 const { CANVAS_STEP_DELAY_MS } = await import("./slices/historySlice");
 const { isSqlNode } = await import("./canvasModel");
 const { rowTargetOf } = await import("./pendingRowEdits");
+const { canClaudeWrite } = await import("../claudeAccess");
 const unsaved = () => hasUnsavedChanges(store.getState());
 
 function writeProject(path: string, name: string, extra: Record<string, unknown> = {}) {
@@ -2130,6 +2131,11 @@ describe("Claude's writes", () => {
     await store.getState().setClaudeWrites(true);
     const [, warning] = confirmDialog.mock.lastCall as unknown as string[];
     expect(warning).toContain("On a server marked as production, never changed by Claude: Other");
+
+    const { claudeWriteAccess } = store.getState();
+    expect(canClaudeWrite(claudeWriteAccess)).toBe(true);
+    expect(canClaudeWrite({ ...claudeWriteAccess, productionServers: [SERVER, SERVER] })).toBe(false);
+    expect(canClaudeWrite({ ...claudeWriteAccess, isAllowed: false })).toBe(false);
   });
 
   it("are never overwritten by a save that crosses them", async () => {

@@ -914,8 +914,9 @@ trousseau.
 Coupé par défaut. Pour un projet : **réglages du projet ▸ Claude ▸ *Let Claude
 change this project's databases***, puis confirmer l'avertissement. Claude en
 tient compte tout de suite, sans redémarrage, et la barre d'état affiche
-**Claude can write** (un clic ouvre les réglages). Décocher la case l'arrête
-dès l'écriture suivante.
+**Claude can write** (un clic ouvre les réglages), sauf si toutes les bases du
+projet sont sur un serveur de production. Décocher la case l'arrête dès
+l'écriture suivante.
 
 - **Ce que l'autorisation couvre** : ce projet, sur cet ordinateur, et ses bases
   du moment. Elle n'est pas dans le `.graft` : partager, copier, déplacer ou
