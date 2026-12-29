@@ -4,8 +4,10 @@ import {
   comparableSavedConnections,
   findSavedConnection,
   isProductionConnection,
+  productionServers,
   withSavedConnection,
   withProductionFlag,
+  withProductionServers,
   withSavedConnectionName,
   withoutSavedConnection,
 } from "./savedConnections";
@@ -32,6 +34,20 @@ describe("saved connections", () => {
     expect(updated).toHaveLength(1);
     expect(updated[0].id).toBe(first[0].id);
     expect(updated[0].connection.credentialId).toBe("graft-1");
+  });
+
+  it("never drops a production mark, however old or lost by this list", () => {
+    let saved = withSavedConnection([], appDatabase);
+    saved = withProductionFlag(saved, saved[0].id, true);
+    for (let port = 1; port <= 30; port++) saved = withSavedConnection(saved, { ...reportingDatabase, port });
+    expect(saved).toHaveLength(21);
+    expect(productionServers(saved)).toEqual([appDatabase]);
+
+    const restored = withProductionServers(withSavedConnection([], reportingDatabase), [
+      { ...reportingDatabase, host: "DB.internal" },
+      appDatabase,
+    ]);
+    expect(restored.map((entry) => entry.isProduction)).toEqual([true, true]);
   });
 
   it("keeps a separate entry per user", () => {

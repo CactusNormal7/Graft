@@ -435,6 +435,26 @@ pre {
   font-weight: var(--weight-semibold);
 }
 
+/* Claude may write to a database: as visible as an open transaction. */
+.claude-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 4px;
+  align-items: center;
+  padding: 1px 8px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--warning-dim);
+  color: var(--warning-text);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+button.claude-badge {
+  cursor: pointer;
+}
+
 .icon-button.is-production {
   color: var(--error);
 }

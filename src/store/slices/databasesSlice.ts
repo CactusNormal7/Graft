@@ -93,6 +93,7 @@ export const createDatabasesSlice: SliceCreator<DatabasesSlice> = (set, get) => 
         connection: saved,
       };
       set({ addedDatabases: [...get().addedDatabases, database] });
+      await get().includeDatabaseForClaude(saved);
       await get().exploreDatabase(database.id);
       return database.id;
     },
@@ -118,6 +119,7 @@ export const createDatabasesSlice: SliceCreator<DatabasesSlice> = (set, get) => 
           candidate.id === id ? { ...candidate, connection: saved } : candidate,
         ),
       });
+      await get().includeDatabaseForClaude(saved);
       // The explorer shows it at its new place; its old structure would mislead.
       if (get().activeDatabaseId === id) {
         set({ dbSchema: [], dbRoutines: [], dbEnums: [], dbSequences: [], schema: {} });

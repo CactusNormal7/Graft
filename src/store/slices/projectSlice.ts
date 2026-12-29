@@ -26,12 +26,13 @@ import { confirmMovingDatabase, withoutRowEditsLeftBehind } from "../pendingRowE
 import { loadRecentProjects, withRecentProject, withoutRecentProject } from "../recentProjects";
 import {
   loadSavedConnections,
+  savedConnectionLabel,
   withSavedConnection,
-  withProductionFlag,
   withSavedConnectionName,
   withoutSavedConnection,
   type SavedConnection,
 } from "../savedConnections";
+import { NO_CLAUDE_ACCESS } from "./claudeAccessSlice";
 import { buildSampleCanvas } from "../sampleCanvas";
 import {
   forgetProjectFileContents,
@@ -110,9 +111,9 @@ export interface ProjectSlice {
   openProjectFromDialog: () => Promise<void>;
   closeProject: () => Promise<void>;
   removeRecentProject: (projectPath: string) => void;
-  forgetSavedConnection: (id: string) => void;
+  /** Asks first when the connection is marked as production: the mark goes with it. */
+  forgetSavedConnection: (id: string) => Promise<void>;
   renameSavedConnection: (id: string, name: string) => void;
-  setSavedConnectionProduction: (id: string, isProduction: boolean) => void;
   renameProject: (name: string) => void;
   /** Point the project at another SQLite file (picked in a native dialog). */
   relinkDatabaseFromDialog: () => Promise<void>;
@@ -161,6 +162,7 @@ const EMPTY_PROJECT = {
   edges: [],
   focusedBlockId: null,
   pageViewports: {},
+  claudeWriteAccess: NO_CLAUDE_ACCESS,
 };
 
 function singlePage(page: Omit<Page, "id" | "name">): Page {
@@ -414,11 +416,22 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
     removeRecentProject: (projectPath) =>
       set({ recentProjects: withoutRecentProject(get().recentProjects, projectPath) }),
 
-    forgetSavedConnection: (id) => set({ savedConnections: withoutSavedConnection(get().savedConnections, id) }),
+    forgetSavedConnection: async (id) => {
+      const saved = get().savedConnections.find((candidate) => candidate.id === id);
+      if (!saved) return;
+      if (saved.isProduction) {
+        const isConfirmed = await confirmDialog(
+          "Forget a production server?",
+          `${savedConnectionLabel(saved)} is marked as production. Forgotten, it is no longer: Graft stops asking before changes on it, and Claude may change it in the projects that allow Claude to.`,
+          "Forget",
+        );
+        if (!isConfirmed) return;
+        await get().setSavedConnectionProduction(id, false);
+      }
+      set({ savedConnections: withoutSavedConnection(get().savedConnections, id) });
+    },
     renameSavedConnection: (id, name) =>
       set({ savedConnections: withSavedConnectionName(get().savedConnections, id, name) }),
-    setSavedConnectionProduction: (id, isProduction) =>
-      set({ savedConnections: withProductionFlag(get().savedConnections, id, isProduction) }),
 
     renameProject: (name) => {
       const trimmed = name.trim();
@@ -446,6 +459,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
       set(withoutRowEditsLeftBehind(get(), null, next));
       // The explorer follows the main database to its new place.
       set({ connection: next, activeDatabaseId: null, mainDbSchema: [] });
+      await get().includeDatabaseForClaude(next);
       await get().refreshSchema();
       if (get().dbStatus === "ok") get().notify("success", "Database connected.", describeConnection(next));
     },

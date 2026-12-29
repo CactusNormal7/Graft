@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useGraftStore } from "./store/useGraftStore";
 import { HomeScreen } from "./screens/HomeScreen";
@@ -18,6 +19,10 @@ import { useProjectFileWatch } from "./store/useProjectFileWatch";
 function App() {
   const view = useGraftStore((s) => s.view);
   const isSidebarVisible = useGraftStore((s) => s.isSidebarVisible);
+
+  useEffect(() => {
+    void useGraftStore.getState().syncProductionMarks();
+  }, []);
 
   // The provider wraps both screens so the menu bar bridge (which zooms and
   // places blocks) is always mounted, even on the home screen.

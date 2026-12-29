@@ -88,9 +88,9 @@ function SavedConnectionRow({
       <button
         type="button"
         className={`icon-button${saved.isProduction ? " is-production" : ""}`}
-        title={saved.isProduction ? "Unmark as production" : "Mark as production: changes ask for confirmation"}
+        title={saved.isProduction ? "Unmark as production" : "Mark as production: changes ask for confirmation, and Claude can't make any"}
         aria-pressed={saved.isProduction === true}
-        onClick={() => actions().setSavedConnectionProduction(saved.id, !saved.isProduction)}
+        onClick={() => void actions().setSavedConnectionProduction(saved.id, !saved.isProduction)}
       >
         <ShieldAlert size={14} />
       </button>
@@ -101,7 +101,7 @@ function SavedConnectionRow({
         type="button"
         className="icon-button is-danger"
         title="Forget this connection (its projects keep working)"
-        onClick={() => actions().forgetSavedConnection(saved.id)}
+        onClick={() => void actions().forgetSavedConnection(saved.id)}
       >
         <X size={14} />
       </button>

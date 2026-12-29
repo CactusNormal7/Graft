@@ -18,7 +18,7 @@ export interface SavedConnection {
   connection: ServerConnection;
   /** What the user calls it, such as "Production". */
   name?: string;
-  /** Changes on this server are confirmed before they run. */
+  /** Changes on this server are confirmed before they run, and refused to Claude. */
   isProduction?: boolean;
   /** ISO timestamp of the last time a project used it. */
   lastUsedAt: string;
@@ -56,9 +56,15 @@ export function withSavedConnection(connections: SavedConnection[], connection: 
     connection,
     lastUsedAt: new Date().toISOString(),
   };
-  const next = [entry, ...others].slice(0, MAX_SAVED_CONNECTIONS);
+  const next = withoutOldest([entry, ...others]);
   persistSavedConnections(next);
   return next;
+}
+
+/** The list cut to its longest length. A production mark is never dropped
+ *  with an old entry: it still protects the server. */
+function withoutOldest(connections: SavedConnection[]): SavedConnection[] {
+  return connections.filter((saved, index) => index < MAX_SAVED_CONNECTIONS || saved.isProduction);
 }
 
 /** Forget an entry. Its keychain password is kept: projects may still use it. */
@@ -93,6 +99,30 @@ export function withProductionFlag(
   const next = connections.map((saved) =>
     saved.id === id ? { ...saved, isProduction: isProduction || undefined } : saved,
   );
+  persistSavedConnections(next);
+  return next;
+}
+
+export function productionServers(connections: SavedConnection[]): ServerConnection[] {
+  return connections.filter((saved) => saved.isProduction).map((saved) => saved.connection);
+}
+
+/** The list with each of `servers` marked as production, added when it is not in it. */
+export function withProductionServers(connections: SavedConnection[], servers: ServerConnection[]): SavedConnection[] {
+  const unmarked = servers.filter((server) => !isProductionConnection(connections, server));
+  if (unmarked.length === 0) return connections;
+  const isUnmarked = (saved: SavedConnection) =>
+    unmarked.some((server) => isSameServerTarget(server, saved.connection));
+  const missing = unmarked.filter((server) => !findSavedConnection(connections, server));
+  const next: SavedConnection[] = [
+    ...connections.map((saved) => (isUnmarked(saved) ? { ...saved, isProduction: true } : saved)),
+    ...missing.map((connection) => ({
+      id: createId("connection"),
+      connection,
+      isProduction: true,
+      lastUsedAt: new Date().toISOString(),
+    })),
+  ];
   persistSavedConnections(next);
   return next;
 }

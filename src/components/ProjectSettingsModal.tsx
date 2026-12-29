@@ -9,6 +9,7 @@ import {
 } from "../domain/connections";
 import type { DbStatus } from "../store/slices/projectSlice";
 import { useGraftStore } from "../store/useGraftStore";
+import { ClaudeAccessSection } from "./ClaudeAccessSection";
 import { ProjectDatabasesSection } from "./ProjectDatabasesSection";
 import { ServerConnectionEditor } from "./ServerConnectionEditor";
 import { Modal } from "./ui/Modal";
@@ -106,6 +107,7 @@ function ProjectSettingsDialog() {
       )}
 
       <ProjectDatabasesSection />
+      <ClaudeAccessSection />
     </Modal>
   );
 }
