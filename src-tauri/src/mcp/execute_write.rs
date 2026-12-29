@@ -271,9 +271,16 @@ fn record_outcome(
 }
 
 /// Only what changes rows has a count: SQLite repeats the previous
-/// statement's for anything else.
+/// statement's for anything else. With `RETURNING`, one row comes back for
+/// each row changed, and `QueryResult` counts no other.
 fn rows_affected(statement: &WriteStatement, result: &QueryResult) -> Option<u64> {
-    (statement.kind == StatementKind::Rows).then_some(result.rows_affected)
+    if statement.kind != StatementKind::Rows {
+        return None;
+    }
+    if result.columns.is_empty() {
+        return Some(result.rows_affected);
+    }
+    u64::try_from(result.total_rows).ok()
 }
 
 fn failure_text(statements: &[WriteStatement], failed: Option<usize>, message: &str) -> String {
@@ -443,6 +450,20 @@ mod tests {
             .unwrap_err();
         assert!(failure.contains("Nothing was applied"), "{failure}");
         assert_eq!(scratch.outcomes(), ["applied", "applied", "failed"]);
+    }
+
+    #[tokio::test]
+    async fn counts_the_rows_changed_when_they_are_returned() {
+        let scratch = Scratch::new("returning").await;
+        for (sql, changed) in [
+            ("INSERT INTO items VALUES (1), (2), (3) RETURNING id", 3),
+            ("UPDATE items SET id = id + 10 WHERE id > 1 RETURNING id", 2),
+            ("DELETE FROM items WHERE id = 1 RETURNING id", 1),
+        ] {
+            let answer = scratch.write(sql, None).await.unwrap();
+            let expected = format!("\"rows_affected\":{changed}");
+            assert!(answer.contains(&expected), "{answer}");
+        }
     }
 
     #[tokio::test]
