@@ -1924,14 +1924,14 @@ dans l'ordre par (`mcp/execute_write.rs`) :
    condition. Au plus 1 Mo et 500 parenthèses imbriquées. MySQL / MariaDB : un
    changement de structure doit être seul (validation implicite).
 3. **Ce que seule la base sait** (`WriteConnection::surroundings`) : autres
-   bases MySQL nommées, ou tables sans rollback (MyISAM, Aria) modifiées →
-   refus ; fonctions qui peuvent agir → confirmation. PostgreSQL : toute fonction
+   bases MySQL nommées, ou tables sans rollback (MyISAM, Aria) modifiées → refus
+   ; fonctions qui peuvent agir → confirmation. PostgreSQL : toute fonction
    volatile, y compris celles de `pg_catalog` hors d'une courte liste sûre
-   (`nextval`, `random`, `gen_random_uuid`, `clock_timestamp`…), appelée ou
-   notée comme un attribut (`t.f`). MySQL / MariaDB : fonctions stockées et
-   chargées, plus une liste de fonctions natives (`load_file`, `get_lock`,
-   `sleep`…), que le serveur ne décrit pas ; SQLite : `load_extension`,
-   `writefile`… `set_config` est refusé.
+   (`nextval`, `random`, `gen_random_uuid`, `clock_timestamp`…) et hors de
+   l'extension `uuid-ossp`, appelée ou notée comme un attribut (`t.f`). MySQL /
+   MariaDB : fonctions stockées et chargées, plus une liste de fonctions natives
+   (`load_file`, `get_lock`, `sleep`…), que le serveur ne décrit pas ; SQLite :
+   `load_extension`, `writefile`… `set_config` est refusé.
 4. **Confirmation** (`confirmations.rs`) : le refus donne un jeton aléatoire,
    gardé en mémoire, lié au projet, à la base et au SQL exact, valable 15 min et
    une fois. Le serveur ne peut pas vérifier que l'utilisateur a dit oui.

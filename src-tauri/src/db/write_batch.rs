@@ -14,7 +14,8 @@ use super::{mysql, postgres, sqlite, ConnectionConfig, QueryResult};
 const INTERRUPTION_GRACE: Duration = Duration::from_secs(5);
 
 /// Only a volatile function may change data, end a session, write a file… The
-/// native ones that only compute are left out, as are the handlers that
+/// native ones that only compute are left out, like the UUID generators of the
+/// `uuid-ossp` extension, whatever else bears their name; so are the handlers that
 /// `TABLESAMPLE system (1)` names.
 const POSTGRES_ACTING_FUNCTIONS: &str = "SELECT DISTINCT p.proname::text FROM pg_proc p \
     JOIN pg_type t ON t.oid = p.prorettype \
@@ -22,7 +23,10 @@ const POSTGRES_ACTING_FUNCTIONS: &str = "SELECT DISTINCT p.proname::text FROM pg
     AND NOT (p.pronamespace = 'pg_catalog'::regnamespace AND p.proname IN (\
         'nextval', 'currval', 'lastval', 'random', 'random_normal', 'gen_random_uuid', \
         'uuidv4', 'uuidv7', 'clock_timestamp', 'timeofday', 'current_query', \
-        'array_sample', 'array_shuffle'))";
+        'array_sample', 'array_shuffle')) \
+    AND NOT EXISTS (SELECT 1 FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid \
+        WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e' \
+        AND d.refclassid = 'pg_extension'::regclass AND e.extname = 'uuid-ossp')";
 const POSTGRES_ROW_FUNCTIONS: &str = "SELECT DISTINCT p.proname::text FROM pg_proc p \
     JOIN pg_type t ON t.oid = p.proargtypes[0] \
     WHERE p.provolatile = 'v' AND p.pronargs = 1 AND t.typtype IN ('c', 'p')";
@@ -551,8 +555,26 @@ mod tests {
             .row_routines
             .contains(&"graft_purge".to_string()));
 
+        knows_the_uuid_generators(&database).await;
+
         let after_a_change = ["SET standard_conforming_strings = off", r"SELECT '\'"];
         database.run(&after_a_change, LIMIT).await.unwrap();
+    }
+
+    async fn knows_the_uuid_generators(database: &Database) {
+        database
+            .set_up(
+                "CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\"; \
+                 CREATE FUNCTION uuid_generate_v1(int) RETURNS int LANGUAGE sql AS 'SELECT 1'",
+            )
+            .await;
+        let surroundings = database.connect().await.surroundings().await.unwrap();
+        database
+            .set_up("DROP FUNCTION uuid_generate_v1(int); DROP EXTENSION \"uuid-ossp\"")
+            .await;
+        let is_routine = |name: &str| surroundings.routines.iter().any(|known| known == name);
+        assert!(!is_routine("uuid_generate_v4"));
+        assert!(is_routine("uuid_generate_v1"), "not the extension's own");
     }
 
     /// A deferred constraint only fails at `COMMIT`.
