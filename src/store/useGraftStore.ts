@@ -5,6 +5,7 @@
 import { create } from "zustand";
 import { setUnsavedChanges } from "../native";
 import type { GraftState } from "./graftState";
+import { createAccessSlice } from "./slices/accessSlice";
 import { createAutoRefreshSlice } from "./slices/autoRefreshSlice";
 import { createBlocksSlice } from "./slices/blocksSlice";
 import { createClaudeAccessSlice } from "./slices/claudeAccessSlice";
@@ -38,6 +39,7 @@ export const useGraftStore = create<GraftState>()((...storeApi) => ({
   ...createAutoRefreshSlice(...storeApi),
   ...createRowEditsSlice(...storeApi),
   ...createClaudeAccessSlice(...storeApi),
+  ...createAccessSlice(...storeApi),
 }));
 
 // Canvas undo: every change of the canvas may end a step; another page or

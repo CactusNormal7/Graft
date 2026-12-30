@@ -119,7 +119,7 @@ L'explorateur l'ouvre dans un bloc *view* (*Open definition*).
 utilisateur** (hors `pg_catalog`, `information_schema`, `pg_toast*`,
 `pg_temp_*`). `TableInfo.name` est le nom à écrire en SQL : nu si le
 `search_path` trouve la relation (`pg_table_is_visible`), `schema.table`
-sinon ; `TableInfo.schema` donne son schéma. Le SQL généré passe par
+sinon, ou si le nom contient un point (`public.a.b`) ; `TableInfo.schema` donne son schéma. Le SQL généré passe par
 `quoteTableName(name, dialect)` (`sqlFormat.ts`), qui cite chaque partie
 (`"archive"."orders"`) sur PostgreSQL uniquement : SQLite et MySQL ne listent
 que des noms nus, un point y fait partie du nom. Limite assumée : un schéma
@@ -193,6 +193,55 @@ verrou ; l'interruption se fait verrou du `CancelTarget` tenu (seul code `unsafe
 (même version que celle de sqlx) pour cet appel. `cancel_query` répond `false`
 quand rien ne s'exécute, et l'interface dit qu'aucune requête ne tourne. Bouton ■ sur un bloc en cours, **Stop** à la place de
 *Run all* pendant une chaîne, palette et menu *Block*.
+
+### Droits d'accès (rôles, `GRANT` / `REVOKE`)
+
+`read_access` lit, sur sa propre connexion courte, les rôles, leurs
+appartenances et les droits **tels qu'ils sont accordés** ; le front calcule ce
+qui en découle (`domain/access.ts`, `privilegeSources`) pour pouvoir dire
+**d'où** vient chaque droit. Relu avec le schéma, et après un `GRANT`, un
+`REVOKE` ou un `CREATE / ALTER / DROP ROLE`. Un échec reste dans la section
+*Access* : il ne gêne pas le reste du projet.
+
+- **PostgreSQL** (`postgres_access.rs`) : `pg_roles`, `pg_auth_members`
+  (`inherit_option` depuis la version 16, `rolinherit` avant), ACL des tables et
+  des colonnes par `aclexplode`. Un droit vient de l'accord direct, de
+  `PUBLIC`, d'un rôle, de la propriété de la table ou du statut
+  d'administrateur. `DROP` n'est pas un droit : il suit la propriété, sa colonne
+  se lit sans se changer. Un `GRANT` ajoute, s'ils manquent, `USAGE` sur le
+  schéma et sur la séquence d'une colonne `serial` ; un `REVOKE` ne les retire
+  pas, d'autres tables pouvant s'en servir. Un droit accordé par un autre rôle
+  est retiré en son nom (`SET ROLE … ; REVOKE … ; RESET ROLE`). Un droit que
+  le rôle a transmis (`WITH GRANT OPTION`) est retiré avec `CASCADE`, en
+  nommant ceux qui le perdent aussi. *Drop* : `REASSIGN OWNED`, `DROP OWNED`,
+  `DROP ROLE` ; un compte non superuser devient d'abord membre du rôle, les
+  droits accordés par un tiers sont retirés un à un (`DROP OWNED` les laisse),
+  et un commentaire nomme les autres bases où le rôle sert encore
+  (`pg_shdepend`), ce que le bloc ne peut pas y défaire.
+- **MySQL / MariaDB** (`mysql_access.rs`) : tables de la base `mysql` et non
+  `information_schema`, où MariaDB mélange les droits d'un rôle et ceux qu'il
+  hérite. Un compte est `nom@hôte`. Retirer le dernier droit d'un compte sur
+  une table retire aussi `GRANT OPTION`, que MySQL garderait. Un compte qui ne peut pas les lire
+  passe par `SHOW GRANTS` : il voit ses droits et ceux de ses rôles, avec une
+  note qui le dit.
+
+Les changements se préparent dans la fenêtre (`accessDraft.ts`), puis
+`privilegeChangesSql` les écrit dans **un seul bloc `migration`**, jamais
+exécuté d'office. **Seule exception : le mot de passe**, qui resterait sinon
+dans un bloc, l'historique et le `.graft`. `set_role_password` l'envoie
+directement ; PostgreSQL ne reçoit que l'empreinte SCRAM-SHA-256, calculée par
+Graft, pour que son journal ne contienne jamais le mot de passe en clair
+(dépendances `hmac`, `sha2`, `base64`, `stringprep`, déjà compilées par sqlx).
+Un compte MySQL est créé `ACCOUNT LOCK` : sans mot de passe, il serait ouvert à
+tous. Sur un serveur de production, une confirmation est demandée.
+
+Limites : les droits MySQL accordés sur toute la base ou tout le serveur sont
+affichés mais ne se retirent pas table par table ; `mandatory_roles` est
+seulement signalé ; les droits sur les routines, les types et les
+`DEFAULT PRIVILEGES` ne sont pas couverts.
+
+Tests d'intégration : `GRAFT_TEST_POSTGRES`, et `GRAFT_TEST_MYSQL` avec un
+compte qui peut créer des comptes (`root` en CI).
 
 ### Plateformes cibles
 
@@ -296,6 +345,7 @@ Graft/
 │   ├── claudeAccess.ts       # appels au backend : autorisation d'écrire de Claude, serveurs de production
 │   ├── database.ts           # appels au backend base de données : exécution, introspection, test, trousseau
 │   ├── test/schema.ts        # fixtures de schéma partagées par les tests Vitest
+│   ├── test/access.ts        # fixtures de rôles et de droits
 │   ├── lsp/                  # serveur de langage SQL (sql-language-server dans un Web Worker)
 │   │   ├── sqlLanguageServer.worker.ts # le serveur, connecté au thread principal par messages
 │   │   ├── sqlLanguageClient.ts # client CodeMirror, transport worker, statut, envoi du schéma
@@ -335,6 +385,9 @@ Graft/
 │   │   ├── opaqueCells.ts    # cellules dont le résultat n'a qu'une étiquette (`<3 bytes>`)
 │   │   ├── transactionScript.ts # reconnaît un script `BEGIN; … COMMIT;`
 │   │   ├── sessionControl.ts # colonnes d'identifiant de session d'un résultat, SQL pour arrêter une session
+│   │   ├── access.ts         # droits d'accès : index d'une lecture, origine d'un droit (direct, propriétaire, rôle, schéma…)
+│   │   ├── accessDraft.ts    # changements de droits préparés dans la fenêtre Access : bascule, avertissements
+│   │   ├── accessSql.ts      # ces changements en GRANT / REVOKE par moteur, créer / supprimer un rôle, appartenance
 │   │   ├── sqlFormat.ts      # quoteIdent / quoteTableName / sqlLiteral (échappement SQL centralisé)
 │   │   ├── sqlErrorLocation.ts # où une erreur SQL se situe dans le bloc (position PG, messages SQLite/MySQL)
 │   │   ├── schemaTree.ts     # regroupement des tables par schéma pour la sidebar
@@ -382,13 +435,14 @@ Graft/
 │   │       ├── linksSlice.ts        # liens stockés (flow, result) : tracé, légende, inversion
 │   │       ├── executionSlice.ts    # exécution : bloc, chaîne, « jusqu'ici », tout
 │   │       ├── rowEditsSlice.ts     # modifications des lignes d'un résultat, bloc de relecture
+│   │       ├── accessSlice.ts       # lecture des rôles et droits, fenêtre Access, mot de passe d'un compte
 │   │       ├── snippetsSlice.ts     # favoris {{nom}}
 │   │       ├── dataTransferSlice.ts # INSERT générés, import .json/.csv/.sql
 │   │       ├── autoRefreshSlice.ts  # relance périodique d'un bloc en lecture seule (session seulement)
 │   │       └── uiSlice.ts           # toasts, palette, réglages, préférences d'affichage
 │   ├── styles/
 │   │   ├── app.css           # point d'entrée : importe les feuilles ci-dessous
-│   │   ├── base.css · shell.css · canvas.css · links.css · results.css · overlays.css
+│   │   ├── base.css · shell.css · canvas.css · links.css · results.css · overlays.css · access.css
 │   │   └── tokens/           # design tokens (miroir du DS Claude Design)
 │   ├── screens/
 │   │   └── HomeScreen.tsx    # accueil : créer, ouvrir, reprendre ; cartes des projets récents
@@ -415,6 +469,8 @@ Graft/
 │   │   ├── shortcuts.ts      # libellés de raccourcis selon l'OS (⌘ / Ctrl)
 │   │   ├── shortcutList.ts   # tous les raccourcis, par groupe, pour la fiche des raccourcis
 │   │   ├── ShortcutsModal.tsx # fiche des raccourcis clavier (?, Help, palette)
+│   │   ├── SidebarSection.tsx # section repliable de la sidebar
+│   │   ├── access/           # fenêtre Access : AccessModal, PrivilegeMatrix, RolePanel, NewRoleForm ; section de la sidebar
 │   │   └── ui/               # primitives : Modal, ContextMenu, TextPrompt
 │   └── canvas/
 │       ├── GraftCanvas.tsx   # <ReactFlow> : nœuds, liens, menus contextuels, suppression clavier, drag→zone
@@ -435,7 +491,7 @@ Graft/
 │       ├── links/            # LinkEdge, LinkMarkers, ConnectionPreview, floatingGeometry, useCanvasLinks, linkStyle
 │       └── results/          # ResultTable, CellValueModal (visionneuse de valeur), RowRecordModal (ligne en fiche), JsonTreeView, ChartView, PlanView/usePlan, clipboard
 └── src-tauri/                # backend Rust (Tauri)
-    ├── Cargo.toml            # deps Rust (tauri, sqlx, libsqlite3-sys, tokio, keyring, rmcp, plugins)
+    ├── Cargo.toml            # deps Rust (tauri, sqlx, libsqlite3-sys, tokio, keyring, rmcp, hmac / sha2 / base64 / stringprep, plugins)
     ├── tauri.conf.json       # config app (fenêtre, bundle, identifier)
     ├── capabilities/default.json  # permissions du webview : `core:default` uniquement
     └── src/
@@ -471,7 +527,11 @@ Graft/
         │   ├── results.rs    # agrégation des résultats d'un script, conversion texte → JSON + tests
         │   ├── sqlite.rs     # moteur SQLite (fichier) + tests
         │   ├── postgres.rs   # moteur PostgreSQL (protocole simple) + tests d'intégration
-        │   └── mysql.rs      # moteur MySQL / MariaDB (requête texte) + tests d'intégration
+        │   ├── mysql.rs      # moteur MySQL / MariaDB (requête texte) + tests d'intégration
+        │   ├── access.rs     # commandes read_access / set_role_password, types communs + tests d'intégration
+        │   ├── postgres_access.rs # rôles et droits lus dans les catalogues, empreinte SCRAM du mot de passe
+        │   ├── mysql_access.rs # rôles et droits lus dans la base `mysql`, repli SHOW GRANTS
+        │   └── mysql_grants.rs # analyse d'une ligne SHOW GRANTS + tests
         ├── credentials.rs    # mots de passe dans le trousseau du système
         ├── menu.rs           # barre de menus native, relaie les commandes au frontend
         ├── notebook.rs       # E/S fichiers (atomique, .graft only / chemins accordés), projets, path_exists + tests
@@ -896,10 +956,12 @@ positions (`findTableReferences` : tables de `FROM`, `JOIN`, `INSERT INTO`,
 
 | Commande | Signature | Rôle |
 |----------|-----------|------|
-| `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>, is_transaction: Option<bool>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; `is_transaction` : tout ou rien (voir « Script-transaction ») ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
+| `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>, is_transaction: Option<bool>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; `is_transaction` : tout ou rien (voir « Script-transaction ») ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères ; `message` reprend le `DETAIL` de PostgreSQL) |
 | `execute_parameterized_sql` | `(connection: ConnectionConfig, statement: { fragments: Vec<String>, values: Vec<Option<String>> }, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute **une** instruction aux paramètres `:nom` découpée par le front (`fragments.len() == values.len() + 1`, au moins une valeur) ; les valeurs sont liées, jamais insérées dans le SQL (voir Sécurité) |
 | `apply_row_changes` | `(connection: ConnectionConfig, statements: Vec<String>) -> Result<QueryResult, SqlError>` | applique les changements d'un bloc de relecture : `BEGIN`, une instruction par ligne, `COMMIT` ; chacune touche exactement une ligne, ou tout est annulé (voir « Changements de lignes »). Mises bout à bout, les instructions sont le SQL du bloc : `position` s'y rapporte |
 | `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines, enums, sequences }` : tables/vues avec colonnes (type, notnull, pk, `generated`, `computed`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`) ; **enums** PostgreSQL (`pg_enum`, valeurs dans l'ordre `enumsortorder`, absent si aucun ; ceux d'extensions exclus) ; **sequences** PostgreSQL (`pg_sequence` : type, pas, colonne propriétaire via `pg_depend` pour `serial` / `identity`, absent si aucune ; celles d'extensions exclues). Une vue matérialisée est une `view` avec `materialized: true`. PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |
+| `read_access` | `(connection: ConnectionConfig) -> Result<Option<DatabaseAccess>, String>` | qui peut faire quoi sur les tables : rôles, appartenances, tables et droits accordés (voir « Droits d'accès ») ; `null` sur SQLite |
+| `set_role_password` | `(connection: ConnectionConfig, target: { name, host?, isUnlocked }, new_password: String) -> Result<(), String>` | définit le mot de passe d'un compte, hors de tout bloc ; déverrouille un compte MySQL créé verrouillé |
 | `reset_session` | `(connection: Option<ConnectionConfig>) -> Result<(), String>` | ferme la session de cette base, ou toutes sans argument (transaction en cours annulée) |
 | `transaction_state` | `(connection: ConnectionConfig) -> Result<Option<bool>, String>` | la session de cette base est-elle dans une transaction ? (`None` : la session n'a pas pu répondre) |
 | `cancel_query` | `() -> Result<bool, String>` | interrompt l'instruction en cours, quelle que soit sa base (tous moteurs) ; `false` si rien ne s'exécute |

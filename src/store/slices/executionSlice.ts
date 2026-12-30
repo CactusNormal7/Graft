@@ -97,7 +97,8 @@ const TRANSACTION_END_MESSAGE: Record<TransactionOutcome, string> = {
 /** Rows fetched per run. The UI paginates, so shipping a huge result set over
  *  IPC would be wasted work. */
 const MAX_FETCH_ROWS = 5000;
-const SCHEMA_CHANGING_STATEMENT = /\b(create|alter|drop|rename)\b/i;
+/** Changes what the explorer shows: the structure, or who may use it. */
+const SCHEMA_CHANGING_STATEMENT = /\b(create|alter|drop|rename|grant|revoke)\b/i;
 
 type Setter = (partial: Partial<GraftState>) => void;
 

@@ -11,8 +11,12 @@
 //! temporary tables and transactions carry over from one block to the next.
 //! Introspection and connection tests use short-lived connections of their own.
 
+pub mod access;
 mod mysql;
+mod mysql_access;
+mod mysql_grants;
 mod postgres;
+mod postgres_access;
 mod results;
 mod same_server;
 mod session;

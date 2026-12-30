@@ -25,6 +25,7 @@ import {
   RotateCcw,
   Save,
   Settings,
+  ShieldCheck,
   Square,
   Undo2,
   Redo2,
@@ -144,6 +145,18 @@ function usePaletteEntries(): PaletteEntry[] {
               detail: "differences listed in a note",
               icon: <GitCompare size={ICON_SIZE} />,
               run: () => void compareWithSqliteFile(),
+            },
+          ]
+        : []),
+      ...(connection && connection.engine !== "sqlite"
+        ? [
+            {
+              id: "manage-access",
+              section: "Commands" as const,
+              label: "Roles and privileges…",
+              detail: "who may read or change each table",
+              icon: <ShieldCheck size={ICON_SIZE} />,
+              run: () => actions().openAccess(),
             },
           ]
         : []),

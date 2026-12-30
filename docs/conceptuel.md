@@ -25,7 +25,9 @@ Graft est pensé comme un outil **LOURD au sens « complet »** (pas lent) : la 
 d'exhaustivité est celle d'un **DBeaver ou d'un DataGrip** — un véritable IDE de
 base de données, pas un mini-éditeur. Ce qui implique, à terme : gestionnaire de
 connexions, arbre/explorateur de schéma, grille d'édition de données, console SQL,
-import/export, diagrammes ER, gestion des droits, etc.
+import/export, diagrammes ER, gestion des droits, etc. (La gestion des droits
+existe : la fenêtre *Access* prépare les `GRANT` et `REVOKE`, et c'est un bloc
+du canvas, relu puis exécuté, qui les applique.)
 
 **Tension stratégique à garder en tête :** DBeaver/DataGrip ne sont *pas* des
 outils canvas — ce sont des arbres + onglets + grilles. Si Graft vise leur

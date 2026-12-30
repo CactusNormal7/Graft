@@ -41,5 +41,11 @@ tokio = { version = "1", features = ["full"] }
 keyring = "4"
 # Random token of the live bridge (already in the build through sqlx and rustls).
 getrandom = "0.2"
+# Hash a new PostgreSQL password before it leaves the machine (SCRAM verifier): the server may
+# log the statement. The versions sqlx already builds for its own SCRAM login.
+base64 = "0.22"
+hmac = "0.12"
+sha2 = "0.10"
+stringprep = "0.1"
 # Official MCP SDK, for the `graft-mcp` server (stdio only).
 rmcp = { version = "3", default-features = false, features = ["server", "macros", "transport-io"] }

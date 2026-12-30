@@ -271,7 +271,10 @@ impl RunFailure {
             } => SqlError {
                 position: postgres::error_position(&error)
                     .map(|position| statement_start + position),
-                message: error.to_string(),
+                message: match postgres::error_detail(&error) {
+                    Some(detail) => format!("{error}\n{detail}"),
+                    None => error.to_string(),
+                },
             },
             Self::RowCount(error) => error,
         }

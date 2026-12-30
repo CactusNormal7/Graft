@@ -35,6 +35,10 @@
   max-width: 560px;
 }
 
+.modal--full {
+  max-width: 1040px;
+}
+
 .modal__header {
   display: flex;
   align-items: flex-start;

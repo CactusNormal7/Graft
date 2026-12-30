@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useGraftStore } from "./store/useGraftStore";
 import { HomeScreen } from "./screens/HomeScreen";
+import { AccessModal } from "./components/access/AccessModal";
 import { Toolbar } from "./components/Toolbar";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
@@ -52,6 +53,7 @@ function ProjectWorkspace({ isSidebarVisible }: { isSidebarVisible: boolean }) {
       <CommandPalette />
       <ProjectSettingsModal />
       <ReplaceInBlocksModal />
+      <AccessModal />
       <Toasts />
     </div>
   );
