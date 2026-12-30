@@ -129,6 +129,16 @@ describe("analyzeSqlObjects", () => {
     expect(analyzeSqlObjects(trigger)).toMatchObject({ creates: ["audit_users"], uses: ["users"] });
   });
 
+  it("reads the tables of a GRANT, not its roles or schemas", () => {
+    expect(analyzeSqlObjects("GRANT SELECT ON orders, sales.rates TO clerk; REVOKE ALL ON TABLE logs FROM clerk").uses).toEqual([
+      "orders",
+      "rates",
+      "logs",
+    ]);
+    const others = "GRANT USAGE ON SCHEMA audit TO clerk; GRANT SELECT ON ALL TABLES IN SCHEMA audit TO clerk; GRANT staff TO clerk";
+    expect(analyzeSqlObjects(others).uses).toEqual([]);
+  });
+
   it("never throws on broken SQL", () => {
     expect(() => analyzeSqlObjects("SELECT * FROM (((( WITH AS ( CREATE")).not.toThrow();
   });

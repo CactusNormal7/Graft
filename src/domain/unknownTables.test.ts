@@ -61,3 +61,9 @@ describe("unknown tables and INTO", () => {
     expect(unknownNames("DO $$ DECLARE n int; BEGIN SELECT count(*) INTO n FROM users; END $$")).toEqual([]);
   });
 });
+
+describe("unknown tables and GRANT", () => {
+  it("never takes a role for a table", () => {
+    expect(unknownNames('REVOKE INSERT ON users FROM "clerk"; SELECT * FROM userz')).toEqual(["userz"]);
+  });
+});

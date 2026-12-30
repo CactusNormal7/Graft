@@ -94,6 +94,10 @@ const NOT_AN_OBJECT = new Set(["dual"]);
 const OBJECT_KINDS = wordSet("table view materialized index trigger procedure function sequence type event");
 /** What may stand between `DROP` / `TRUNCATE` and the first name. */
 const DROPPED_OBJECT_PREFIX = [...OBJECT_KINDS, "if", "exists", "only", "concurrently"];
+/** What `GRANT … ON` may name instead of a table. */
+const GRANT_TARGET_KINDS = wordSet(
+  "all schema sequence database function procedure routine type domain language foreign tablespace parameter large",
+);
 /** What may stand between `INTO` and the table (or PL/pgSQL variable). */
 const INTO_MODIFIERS = ["only", "strict", "temp", "temporary", "unlogged", "table"];
 /** Verbs whose `INTO` names a table, and what MySQL allows between them. */
@@ -183,6 +187,9 @@ class SqlAnalysis {
       case "drop":
       case "truncate":
         return this.readNameList(this.skipWords(index + 1, DROPPED_OBJECT_PREFIX));
+      case "grant":
+      case "revoke":
+        return this.readGrant(index, end);
       case "refresh":
         return this.readUse(this.skipWords(index + 1, ["materialized", "view", "concurrently"]));
       case "from":
@@ -224,6 +231,31 @@ class SqlAnalysis {
     if (kind !== "index" && kind !== "trigger") return index;
     const onIndex = this.findWord(index, end, "on");
     return onIndex === -1 ? index : this.readUse(this.skipWords(onIndex + 1, ["only"]));
+  }
+
+  /** `GRANT … ON a, b TO role`: past the tables, the names are roles, those
+   *  after the `FROM` of a `REVOKE` included. */
+  private readGrant(index: number, end: number): number {
+    const previous = this.tokens[index - 1];
+    if (previous && !isPunctuation(previous, ";")) return index + 1;
+    const onIndex = this.findWord(index, end, "on");
+    if (onIndex !== -1) {
+      const target = this.skipWords(onIndex + 1, ["table"]);
+      if (!this.isGrantOnOtherKind(target)) this.readNameList(target);
+    }
+    return this.statementEnd(index, end);
+  }
+
+  /** `ON SCHEMA s`, `ON ALL TABLES IN SCHEMA s`: no table is named. */
+  private isGrantOnOtherKind(index: number): boolean {
+    const token = this.tokens[index];
+    return token?.kind === "word" && GRANT_TARGET_KINDS.has(token.value);
+  }
+
+  private statementEnd(start: number, end: number): number {
+    let index = start;
+    while (index < end && !isPunctuation(this.tokens[index], ";")) index += 1;
+    return index;
   }
 
   private findObjectKind(start: number, end: number): number {
