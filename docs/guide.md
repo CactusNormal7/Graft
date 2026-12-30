@@ -1021,3 +1021,6 @@ affiche *SmartScreen* → *Informations complémentaires* → *Exécuter quand m
 - Fenêtre *Access* : les droits MySQL accordés sur toute la base ou tout le
   serveur se voient mais ne se retirent pas depuis la grille. Les droits sur les
   routines et les droits par défaut (`DEFAULT PRIVILEGES`) ne sont pas affichés.
+- Fenêtre *Access*, sur MySQL et MariaDB : un compte limité aux rôles imbriqués
+  voit ses droits, mais leur origine s'arrête au premier rôle ; un
+  `GRANT OPTION` sans aucun autre droit sur la table n'est pas affiché.

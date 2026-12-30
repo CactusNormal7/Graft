@@ -54,6 +54,7 @@ export function roleSql(role: Pick<RoleInfo, "name" | "host" | "kind">, server: 
 export function privilegeChangesSql(index: AccessIndex, changes: PrivilegeChange[]): SchemaChange {
   const { server } = index.access;
   const roleIds = [...new Set(changes.map((change) => change.roleId))];
+  const allRevoked = changes.filter((change) => !change.isGranted);
   const statements = roleIds.flatMap((roleId) => {
     const role = index.rolesById.get(roleId);
     if (!role) return [];
@@ -63,7 +64,7 @@ export function privilegeChangesSql(index: AccessIndex, changes: PrivilegeChange
     return [
       ...(server === "postgres" ? prerequisiteGrants(index, role, granted) : []),
       ...grantStatements(role, granted, server),
-      ...revokeStatements(index, role, revoked, granted),
+      ...revokeStatements(index, role, revoked, granted, allRevoked),
     ];
   });
   const [firstRole] = roleIds.map((roleId) => index.rolesById.get(roleId));
@@ -132,9 +133,10 @@ function revokeStatements(
   role: RoleInfo,
   revoked: PrivilegeChange[],
   granted: PrivilegeChange[],
+  allRevoked: PrivilegeChange[],
 ): string[] {
   return index.access.server === "postgres"
-    ? postgresRevokes(index, role, revoked)
+    ? postgresRevokes(index, role, revoked, allRevoked)
     : [...mysqlRevokes(index, role, revoked), ...grantOptionRevokes(index, role, revoked, granted)];
 }
 
@@ -184,11 +186,27 @@ function grantOptionRevokes(
 }
 
 /** PostgreSQL only takes back what the acting role granted; for an owner or a
- *  superuser, what the owner granted. */
-function postgresRevokes(index: AccessIndex, role: RoleInfo, revoked: PrivilegeChange[]): string[] {
+ *  superuser, what the owner granted. `allRevoked` is what the whole block
+ *  takes back, from every role. */
+function postgresRevokes(
+  index: AccessIndex,
+  role: RoleInfo,
+  revoked: PrivilegeChange[],
+  allRevoked: PrivilegeChange[],
+): string[] {
+  // Gone with its grantor's own right, by `CASCADE`: the grantor may have
+  // nothing left to take it back with.
+  const goesWithGrantor = (grant: TableGrant) =>
+    passedOnTo(index, grant.grantor ?? "", grant.table, grant.privilege).includes(grant.role) &&
+    allRevoked.some(
+      (change) =>
+        change.roleId === grant.grantor && change.table === grant.table && change.privilege === grant.privilege,
+    );
   const byGrantor = new Map<string | null, PrivilegeChange[]>();
   for (const change of revoked) {
-    const grants = directGrants(index, role.id, change.table, change.privilege);
+    const grants = directGrants(index, role.id, change.table, change.privilege).filter(
+      (grant) => !goesWithGrantor(grant),
+    );
     const grantors = new Set(grants.map((grant) => otherGrantor(index, grant)));
     for (const grantor of grantors) byGrantor.set(grantor, [...(byGrantor.get(grantor) ?? []), change]);
   }
@@ -309,12 +327,12 @@ function emptyRoleStatements(index: AccessIndex, role: RoleInfo): string[] {
     ...(isAdmin || actsAsRole
       ? []
       : ["-- Only a member of the role may hand over what it has.", `GRANT ${name} TO CURRENT_USER;`]),
-    ...postgresRevokes(index, role, madeByOthers),
+    ...postgresRevokes(index, role, madeByOthers, madeByOthers),
     ...(role.owns_objects
       ? ["-- What it owns in this database becomes yours.", `REASSIGN OWNED BY ${name} TO CURRENT_USER;`]
       : []),
     // Once its objects are handed over, only its rights are left to drop.
-    "-- Takes back the rights it has in this database.",
+    "-- Takes back the rights that owners gave it in this database.",
     ...(passedOn.length > 0
       ? [`-- Also takes them back from those it passed them on to (${commentText(roleNames(index, passedOn))}).`]
       : []),

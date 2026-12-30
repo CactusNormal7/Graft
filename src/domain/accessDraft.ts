@@ -7,6 +7,7 @@
 import {
   canCurrentRoleGrant,
   directGrants,
+  indexAccess,
   isGrantablePrivilege,
   passedOnTo,
   privilegeLevel,
@@ -100,11 +101,32 @@ export function toggleCells(index: AccessIndex, draft: AccessDraft, cells: Privi
   return changed;
 }
 
+/** What is left once these rights are taken back, wherever they were passed on. */
+function withoutGrants(index: AccessIndex, revoked: PrivilegeChange[]): AccessIndex {
+  if (revoked.length === 0) return index;
+  const goneKeys = new Set(
+    revoked.flatMap((change) =>
+      [change.roleId, ...passedOnTo(index, change.roleId, change.table, change.privilege)].map((roleId) =>
+        keyOf({ ...change, roleId }),
+      ),
+    ),
+  );
+  const table_grants = index.access.table_grants.filter(
+    ({ role, table, privilege }) => !goneKeys.has(keyOf({ roleId: role, table, privilege })),
+  );
+  return indexAccess({ ...index.access, table_grants });
+}
+
 /** What the user should know before running the draft. */
 export function draftWarnings(index: AccessIndex, draft: AccessDraft): string[] {
   const changes = [...draft.values()];
   const warnings: string[] = [];
-  const kept = changes.filter((change) => !change.isGranted && cellState(index, draft, change).level !== "none");
+  const revoked = changes.filter((change) => !change.isGranted);
+  const afterwards = withoutGrants(index, revoked);
+  const kept = revoked.filter(
+    ({ roleId, table, privilege }) =>
+      privilegeLevel(privilegeSources(afterwards, roleId, table, privilege)) !== "none",
+  );
   if (kept.length > 0) {
     warnings.push(
       `${kept.length} of the rights taken back will still be there another way: hover the cell to see which.`,

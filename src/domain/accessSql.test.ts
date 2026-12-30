@@ -68,6 +68,21 @@ describe("privilegeChangesSql on PostgreSQL", () => {
     ]);
   });
 
+  it("leaves to the CASCADE what goes with it, whatever the order of the changes", () => {
+    const table_grants = [
+      { role: "bob", table: "orders", privilege: "SELECT", is_grantable: true, grantor: "app" },
+      { role: "analysts", table: "orders", privilege: "SELECT", is_grantable: false, grantor: "bob" },
+    ];
+    const revokes = [revoke("bob", "orders", "SELECT"), revoke("analysts", "orders", "SELECT")];
+    const access = { ...postgresAccess, table_grants };
+    const expected = [
+      "-- CASCADE: also takes it back from those bob passed it on to (analysts)",
+      'REVOKE SELECT ON "orders" FROM "bob" CASCADE;',
+    ];
+    expect(sqlLines(access, revokes)).toEqual(expected);
+    expect(sqlLines(access, [...revokes].reverse())).toEqual(expected);
+  });
+
   it("names the role in the title, or counts them", () => {
     const titleOf = (changes: PrivilegeChange[]) => privilegeChangesSql(indexAccess(postgresAccess), changes).title;
     expect(titleOf([grant("bob", "orders", "SELECT")])).toBe("Access of bob");

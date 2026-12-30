@@ -60,6 +60,20 @@ describe("draftWarnings", () => {
     expect(draftWarnings(both, draft)).toHaveLength(1);
   });
 
+  it("does not count a source the draft takes back too", () => {
+    const table_grants = ["readers", "bob"].map((role) => ({
+      role,
+      table: "orders",
+      privilege: "SELECT",
+      is_grantable: false,
+      grantor: "app",
+    }));
+    const both = indexAccess({ ...postgresAccess, table_grants });
+    const fromBob = toggleCell(both, EMPTY_DRAFT, cell("bob", "orders", "SELECT"));
+    expect(draftWarnings(both, fromBob)).toHaveLength(1);
+    expect(draftWarnings(both, toggleCell(both, fromBob, cell("readers", "orders", "SELECT")))).toEqual([]);
+  });
+
   it("names those who lose a right with the role that passed it on", () => {
     const table_grants = [
       { role: "bob", table: "orders", privilege: "SELECT", is_grantable: true, grantor: "app" },
