@@ -592,11 +592,41 @@ affiche toute la sidebar.
   sur MySQL) ; les nouveaux noms sont à remplacer (`total_new`, `new_column`).
   Rien n'est exécuté. SQLite ne sait pas modifier une colonne en place ni
   ajouter une clé étrangère à une table existante : ces entrées y sont grisées.
+- **Access** (PostgreSQL, MySQL) : les rôles et utilisateurs du serveur (voir
+  *Rôles et droits* ci-dessous). Absente sur SQLite, qui n'en a pas.
 - **Favorites** : les blocs enregistrés comme favoris (voir plus bas).
 - **Blocks** : la liste des blocs de la page. Un clic centre la vue sur le bloc.
   Quand des blocs ont des **tags**, ils s'affichent au-dessus de la liste : un
   clic sur un tag ne garde que les blocs qui le portent (les autres s'estompent
   aussi sur le canvas), un second clic réaffiche tout.
+
+### Rôles et droits (PostgreSQL, MySQL)
+Un clic sur un rôle de la section **Access**, *Who can access it…* au clic
+droit sur une table, ou *Roles and privileges…* dans la palette ouvre la fenêtre
+**Access**.
+
+- **Lire** : l'onglet *Roles* montre ce qu'un rôle peut faire sur chaque
+  table, l'onglet *Tables* qui peut lire, modifier ou supprimer une table. Une
+  case **pleine** est un droit accordé directement, une case **encadrée** un
+  droit venu d'ailleurs (un rôle, la propriété, toute la base…) : son
+  infobulle dit d'où, et c'est là qu'il se change. Une icône de colonnes : le
+  droit ne porte que sur certaines colonnes. *All privileges* ajoute les droits
+  plus rares.
+- **Changer** : cliquez les cases, sur autant de tables que voulu, puis
+  **Review SQL**. Un seul bloc s'ouvre avec tous les `GRANT` et `REVOKE` ; rien
+  ne change dans la base tant que vous ne l'exécutez pas. Un avertissement
+  signale un droit retiré que le rôle garde par un autre chemin.
+- **Créer un rôle** : *New role…* ouvre un bloc sans mot de passe. Une fois le
+  bloc exécuté, choisissez le rôle puis **Set password…** : le mot de passe part
+  directement au serveur et n'est écrit ni dans un bloc, ni dans le `.graft`.
+  Sur MySQL, le compte reste verrouillé jusque-là.
+- **Supprimer un rôle** : *Drop…* ouvre un bloc. Sur PostgreSQL, il transmet
+  d'abord ce que le rôle possède au compte connecté.
+- **Rôles d'un rôle** : *Add to a role…*, ou la croix d'une appartenance.
+
+Un compte non administrateur voit ce que le serveur le laisse lire ; sur MySQL,
+souvent ses seuls droits, et la fenêtre le précise. Sur PostgreSQL, supprimer
+une table revient à son propriétaire : la colonne *drop* se lit seulement.
 
 ### Zones et pages
 - **Copier / coller** : hors d'un éditeur, **⌘C / Ctrl+C** copie les blocs,
@@ -985,3 +1015,6 @@ affiche *SmartScreen* → *Informations complémentaires* → *Exécuter quand m
   `CREATE TABLE … LIKE`), d'où la possibilité de dessiner les liens d'exécution
   à la main. Les noms sont comparés sans leur schéma : `audit.users` et
   `public.users` sont la même table pour les liens.
+- Fenêtre *Access* : les droits MySQL accordés sur toute la base ou tout le
+  serveur se voient mais ne se retirent pas depuis la grille. Les droits sur les
+  routines et les droits par défaut (`DEFAULT PRIVILEGES`) ne sont pas affichés.

@@ -5,7 +5,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import type { DbConnection } from "./domain/connections";
-import type { DatabaseIntrospection, QueryResult } from "./types";
+import type { DatabaseAccess, DatabaseIntrospection, QueryResult, RoleInfo } from "./types";
 import { withStatementResults, type BackendQueryResult } from "./domain/resultSets";
 import type { ParameterizedStatement } from "./domain/queryParameters";
 
@@ -71,6 +71,18 @@ export const transactionState = (connection: DbConnection) =>
 
 export const introspectSchema = (connection: DbConnection) =>
   invoke<DatabaseIntrospection>("introspect_schema", { connection });
+
+/** Who may do what on the tables; null on SQLite, which has no users. */
+export const readAccess = (connection: DbConnection) => invoke<DatabaseAccess | null>("read_access", { connection });
+
+/** Set an account's password without going through a block: nothing keeps it.
+ *  A locked MySQL account is unlocked. */
+export const setRolePassword = (connection: DbConnection, role: RoleInfo, newPassword: string) =>
+  invoke<void>("set_role_password", {
+    connection,
+    target: { name: role.name, host: role.host ?? null, isUnlocked: !role.can_login },
+    newPassword,
+  });
 
 /** Resolves to the server version (e.g. "PostgreSQL 16.4"); rejects with the
  *  connection error. `password` is the one typed in a form, if any. */

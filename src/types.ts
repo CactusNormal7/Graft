@@ -416,3 +416,78 @@ export interface RecentProject {
   /** ISO timestamp of last open/save. */
   modifiedAt: string;
 }
+
+/** Who may do what on a database's tables, as the backend reads it (see
+ *  `src-tauri/src/db/access.rs`): grants where they were made. What each role
+ *  ends up with is worked out in `domain/access`. */
+export interface DatabaseAccess {
+  server: AccessServer;
+  /** The role Graft is connected as. */
+  current_role: string;
+  roles: RoleInfo[];
+  memberships: RoleMembership[];
+  tables: SecuredTable[];
+  /** PostgreSQL schemas; empty on MySQL. */
+  schemas: SecuredObject[];
+  table_grants: TableGrant[];
+  /** MySQL grants on the whole database or server. */
+  wide_grants: WideGrant[];
+  /** What this reading leaves out, for the user. */
+  notes: string[];
+}
+
+export type AccessServer = "postgres" | "mysql" | "mariadb";
+
+export interface RoleInfo {
+  /** The role's name on PostgreSQL (empty for PUBLIC), `user@host` on MySQL. */
+  id: string;
+  name: string;
+  /** MySQL: where the account connects from; empty for a MariaDB role. */
+  host?: string;
+  kind: "user" | "role" | "everyone";
+  can_login: boolean;
+  is_admin: boolean;
+  is_system: boolean;
+  owns_objects: boolean;
+  holds_grants: boolean;
+}
+
+export interface RoleMembership {
+  role: string;
+  member: string;
+  /** Whether the role's privileges apply without a `SET ROLE` first. */
+  is_automatic: boolean;
+}
+
+export interface SecuredTable {
+  name: string;
+  kind: "table" | "view";
+  owner?: string;
+  schema?: string;
+  /** Sequences behind its `serial` columns: inserting needs them too. */
+  sequences: SecuredObject[];
+}
+
+/** A PostgreSQL schema or sequence, and the roles granted `USAGE` on it. */
+export interface SecuredObject {
+  name: string;
+  owner: string;
+  users: string[];
+}
+
+export interface TableGrant {
+  role: string;
+  table: string;
+  privilege: string;
+  /** The only columns it covers; absent for the whole table. */
+  columns?: string[];
+  is_grantable: boolean;
+  grantor?: string;
+}
+
+export interface WideGrant {
+  role: string;
+  level: "database" | "server";
+  privilege: string;
+  is_grantable: boolean;
+}

@@ -560,6 +560,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => {
           dbStatus: "ok",
         });
         if (options?.reportChangesSince) reportSchemaChanges(get, options.reportChangesSince, tables);
+        void get().refreshAccess();
         if (isServerConnection(connection)) {
           set({ savedConnections: withSavedConnection(get().savedConnections, connection) });
         }

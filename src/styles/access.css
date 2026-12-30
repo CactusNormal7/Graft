@@ -1,0 +1,332 @@
+/* =============================================================================
+   GRAFT — Access window: roles, tables, and who may do what.
+   ============================================================================= */
+
+.access-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 18px;
+  height: min(60vh, 560px);
+}
+
+.access-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--info-dim);
+  color: var(--info-text);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+/* ---- Left column ----------------------------------------------------------- */
+
+.access-subjects {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.access-subjects .segmented__option {
+  flex: 1;
+  justify-content: center;
+}
+
+.access-subjects .button {
+  justify-content: center;
+}
+
+.access-subjects__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.access-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--muted);
+}
+
+.access-search:focus-within {
+  border-color: var(--accent);
+}
+
+.access-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+}
+
+/* ---- Role or table --------------------------------------------------------- */
+
+.access-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.access-panel__empty {
+  margin: 0;
+  padding: 14px;
+  color: var(--muted);
+}
+
+.access-panel__tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.access-panel__tools .checkbox {
+  align-items: center;
+  gap: 8px;
+}
+
+.access-panel__tools .checkbox input {
+  margin-top: 0;
+}
+
+.access-role {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.access-role__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.access-role__name {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+}
+
+.access-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--neutral-dim);
+  color: var(--neutral-text);
+  font-size: var(--text-xs);
+}
+
+.access-badge.is-admin {
+  background: var(--warning-dim);
+  color: var(--warning-text);
+}
+
+.access-role__memberships {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+}
+
+.access-role__caption {
+  color: var(--text-2);
+  font-weight: var(--weight-semibold);
+}
+
+.access-role__join {
+  appearance: none;
+  height: 22px;
+  max-width: 180px;
+  padding: 0 10px;
+  border: 1px dashed var(--border-2);
+  border-radius: var(--radius-full);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+}
+
+.access-role__members {
+  overflow: hidden;
+  max-width: 100%;
+  margin-left: 8px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.access-chip__remove {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+}
+
+.access-chip__remove:hover {
+  color: var(--error);
+}
+
+.access-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 460px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+}
+
+.access-form p {
+  margin: 0;
+}
+
+/* ---- Matrix ---------------------------------------------------------------- */
+
+.access-matrix {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.access-matrix table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.access-matrix thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 32px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.access-matrix td {
+  width: 72px;
+  height: 32px;
+  text-align: center;
+}
+
+.access-matrix tbody tr:hover {
+  background: var(--panel-2);
+}
+
+.access-matrix__label {
+  max-width: 260px;
+  padding: 0 12px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.access-matrix tbody .access-matrix__label {
+  font-family: var(--font-mono);
+}
+
+.access-matrix__warning {
+  margin-left: 6px;
+  color: var(--warning);
+  vertical-align: -2px;
+}
+
+.access-matrix__column {
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.access-matrix__column:hover:not(:disabled) {
+  background: var(--panel-3);
+}
+
+.access-cell {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted-2);
+}
+
+.access-cell:hover:not([aria-disabled]) {
+  border-color: var(--border-2);
+}
+
+.access-cell[aria-disabled] {
+  cursor: default;
+}
+
+/* Filled: granted here. Outlined: inherited, changed elsewhere. */
+.access-cell--full,
+.access-cell--columns {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.access-cell--full.is-direct,
+.access-cell--columns.is-direct {
+  border-color: transparent;
+  background: var(--success-dim);
+  color: var(--success-text);
+}
+
+.access-cell--onDemand {
+  border: 1px dashed var(--border-2);
+  color: var(--muted);
+}
+
+.access-cell.is-added {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.access-cell.is-removed {
+  box-shadow: 0 0 0 2px var(--error);
+}
+
+/* ---- Footer ---------------------------------------------------------------- */
+
+.access-summary {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  font-size: var(--text-sm);
+}
+
+.access-summary__warning {
+  color: var(--warning-text);
+}

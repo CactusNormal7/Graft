@@ -8,7 +8,7 @@ interface ModalProps {
   onClose: () => void;
   footer?: ReactNode;
   children: ReactNode;
-  width?: "narrow" | "wide";
+  width?: "narrow" | "wide" | "full";
 }
 
 /** Centered dialog over a dimmed backdrop. Escape or a backdrop click closes it. */

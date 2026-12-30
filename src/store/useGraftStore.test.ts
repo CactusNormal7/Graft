@@ -4,6 +4,7 @@ import type { DbConnection } from "../domain/connections";
 import { fingerprintSql } from "../domain/migrationStatus";
 import { setCell, totalRowEdits } from "../domain/rowEdits";
 import { NO_CHANGES_SQL } from "../domain/rowEditsSql";
+import { accessOf, role } from "../test/access";
 import { col, table } from "../test/schema";
 
 // The store talks to the backend through Tauri IPC and native dialogs: replace
@@ -27,6 +28,12 @@ const claudeGrants = new Map<string, unknown[]>();
 let productionServers: unknown[] = [];
 let isInTransaction: boolean | null = false;
 let introspectedTables: unknown[] = [];
+/** What the backend answers when asked who may do what; an Error is thrown. */
+let accessAnswer: unknown = null;
+let accessReads = 0;
+/** What the backend was asked to set as passwords. */
+const passwordChanges: unknown[] = [];
+let isPasswordRefused = false;
 /** What `/tmp/other.db` answers, for schema comparisons. */
 const OTHER_DATABASE = "/tmp/other.db";
 let otherIntrospectedTables: unknown[] = [];
@@ -66,6 +73,16 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
         tables: (args!.connection as { path?: string }).path === OTHER_DATABASE ? otherIntrospectedTables : introspectedTables,
         routines: [],
       };
+    case "read_access": {
+      accessReads += 1;
+      const answer = await accessAnswer;
+      if (answer instanceof Error) throw answer;
+      return answer;
+    }
+    case "set_role_password":
+      if (isPasswordRefused) throw new Error("not allowed");
+      passwordChanges.push({ role: args!.role, password: args!.newPassword });
+      return null;
     case "create_project_paths":
       return { projectPath: `${args!.dir}/${args!.name}.graft`, dbPath: `${args!.dir}/${args!.name}.db` };
     case "cancel_query":
@@ -160,6 +177,7 @@ const { registerCanvasView } = await import("../canvas/canvasView");
 const { CANVAS_STEP_DELAY_MS } = await import("./slices/historySlice");
 const { isSqlNode } = await import("./canvasModel");
 const { rowTargetOf } = await import("./pendingRowEdits");
+const { activeAccess, activeAccessError } = await import("./slices/accessSlice");
 const { canClaudeWrite } = await import("../claudeAccess");
 const unsaved = () => hasUnsavedChanges(store.getState());
 
@@ -185,6 +203,9 @@ beforeEach(async () => {
   failingSql = null;
   failure = new Error("boom");
   introspectedTables = [];
+  accessAnswer = null;
+  passwordChanges.length = 0;
+  isPasswordRefused = false;
   writeProject("/p/a.graft", "a");
   writeProject("/p/b.graft", "b");
   // Leave whatever the previous test did without being asked to confirm.
@@ -1234,6 +1255,104 @@ describe("SQL formatting", () => {
     store.getState().updateSql(id, "select 'unterminated");
     store.getState().formatBlockSql(id);
     expect(sqlOf()).toBe("select 'unterminated");
+  });
+});
+
+describe("access rights", () => {
+  const server = {
+    engine: "postgres" as const,
+    host: "db.internal",
+    port: 5432,
+    database: "app",
+    user: "me",
+    sslMode: "prefer" as const,
+    credentialId: "own-password",
+  };
+  const me = role("me", { is_admin: true });
+  const clerk = role("clerk");
+  const access = accessOf({ current_role: "me", roles: [me, clerk] });
+
+  async function exploreServer() {
+    store.setState({ connection: server, savedConnections: [], toasts: [] });
+    accessAnswer = access;
+    await store.getState().refreshAccess();
+  }
+
+  it("asks nothing on SQLite", async () => {
+    const readsBefore = accessReads;
+    await store.getState().refreshAccess();
+    expect(accessReads).toBe(readsBefore);
+    expect(activeAccess(store.getState())).toBeNull();
+  });
+
+  it("keeps a failed reading for the explorer, without a toast", async () => {
+    await exploreServer();
+    accessAnswer = new Error("permission denied");
+    await store.getState().refreshAccess();
+    expect(activeAccess(store.getState())).toBeNull();
+    expect(activeAccessError(store.getState())).toContain("permission denied");
+    expect(store.getState().toasts).toEqual([]);
+  });
+
+  it("ignores the answer about a database that is no longer explored", async () => {
+    await exploreServer();
+    const other = { ...server, database: "other" };
+    let answer: (value: unknown) => void = () => undefined;
+    accessAnswer = new Promise((resolve) => (answer = resolve));
+    const reading = store.getState().refreshAccess();
+    store.setState({ connection: other });
+    answer(access);
+    await reading;
+    expect(activeAccess(store.getState())).toBeNull();
+  });
+
+  it("reads the rights again after a GRANT", async () => {
+    await exploreServer();
+    const readsBefore = accessReads;
+    const id = store.getState().addBlock("migration");
+    store.getState().updateSql(id, "GRANT SELECT ON orders TO clerk");
+    await store.getState().runBlock(id);
+    await vi.waitFor(() => expect(accessReads).toBeGreaterThan(readsBefore));
+  });
+
+  it("opens on the connected role by default", async () => {
+    await exploreServer();
+    store.getState().openAccess();
+    expect(store.getState().accessSubject).toEqual({ kind: "role", id: "me" });
+    store.getState().closeAccess();
+  });
+
+  it("sets another account's password without keeping it", async () => {
+    await exploreServer();
+    expect(await store.getState().changeRolePassword(clerk, "s3cret")).toBe(true);
+    expect(passwordChanges).toMatchObject([{ password: "s3cret" }]);
+    expect([...keychain.values()]).not.toContain("s3cret");
+    await store.getState().saveProject();
+    expect(files.get("/p/a.graft")).not.toContain("s3cret");
+  });
+
+  it("updates the keychain when it is the password Graft connects with", async () => {
+    await exploreServer();
+    await store.getState().changeRolePassword(me, "s3cret");
+    expect(keychain.get("own-password")).toBe("s3cret");
+  });
+
+  it("keeps the keychain when the server refuses the password", async () => {
+    await exploreServer();
+    isPasswordRefused = true;
+    expect(await store.getState().changeRolePassword(me, "s3cret")).toBe(false);
+    expect(keychain.has("own-password")).toBe(false);
+    expect(store.getState().toasts).toMatchObject([{ tone: "error" }]);
+  });
+
+  it("asks first on a production server", async () => {
+    await exploreServer();
+    store.setState({
+      savedConnections: [{ id: "c1", name: "Prod", isProduction: true, connection: server, lastUsedAt: "" }],
+    });
+    confirmDialog.mockResolvedValueOnce(false);
+    expect(await store.getState().changeRolePassword(clerk, "s3cret")).toBe(false);
+    expect(passwordChanges).toEqual([]);
   });
 });
 

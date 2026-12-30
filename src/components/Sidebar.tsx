@@ -26,6 +26,7 @@ import {
   Camera,
   ListOrdered,
   RotateCcw,
+  ShieldCheck,
 } from "lucide-react";
 import {
   describeIndexKind,
@@ -46,7 +47,10 @@ import { ContextMenu, type MenuAction } from "./ui/ContextMenu";
 import { TABLE_STATEMENT_LABEL, type TableStatement } from "../domain/tableSql";
 import { rowEstimateLabel } from "../domain/tableHover";
 import { useCanvasNavigation } from "../canvas/useCanvasNavigation";
+import { AccessSection } from "./access/AccessSection";
 import { DatabaseSwitcher } from "./DatabaseSwitcher";
+import { SidebarSection } from "./SidebarSection";
+import { activeAccess } from "../store/slices/accessSlice";
 import { createEnumSql } from "../domain/schemaDump";
 import {
   columnChangeRefusal,
@@ -63,38 +67,12 @@ import { sqlDialectOf } from "../store/projectSnapshot";
 
 const ICON_SIZE = 13;
 
-function SidebarSection({
-  title,
-  count,
-  action,
-  children,
-}: {
-  title: string;
-  count?: number;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  const [isOpen, setOpen] = useState(true);
-  return (
-    <section className={`sidebar-section${isOpen ? " is-open" : ""}`}>
-      <header className="sidebar-section__header">
-        <button className="sidebar-section__toggle" onClick={() => setOpen(!isOpen)}>
-          {isOpen ? <ChevronDown size={ICON_SIZE} /> : <ChevronRight size={ICON_SIZE} />}
-          <span>{title}</span>
-          {count !== undefined && <span className="sidebar-section__count">{count}</span>}
-        </button>
-        {action}
-      </header>
-      {isOpen && <div className="sidebar-section__body">{children}</div>}
-    </section>
-  );
-}
-
 function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpanded: boolean; onToggle: () => void }) {
   const focusedBlockId = useGraftStore((s) => s.focusedBlockId);
   const addSelectBlock = useGraftStore((s) => s.addSelectBlock);
   const foreignKeyColumns = new Set(table.foreign_keys.map((key) => key.column));
   const isView = table.kind === "view";
+  const isAccessManaged = useGraftStore((s) => activeAccess(s) !== null);
   const Icon = table.materialized ? Camera : isView ? Eye : Table2;
 
   const { menuPosition, openMenu, closeMenu } = useRowMenu();
@@ -167,6 +145,15 @@ function TableRow({ table, isExpanded, onToggle }: { table: TableInfo; isExpande
       onClick: () => useGraftStore.getState().setPaletteOpen(true, nameWithinSchema(table)),
     },
     { label: "Draw on the canvas", icon: <SquarePlus size={ICON_SIZE} />, onClick: drawOnCanvas },
+    ...(isAccessManaged
+      ? [
+          {
+            label: "Who can access it…",
+            icon: <ShieldCheck size={ICON_SIZE} />,
+            onClick: () => useGraftStore.getState().openAccess({ kind: "table", id: table.name }),
+          },
+        ]
+      : []),
     { separator: true },
     ...tableChangeActions,
   ];
@@ -622,6 +609,8 @@ export function Sidebar() {
             ))}
           </SidebarSection>
         )}
+
+        <AccessSection filter={normalizedQuery} />
 
         <SidebarSection title="Favorites" count={snippets.length}>
           {snippets.length === 0 && (
