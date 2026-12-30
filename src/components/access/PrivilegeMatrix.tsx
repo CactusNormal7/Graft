@@ -81,7 +81,7 @@ export function PrivilegeMatrix({ index, draft, rowTitle, rows, privileges, onTo
         </tbody>
       </table>
       {rows.length === 0 && <p className="access-panel__empty">Nothing to show.</p>}
-      {hiddenCount > 0 && <p className="access-panel__empty">{hiddenCount} more: filter to find them.</p>}
+      {hiddenCount > 0 && <p className="access-panel__empty">{hiddenCount} more, not shown: filter to find them. A column header only changes the rows shown.</p>}
     </div>
   );
 }
@@ -90,7 +90,7 @@ function columnHint(privilege: string, index: AccessIndex): string {
   if (!isGrantablePrivilege(privilege, index.access.server)) {
     return "Dropping a table can't be granted on PostgreSQL: it comes with owning the table or its schema";
   }
-  const hint = "Give it on every row, or take it back when every row has it";
+  const hint = "Give it on every row shown, or take it back when they all have it";
   const isFiltering = privilege === "UPDATE" || privilege === "DELETE";
   return isFiltering ? `${hint}. Needs select too, to choose rows with a WHERE` : hint;
 }

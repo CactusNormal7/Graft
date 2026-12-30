@@ -8,8 +8,10 @@ import {
   canCurrentRoleGrant,
   directGrants,
   isGrantablePrivilege,
+  passedOnTo,
   privilegeLevel,
   privilegeSources,
+  roleNames,
   type AccessIndex,
   type PrivilegeLevel,
   type PrivilegeSource,
@@ -108,6 +110,10 @@ export function draftWarnings(index: AccessIndex, draft: AccessDraft): string[] 
       `${kept.length} of the rights taken back will still be there another way: hover the cell to see which.`,
     );
   }
+  const losers = changes.flatMap((change) =>
+    change.isGranted ? [] : passedOnTo(index, change.roleId, change.table, change.privilege),
+  );
+  if (losers.length > 0) warnings.push(`Also taken back from those it was passed on to: ${roleNames(index, losers)}.`);
   const isRefused = ({ table, privilege }: PrivilegeChange) => {
     const secured = index.tablesByName.get(table);
     return secured !== undefined && !canCurrentRoleGrant(index, secured, privilege);

@@ -53,6 +53,21 @@ describe("privilegeChangesSql on PostgreSQL", () => {
     ]);
   });
 
+  it("also takes a right back from those it was passed on to", () => {
+    const table_grants = [
+      { role: "bob", table: "orders", privilege: "SELECT", is_grantable: true, grantor: "app" },
+      { role: "analysts", table: "orders", privilege: "SELECT", is_grantable: true, grantor: "bob" },
+      { role: "readers", table: "orders", privilege: "SELECT", is_grantable: false, grantor: "analysts" },
+      { role: "bob", table: "orders", privilege: "DELETE", is_grantable: true, grantor: "app" },
+    ];
+    const revokes = [revoke("bob", "orders", "SELECT"), revoke("bob", "orders", "DELETE")];
+    expect(sqlLines({ ...postgresAccess, table_grants }, revokes)).toEqual([
+      'REVOKE DELETE ON "orders" FROM "bob";',
+      "-- CASCADE: also takes it back from those bob passed it on to (analysts, readers)",
+      'REVOKE SELECT ON "orders" FROM "bob" CASCADE;',
+    ]);
+  });
+
   it("names the role in the title, or counts them", () => {
     const titleOf = (changes: PrivilegeChange[]) => privilegeChangesSql(indexAccess(postgresAccess), changes).title;
     expect(titleOf([grant("bob", "orders", "SELECT")])).toBe("Access of bob");
@@ -73,6 +88,32 @@ describe("privilegeChangesSql on MySQL", () => {
       "REVOKE SELECT ON `rates` FROM 'bob'@'10.%';",
       "REVOKE UPDATE (`eur`, `usd`) ON `rates` FROM 'bob'@'10.%';",
     ]);
+  });
+});
+
+describe("MySQL's grant option", () => {
+  const table_grants = ["SELECT", "INSERT"].map((privilege) => ({
+    role: "bob@%",
+    table: "orders",
+    privilege,
+    is_grantable: true,
+  }));
+  const access = { ...mysqlAccess, table_grants };
+  const optionLine = "REVOKE GRANT OPTION ON `orders` FROM 'bob'@'%';";
+
+  it("goes with the last privilege on the table", () => {
+    expect(sqlLines(access, [revoke("bob@%", "orders", "SELECT"), revoke("bob@%", "orders", "INSERT")])).toContain(optionLine);
+  });
+
+  it("stays while the account keeps or gets another one", () => {
+    expect(sqlLines(access, [revoke("bob@%", "orders", "SELECT")])).not.toContain(optionLine);
+    expect(
+      sqlLines(access, [
+        revoke("bob@%", "orders", "SELECT"),
+        revoke("bob@%", "orders", "INSERT"),
+        grant("bob@%", "orders", "DELETE"),
+      ]),
+    ).not.toContain(optionLine);
   });
 });
 
@@ -100,6 +141,27 @@ describe("creating and dropping roles", () => {
     const statements = dropRoleSql(indexAccess(postgresAccess), owner)!.sql.split("\n").filter((line) => !line.startsWith("--"));
     expect(statements).toEqual(['REASSIGN OWNED BY "old" TO CURRENT_USER;', 'DROP OWNED BY "old";', 'DROP ROLE "old";']);
     expect(dropRoleSql(indexAccess(postgresAccess), role("bare"))!.sql).toBe('DROP ROLE "bare";');
+  });
+
+  it("joins the role first when the connected one is not a superuser", () => {
+    const old = role("old", { holds_grants: true });
+    const access = { ...postgresAccess, current_role: "dba", roles: [...postgresAccess.roles, old] };
+    const statements = dropRoleSql(indexAccess(access), old)!.sql.split("\n").filter((line) => !line.startsWith("--"));
+    expect(statements).toEqual(['GRANT "old" TO CURRENT_USER;', 'DROP OWNED BY "old";', 'DROP ROLE "old";']);
+    const memberships = [{ role: "old", member: "dba", is_automatic: true }];
+    expect(dropRoleSql(indexAccess({ ...access, memberships }), old)!.sql).not.toContain("CURRENT_USER");
+  });
+
+  it("takes back what others than the owner granted, which DROP OWNED leaves", () => {
+    const table_grants = [{ role: "bob", table: "orders", privilege: "SELECT", is_grantable: false, grantor: "dba" }];
+    const { sql } = dropRoleSql(indexAccess({ ...postgresAccess, table_grants }), role("bob", { holds_grants: true }))!;
+    expect(sql).toContain('SET ROLE "dba";\nREVOKE SELECT ON "orders" FROM "bob";\nRESET ROLE;');
+  });
+
+  it("says which other databases still use the role", () => {
+    const { sql } = dropRoleSql(indexAccess(postgresAccess), role("top", { other_databases: ["billing"] }))!;
+    expect(sql).toContain("also used in: billing.");
+    expect(sql.endsWith('DROP ROLE "top";')).toBe(true);
   });
 
   it("refuses to drop PUBLIC, a server's role or the connected one", () => {

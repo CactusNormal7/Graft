@@ -450,6 +450,8 @@ export interface RoleInfo {
   is_system: boolean;
   owns_objects: boolean;
   holds_grants: boolean;
+  /** PostgreSQL: the other databases where it owns or may use something. */
+  other_databases: string[];
 }
 
 export interface RoleMembership {

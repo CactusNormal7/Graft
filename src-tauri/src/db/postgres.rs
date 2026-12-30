@@ -249,6 +249,15 @@ pub(super) fn error_position(error: &sqlx::Error) -> Option<usize> {
     }
 }
 
+/// What PostgreSQL adds to an error's message: the objects still depending on
+/// a role, the key already taken…
+pub(super) fn error_detail(error: &sqlx::Error) -> Option<&str> {
+    error
+        .as_database_error()?
+        .try_downcast_ref::<PgDatabaseError>()?
+        .detail()
+}
+
 #[cfg(test)]
 async fn run(
     server: &ServerConnection,
@@ -292,8 +301,10 @@ pub(super) const USER_SCHEMAS: &str = "n.nspname NOT IN ('pg_catalog', 'informat
 pub(super) const RELATION_KINDS: &str = "c.relkind IN ('r', 'p', 'v', 'm', 'f')";
 
 /// How SQL refers to relation `c` of schema `n`: bare when the `search_path`
-/// finds it, `schema.table` otherwise.
-pub(super) const RELATION_NAME: &str = "CASE WHEN pg_table_is_visible(c.oid) THEN c.relname::text \
+/// finds it, `schema.table` otherwise. A name with a dot always gets its
+/// schema: on its own it would read as `schema.table`.
+pub(super) const RELATION_NAME: &str = "CASE WHEN pg_table_is_visible(c.oid) \
+          AND strpos(c.relname, '.') = 0 THEN c.relname::text \
      ELSE n.nspname || '.' || c.relname END";
 
 /// `pg_trigger.tgtype` bits (see `catalog/pg_trigger.h`).
@@ -513,7 +524,8 @@ async fn read_tables(connection: &mut PgConnection) -> Result<Vec<TableInfo>, sq
     // The target is named like any relation: bare if the search_path finds it.
     let foreign_keys: Vec<(String, String, String, String)> = sqlx::query_as(&format!(
         "SELECT {RELATION_NAME}, a.attname::text, \
-                CASE WHEN pg_table_is_visible(target.oid) THEN target.relname::text \
+                CASE WHEN pg_table_is_visible(target.oid) \
+                          AND strpos(target.relname, '.') = 0 THEN target.relname::text \
                      ELSE target_namespace.nspname || '.' || target.relname END, \
                 target_column.attname::text \
          FROM pg_constraint fk \

@@ -615,13 +615,16 @@ droit sur une table, ou *Roles and privileges…* dans la palette ouvre la fenê
 - **Changer** : cliquez les cases, sur autant de tables que voulu, puis
   **Review SQL**. Un seul bloc s'ouvre avec tous les `GRANT` et `REVOKE` ; rien
   ne change dans la base tant que vous ne l'exécutez pas. Un avertissement
-  signale un droit retiré que le rôle garde par un autre chemin.
+  signale un droit retiré que le rôle garde par un autre chemin, et ceux qui
+  perdent aussi un droit que le rôle leur avait transmis.
 - **Créer un rôle** : *New role…* ouvre un bloc sans mot de passe. Une fois le
   bloc exécuté, choisissez le rôle puis **Set password…** : le mot de passe part
   directement au serveur et n'est écrit ni dans un bloc, ni dans le `.graft`.
   Sur MySQL, le compte reste verrouillé jusque-là.
 - **Supprimer un rôle** : *Drop…* ouvre un bloc. Sur PostgreSQL, il transmet
-  d'abord ce que le rôle possède au compte connecté.
+  d'abord ce que le rôle possède au compte connecté. Si le rôle sert aussi dans
+  d'autres bases du serveur, le bloc les nomme : il faut y défaire ses droits
+  avant, une base à la fois.
 - **Rôles d'un rôle** : *Add to a role…*, ou la croix d'une appartenance.
 
 Un compte non administrateur voit ce que le serveur le laisse lire ; sur MySQL,

@@ -119,7 +119,7 @@ L'explorateur l'ouvre dans un bloc *view* (*Open definition*).
 utilisateur** (hors `pg_catalog`, `information_schema`, `pg_toast*`,
 `pg_temp_*`). `TableInfo.name` est le nom à écrire en SQL : nu si le
 `search_path` trouve la relation (`pg_table_is_visible`), `schema.table`
-sinon ; `TableInfo.schema` donne son schéma. Le SQL généré passe par
+sinon, ou si le nom contient un point (`public.a.b`) ; `TableInfo.schema` donne son schéma. Le SQL généré passe par
 `quoteTableName(name, dialect)` (`sqlFormat.ts`), qui cite chaque partie
 (`"archive"."orders"`) sur PostgreSQL uniquement : SQLite et MySQL ne listent
 que des noms nus, un point y fait partie du nom. Limite assumée : un schéma
@@ -211,10 +211,17 @@ qui en découle (`domain/access.ts`, `privilegeSources`) pour pouvoir dire
   se lit sans se changer. Un `GRANT` ajoute, s'ils manquent, `USAGE` sur le
   schéma et sur la séquence d'une colonne `serial` ; un `REVOKE` ne les retire
   pas, d'autres tables pouvant s'en servir. Un droit accordé par un autre rôle
-  est retiré en son nom (`SET ROLE … ; REVOKE … ; RESET ROLE`).
+  est retiré en son nom (`SET ROLE … ; REVOKE … ; RESET ROLE`). Un droit que
+  le rôle a transmis (`WITH GRANT OPTION`) est retiré avec `CASCADE`, en
+  nommant ceux qui le perdent aussi. *Drop* : `REASSIGN OWNED`, `DROP OWNED`,
+  `DROP ROLE` ; un compte non superuser devient d'abord membre du rôle, les
+  droits accordés par un tiers sont retirés un à un (`DROP OWNED` les laisse),
+  et un commentaire nomme les autres bases où le rôle sert encore
+  (`pg_shdepend`), ce que le bloc ne peut pas y défaire.
 - **MySQL / MariaDB** (`mysql_access.rs`) : tables de la base `mysql` et non
   `information_schema`, où MariaDB mélange les droits d'un rôle et ceux qu'il
-  hérite. Un compte est `nom@hôte`. Un compte qui ne peut pas les lire
+  hérite. Un compte est `nom@hôte`. Retirer le dernier droit d'un compte sur
+  une table retire aussi `GRANT OPTION`, que MySQL garderait. Un compte qui ne peut pas les lire
   passe par `SHOW GRANTS` : il voit ses droits et ceux de ses rôles, avec une
   note qui le dit.
 
@@ -949,7 +956,7 @@ positions (`findTableReferences` : tables de `FROM`, `JOIN`, `INSERT INTO`,
 
 | Commande | Signature | Rôle |
 |----------|-----------|------|
-| `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>, is_transaction: Option<bool>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; `is_transaction` : tout ou rien (voir « Script-transaction ») ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères) |
+| `execute_sql` | `(connection: ConnectionConfig, sql: String, max_rows: Option<usize>, is_transaction: Option<bool>) -> Result<QueryResult, SqlError>` | exécute le SQL d'un bloc (script accepté) sur SQLite, PostgreSQL ou MySQL ; `is_transaction` : tout ou rien (voir « Script-transaction ») ; **plafonne** les lignes renvoyées (défaut 5000) ; une erreur vaut `{ message, position? }` (position PostgreSQL, 0-based, en caractères ; `message` reprend le `DETAIL` de PostgreSQL) |
 | `execute_parameterized_sql` | `(connection: ConnectionConfig, statement: { fragments: Vec<String>, values: Vec<Option<String>> }, max_rows: Option<usize>) -> Result<QueryResult, SqlError>` | exécute **une** instruction aux paramètres `:nom` découpée par le front (`fragments.len() == values.len() + 1`, au moins une valeur) ; les valeurs sont liées, jamais insérées dans le SQL (voir Sécurité) |
 | `apply_row_changes` | `(connection: ConnectionConfig, statements: Vec<String>) -> Result<QueryResult, SqlError>` | applique les changements d'un bloc de relecture : `BEGIN`, une instruction par ligne, `COMMIT` ; chacune touche exactement une ligne, ou tout est annulé (voir « Changements de lignes »). Mises bout à bout, les instructions sont le SQL du bloc : `position` s'y rapporte |
 | `introspect_schema` | `(connection: ConnectionConfig) -> Result<DatabaseSchema, String>` | `{ tables, routines, enums, sequences }` : tables/vues avec colonnes (type, notnull, pk, `generated`, `computed`), **clés étrangères**, **index** (colonnes ou expression, unique, primaire) et **triggers** (moment, événements, `CREATE TRIGGER`) ; **routines** PostgreSQL / MySQL (fonctions et procédures, arguments, `CREATE`) ; **enums** PostgreSQL (`pg_enum`, valeurs dans l'ordre `enumsortorder`, absent si aucun ; ceux d'extensions exclus) ; **sequences** PostgreSQL (`pg_sequence` : type, pas, colonne propriétaire via `pg_depend` pour `serial` / `identity`, absent si aucune ; celles d'extensions exclues). Une vue matérialisée est une `view` avec `materialized: true`. PostgreSQL : tous les schémas utilisateur, `schema` renseigné, fonctions d'extensions et agrégats exclus ; MySQL : `DATABASE()` |

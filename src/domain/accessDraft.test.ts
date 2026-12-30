@@ -60,6 +60,16 @@ describe("draftWarnings", () => {
     expect(draftWarnings(both, draft)).toHaveLength(1);
   });
 
+  it("names those who lose a right with the role that passed it on", () => {
+    const table_grants = [
+      { role: "bob", table: "orders", privilege: "SELECT", is_grantable: true, grantor: "app" },
+      { role: "analysts", table: "orders", privilege: "SELECT", is_grantable: false, grantor: "bob" },
+    ];
+    const access = indexAccess({ ...postgresAccess, memberships: [], table_grants });
+    const draft = toggleCell(access, EMPTY_DRAFT, cell("bob", "orders", "SELECT"));
+    expect(draftWarnings(access, draft)).toEqual([expect.stringContaining("passed on to: analysts.")]);
+  });
+
   it("tells when the connected account may not grant", () => {
     const asBob = indexAccess({ ...postgresAccess, current_role: "bob" });
     const draft = toggleCell(asBob, EMPTY_DRAFT, cell("readers", "rates", "DELETE"));

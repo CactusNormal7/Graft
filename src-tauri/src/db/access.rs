@@ -35,6 +35,9 @@ pub struct RoleInfo {
     /// Holds rights on something in this database (PostgreSQL): they must be
     /// taken back before the role is dropped.
     pub holds_grants: bool,
+    /// The other databases where it owns or may use something (PostgreSQL):
+    /// it can't be dropped before that is undone there.
+    pub other_databases: Vec<String>,
 }
 
 #[derive(Serialize, Debug, Default, PartialEq, Clone, Copy)]
@@ -228,6 +231,7 @@ mod tests {
         let script = format!(
             "{cleanup} \
              CREATE SCHEMA graft_access; CREATE TABLE graft_access.t (id serial, a int, b int); \
+             CREATE TABLE graft_access.\"dotted.name\" (id int); \
              CREATE ROLE \"graft Reader's\"; CREATE ROLE graft_access_user LOGIN; \
              GRANT USAGE ON SCHEMA graft_access TO \"graft Reader's\"; \
              GRANT SELECT ON graft_access.t TO \"graft Reader's\"; \
@@ -246,6 +250,7 @@ mod tests {
         assert_eq!(access.current_role, server.user);
         assert!(role("graft_access_user").can_login && !role("graft Reader's").can_login);
         assert!(role("graft_access_user").holds_grants && !role("graft_access_user").owns_objects);
+        assert!(role("graft_access_user").other_databases.is_empty());
         assert!(role("pg_read_all_data").is_system);
         assert_eq!(
             is_automatic_member(&access, "graft_access_user", "graft Reader's"),
@@ -332,7 +337,7 @@ mod tests {
             "GRANT SELECT ON graft_access TO graft_reader",
             "GRANT graft_reader TO graft_nested",
             "GRANT graft_nested TO 'graft it''s'@'%'",
-            "GRANT UPDATE (a) ON graft_access TO 'graft it''s'@'%'",
+            "GRANT UPDATE (a) ON graft_access TO 'graft it''s'@'%' WITH GRANT OPTION",
         ];
         for statement in cleanup.iter().chain(&script) {
             mysql::run_on(&mut setup, statement, MAX_ROWS)
@@ -361,6 +366,12 @@ mod tests {
             "graft_access",
             "SELECT"
         ));
+        let on_column = access
+            .table_grants
+            .iter()
+            .find(|grant| grant.role == user && grant.privilege == "UPDATE")
+            .unwrap();
+        assert!(on_column.columns.is_some() && on_column.is_grantable);
         // What a role inherits is not its own grant.
         assert!(!has_grant(
             &access,

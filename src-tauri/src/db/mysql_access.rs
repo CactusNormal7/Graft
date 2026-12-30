@@ -6,7 +6,7 @@
 //! it inherits. An account that may not read them gets its own grants, from
 //! `SHOW GRANTS`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sqlx::mysql::{MySqlConnection, MySqlRow};
 use sqlx::{Column, Connection, Executor, Row};
@@ -227,6 +227,7 @@ async fn read_mariadb_accounts(
             is_system: SYSTEM_ACCOUNTS.contains(&name.as_str()),
             owns_objects: false,
             holds_grants: false,
+            other_databases: Vec::new(),
             id,
             name,
             host: Some(host),
@@ -316,6 +317,7 @@ async fn read_mysql_accounts(
             is_system: SYSTEM_ACCOUNTS.contains(&name.as_str()),
             owns_objects: false,
             holds_grants: false,
+            other_databases: Vec::new(),
             id,
             name,
             host: Some(host),
@@ -431,9 +433,17 @@ async fn read_grants(
         .fetch_all("SELECT * FROM mysql.columns_priv WHERE Db = DATABASE()")
         .await?;
     let mut table_grants: Vec<TableGrant> = Vec::new();
+    // Recorded once per account and table, for its column grants too.
+    let mut grantable_tables: HashSet<(String, String)> = HashSet::new();
     for row in &table_rows {
         let granted = text(row, "Table_priv").to_uppercase();
         let is_grantable = granted.split(',').any(|name| name == "GRANT");
+        if is_grantable {
+            grantable_tables.insert((
+                account_id(&text(row, "User"), &text(row, "Host")),
+                text(row, "Table_name"),
+            ));
+        }
         for privilege in granted
             .split(',')
             .filter(|name| TABLE_PRIVILEGES.contains(name))
@@ -450,6 +460,10 @@ async fn read_grants(
     }
     for row in &column_rows {
         let column = text(row, "Column_name");
+        let is_grantable = grantable_tables.contains(&(
+            account_id(&text(row, "User"), &text(row, "Host")),
+            text(row, "Table_name"),
+        ));
         for privilege in text(row, "Column_priv")
             .to_uppercase()
             .split(',')
@@ -461,6 +475,7 @@ async fn read_grants(
                 text(row, "Table_name"),
                 privilege,
                 vec![column.clone()],
+                is_grantable,
             );
         }
     }
@@ -474,6 +489,7 @@ fn add_column_grant(
     table: String,
     privilege: &str,
     columns: Vec<String>,
+    is_grantable: bool,
 ) {
     let existing = grants.iter_mut().find(|grant| {
         grant.columns.is_some()
@@ -488,7 +504,7 @@ fn add_column_grant(
             table,
             privilege: privilege.into(),
             columns: Some(columns),
-            is_grantable: false,
+            is_grantable,
             grantor: None,
         }),
     }
@@ -601,6 +617,7 @@ fn own_role_info(id: &str, kind: RoleKind) -> RoleInfo {
         is_system: false,
         owns_objects: false,
         holds_grants: false,
+        other_databases: Vec::new(),
     }
 }
 
@@ -655,6 +672,7 @@ fn add_parsed_grants(
                             table.clone(),
                             privilege,
                             columns.clone(),
+                            grant.is_grantable,
                         );
                     }
                     continue;

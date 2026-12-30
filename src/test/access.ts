@@ -11,6 +11,7 @@ export function role(id: string, fields: Partial<RoleInfo> = {}): RoleInfo {
     is_system: false,
     owns_objects: false,
     holds_grants: false,
+    other_databases: [],
     ...fields,
   };
 }

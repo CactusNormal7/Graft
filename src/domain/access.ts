@@ -36,6 +36,8 @@ export interface PrivilegeSource {
   isAutomatic: boolean;
   /** The only columns it covers; absent for the whole table. */
   columns?: string[];
+  /** The role holding the grant may give it to others. */
+  isGrantable?: boolean;
 }
 
 /** What a role has of one privilege on one table, most complete first:
@@ -126,6 +128,21 @@ export function directGrants(index: AccessIndex, roleId: string, table: string, 
   return index.tableGrants.get(grantKey(roleId, table, privilege)) ?? [];
 }
 
+/** The roles that hold this privilege because `roleId` passed it on, and those
+ *  they passed it to: PostgreSQL takes it back from all of them at once. */
+export function passedOnTo(index: AccessIndex, roleId: string, table: string, privilege: string): string[] {
+  // An owner can always grant: nothing depends on the rights it gave itself.
+  const owner = index.tablesByName.get(table)?.owner;
+  if (owner === undefined || owner === roleId) return [];
+  const grants = index.access.table_grants.filter((grant) => grant.table === table && grant.privilege === privilege);
+  const reached = new Set([roleId]);
+  for (const grantor of reached) {
+    for (const grant of grants) if (grant.grantor === grantor) reached.add(grant.role);
+  }
+  reached.delete(roleId);
+  return [...reached];
+}
+
 /** Everything that gives `roleId` this privilege on this table. */
 export function privilegeSources(
   index: AccessIndex,
@@ -140,7 +157,13 @@ export function privilegeSources(
   for (const { id, via, isAutomatic } of index.reachedRoles.get(roleId) ?? []) {
     for (const grant of directGrants(index, id, tableName, privilege)) {
       const isOwn = id === table?.owner && !grant.columns;
-      sources.push({ kind: isOwn ? "owner" : "grant", via, isAutomatic, ...(grant.columns ? { columns: grant.columns } : {}) });
+      sources.push({
+        kind: isOwn ? "owner" : "grant",
+        via,
+        isAutomatic,
+        ...(grant.columns ? { columns: grant.columns } : {}),
+        ...(grant.is_grantable && !isOwn ? { isGrantable: true } : {}),
+      });
     }
     for (const grant of index.wideGrants.get(grantKey(id, privilege)) ?? []) {
       sources.push({ kind: grant.level, via, isAutomatic });
@@ -201,6 +224,15 @@ export function roleLabel(role: RoleInfo): string {
   return role.host ? `${role.name}@${role.host}` : role.name;
 }
 
+/** These roles' names, each once: `ann, bob`. */
+export function roleNames(index: AccessIndex, roleIds: string[]): string {
+  const labels = [...new Set(roleIds)].map((id) => {
+    const role = index.rolesById.get(id);
+    return role ? roleLabel(role) : id;
+  });
+  return labels.join(", ");
+}
+
 const SOURCE_TEXT: Record<PrivilegeSource["kind"], string> = {
   grant: "granted on this table",
   database: "granted on the whole database",
@@ -222,7 +254,8 @@ export function describeSource(index: AccessIndex, source: PrivilegeSource): str
     ? `granted on ${source.columns.length === 1 ? "column" : "columns"} ${source.columns.join(", ")}`
     : SOURCE_TEXT[source.kind];
   const path = labels.length > 0 ? `through ${labels.join(" → ")}: ` : "";
-  return `${path}${reason}${source.isAutomatic ? "" : " (only after SET ROLE)"}`;
+  const grantOption = source.isGrantable ? ", and may grant it to others" : "";
+  return `${path}${reason}${grantOption}${source.isAutomatic ? "" : " (only after SET ROLE)"}`;
 }
 
 /** Roles worth listing: those the server made for itself are left out. */

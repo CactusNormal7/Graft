@@ -3,6 +3,7 @@ import { RefreshCw, ShieldCheck, UserRound, UsersRound } from "lucide-react";
 import { isListedRole, roleLabel } from "../../domain/access";
 import { activeAccess, activeAccessError } from "../../store/slices/accessSlice";
 import { useGraftStore } from "../../store/useGraftStore";
+import type { RoleInfo } from "../../types";
 import { SidebarSection } from "../SidebarSection";
 
 /** The explorer's list of roles; absent on SQLite, which has none. */
@@ -56,11 +57,19 @@ export function AccessSection({ filter }: { filter: string }) {
             <Icon size={12} className="sidebar-item__icon schema-routine__icon" />
             <span className="sidebar-item__name">{roleLabel(role)}</span>
             <span className="schema-table__count">
-              {role.id === access?.current_role ? "you" : role.is_admin ? "admin" : role.kind}
+              {describeRole(role, role.id === access?.current_role)}
             </span>
           </button>
         );
       })}
     </SidebarSection>
   );
+}
+
+/** `admin · you`, `user`, `user · no login`. */
+function describeRole(role: RoleInfo, isConnected: boolean): string {
+  if (role.kind === "everyone") return "everyone";
+  const kind = role.is_admin ? "admin" : role.kind;
+  if (isConnected) return `${kind} · you`;
+  return role.kind === "user" && !role.can_login ? `${kind} · no login` : kind;
 }

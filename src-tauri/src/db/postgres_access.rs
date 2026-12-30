@@ -46,8 +46,9 @@ async fn read_on(connection: &mut PgConnection) -> Result<DatabaseAccess, sqlx::
     })
 }
 
-/// Name, may log in, may log in here, superuser, predefined, owner, grantee.
-type RoleRow = (String, bool, bool, bool, bool, bool, bool);
+/// Name, may log in, may log in here, superuser, predefined, owner, grantee,
+/// other databases it is used in.
+type RoleRow = (String, bool, bool, bool, bool, bool, bool, Vec<String>);
 
 /// Whether something in this database depends on role `r`: as its owner
 /// (`o`), or because it is in its access list (`a`).
@@ -64,7 +65,11 @@ async fn read_roles(connection: &mut PgConnection) -> Result<Vec<RoleInfo>, sqlx
         "SELECT r.rolname::text, r.rolcanlogin, \
                 r.rolcanlogin AND has_database_privilege(r.oid, current_database(), 'CONNECT'), \
                 r.rolsuper, r.rolname LIKE 'pg\\_%', \
-                {owns}, {holds} \
+                {owns}, {holds}, \
+                ARRAY(SELECT DISTINCT other.datname::text \
+                      FROM pg_shdepend d JOIN pg_database other ON other.oid = d.dbid \
+                      WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = r.oid \
+                        AND other.datname <> current_database() ORDER BY 1) \
          FROM pg_roles r ORDER BY r.rolname",
         owns = has_dependency('o'),
         holds = has_dependency('a'),
@@ -81,9 +86,19 @@ async fn read_roles(connection: &mut PgConnection) -> Result<Vec<RoleInfo>, sqlx
         is_system: false,
         owns_objects: false,
         holds_grants: false,
+        other_databases: Vec::new(),
     };
     let roles = rows.into_iter().map(
-        |(name, is_user, can_login, is_admin, is_system, owns_objects, holds_grants)| RoleInfo {
+        |(
+            name,
+            is_user,
+            can_login,
+            is_admin,
+            is_system,
+            owns_objects,
+            holds_grants,
+            other_databases,
+        )| RoleInfo {
             id: name.clone(),
             name,
             host: None,
@@ -97,6 +112,7 @@ async fn read_roles(connection: &mut PgConnection) -> Result<Vec<RoleInfo>, sqlx
             is_system,
             owns_objects,
             holds_grants,
+            other_databases,
         },
     );
     Ok(std::iter::once(everyone).chain(roles).collect())

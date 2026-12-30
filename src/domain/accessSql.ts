@@ -7,7 +7,15 @@
  * Pure module: no React, no store, no Tauri.
  */
 import type { AccessServer, RoleInfo, SecuredTable, TableGrant } from "../types";
-import { closedSchema, closedSequences, directGrants, roleLabel, type AccessIndex } from "./access";
+import {
+  closedSchema,
+  closedSequences,
+  directGrants,
+  passedOnTo,
+  roleLabel,
+  roleNames,
+  type AccessIndex,
+} from "./access";
 import type { DbEngine } from "./connections";
 import { quoteIdent, quoteTableName, sqlLiteral } from "./sqlFormat";
 import type { SchemaChange } from "./schemaChangeSql";
@@ -55,7 +63,7 @@ export function privilegeChangesSql(index: AccessIndex, changes: PrivilegeChange
     return [
       ...(server === "postgres" ? prerequisiteGrants(index, role, granted) : []),
       ...grantStatements(role, granted, server),
-      ...revokeStatements(index, role, revoked),
+      ...revokeStatements(index, role, revoked, granted),
     ];
   });
   const [firstRole] = roleIds.map((roleId) => index.rolesById.get(roleId));
@@ -119,40 +127,73 @@ function grantStatements(role: RoleInfo, granted: PrivilegeChange[], server: Acc
   );
 }
 
-function revokeStatements(index: AccessIndex, role: RoleInfo, revoked: PrivilegeChange[]): string[] {
+function revokeStatements(
+  index: AccessIndex,
+  role: RoleInfo,
+  revoked: PrivilegeChange[],
+  granted: PrivilegeChange[],
+): string[] {
+  return index.access.server === "postgres"
+    ? postgresRevokes(index, role, revoked)
+    : [...mysqlRevokes(index, role, revoked), ...grantOptionRevokes(index, role, revoked, granted)];
+}
+
+function mysqlRevokes(index: AccessIndex, role: RoleInfo, revoked: PrivilegeChange[]): string[] {
   const { server } = index.access;
   const from = `FROM ${roleSql(role, server)};`;
   const grantsOf = (change: PrivilegeChange) => directGrants(index, role.id, change.table, change.privilege);
+  // Taking a privilege back on the table leaves the one on its columns.
+  const onColumns = revoked.flatMap((change) =>
+    grantsOf(change).flatMap((grant) =>
+      grant.columns
+        ? `REVOKE ${change.privilege} (${grant.columns.map((column) => quoteIdent(column, "mysql")).join(", ")}) ON ${quoteTableName(change.table, "mysql")} ${from}`
+        : [],
+    ),
+  );
+  const onTables = revoked.filter((change) => grantsOf(change).some((grant) => !grant.columns));
+  return [
+    ...groupByPrivileges(onTables).flatMap(({ privileges, tables }) =>
+      targetLists(tables, server).map((target) => `REVOKE ${privileges.join(", ")} ON ${target} ${from}`),
+    ),
+    ...onColumns,
+  ];
+}
 
-  if (server !== "postgres") {
-    // Taking a privilege back on the table leaves the one on its columns.
-    const onColumns = revoked.flatMap((change) =>
-      grantsOf(change).flatMap((grant) =>
-        grant.columns
-          ? `REVOKE ${change.privilege} (${grant.columns.map((column) => quoteIdent(column, "mysql")).join(", ")}) ON ${quoteTableName(change.table, "mysql")} ${from}`
-          : [],
-      ),
+/** MySQL keeps the right to pass privileges on after the last one is gone:
+ *  whatever is granted later could be passed on too. */
+function grantOptionRevokes(
+  index: AccessIndex,
+  role: RoleInfo,
+  revoked: PrivilegeChange[],
+  granted: PrivilegeChange[],
+): string[] {
+  const { server, table_grants } = index.access;
+  const losesEverything = (table: string) => {
+    const held = table_grants.filter((grant) => grant.role === role.id && grant.table === table);
+    const isRevoked = (privilege: string) =>
+      revoked.some((change) => change.table === table && change.privilege === privilege);
+    return (
+      held.some((grant) => grant.is_grantable) &&
+      held.every((grant) => isRevoked(grant.privilege)) &&
+      !granted.some((change) => change.table === table)
     );
-    const onTables = revoked.filter((change) => grantsOf(change).some((grant) => !grant.columns));
-    return [
-      ...groupByPrivileges(onTables).flatMap(({ privileges, tables }) =>
-        targetLists(tables, server).map((target) => `REVOKE ${privileges.join(", ")} ON ${target} ${from}`),
-      ),
-      ...onColumns,
-    ];
-  }
+  };
+  return [...new Set(revoked.map((change) => change.table))]
+    .filter(losesEverything)
+    .map((table) => `REVOKE GRANT OPTION ON ${quoteTableName(table, "mysql")} FROM ${roleSql(role, server)};`);
+}
 
-  // PostgreSQL only takes back what the acting role granted; for an owner or
-  // a superuser, what the owner granted.
+/** PostgreSQL only takes back what the acting role granted; for an owner or a
+ *  superuser, what the owner granted. */
+function postgresRevokes(index: AccessIndex, role: RoleInfo, revoked: PrivilegeChange[]): string[] {
   const byGrantor = new Map<string | null, PrivilegeChange[]>();
   for (const change of revoked) {
-    const grantors = new Set(grantsOf(change).map((grant) => otherGrantor(index, grant)));
+    const grants = directGrants(index, role.id, change.table, change.privilege);
+    const grantors = new Set(grants.map((grant) => otherGrantor(index, grant)));
     for (const grantor of grantors) byGrantor.set(grantor, [...(byGrantor.get(grantor) ?? []), change]);
   }
   return [...byGrantor].flatMap(([grantor, changes]) => {
-    const statements = groupByPrivileges(changes).map(
-      ({ privileges, tables }) => `REVOKE ${privileges.join(", ")} ON ${targetLists(tables, server)[0]} ${from}`,
-    );
+    const statements = revokesFromHolders(index, role, changes);
     if (grantor === null) return statements;
     return [
       `-- granted by ${commentText(grantor)}, who alone can take it back`,
@@ -161,6 +202,26 @@ function revokeStatements(index: AccessIndex, role: RoleInfo, revoked: Privilege
       "RESET ROLE;",
     ];
   });
+}
+
+/** `REVOKE`s from `role`, and with `CASCADE` from those it passed the right on
+ *  to: PostgreSQL refuses to leave them with it. */
+function revokesFromHolders(index: AccessIndex, role: RoleInfo, changes: PrivilegeChange[]): string[] {
+  const holdersOf = (change: PrivilegeChange) => passedOnTo(index, role.id, change.table, change.privilege);
+  const passedOn = changes.filter((change) => holdersOf(change).length > 0);
+  const kept = changes.filter((change) => !passedOn.includes(change));
+  const revokes = (group: PrivilegeChange[], ending: string) =>
+    groupByPrivileges(group).map(
+      ({ privileges, tables }) =>
+        `REVOKE ${privileges.join(", ")} ON ${targetLists(tables, "postgres")[0]} FROM ${roleSql(role, "postgres")}${ending};`,
+    );
+  if (passedOn.length === 0) return revokes(kept, "");
+  const holders = commentText(roleNames(index, passedOn.flatMap(holdersOf)));
+  return [
+    ...revokes(kept, ""),
+    `-- CASCADE: also takes it back from those ${commentText(roleLabel(role))} passed it on to (${holders})`,
+    ...revokes(passedOn, " CASCADE"),
+  ];
 }
 
 /** Who to act as to take a grant back, or null when the connected role will do. */
@@ -210,16 +271,55 @@ export function dropRoleSql(index: AccessIndex, role: RoleInfo): SchemaChange | 
   const title = `Drop ${roleLabel(role)}`;
   if (server !== "postgres") return { title, sql: `DROP ${role.kind === "role" ? "ROLE" : "USER"} ${name};` };
   const statements = [
-    ...(role.owns_objects
-      ? ["-- What it owns in this database becomes yours.", `REASSIGN OWNED BY ${name} TO CURRENT_USER;`]
-      : []),
-    // After the line above, only its rights are left to drop.
-    ...(role.owns_objects || role.holds_grants
-      ? ["-- Takes back the rights it has in this database.", `DROP OWNED BY ${name};`]
-      : []),
+    ...otherDatabasesNote(role),
+    ...(role.owns_objects || role.holds_grants ? emptyRoleStatements(index, role) : []),
     `DROP ROLE ${name};`,
   ];
   return { title, sql: statements.join("\n") };
+}
+
+/** `DROP OWNED` only reaches the database it runs in. */
+function otherDatabasesNote(role: RoleInfo): string[] {
+  if (role.other_databases.length === 0) return [];
+  const name = commentText(quoteIdent(role.name, "postgres"));
+  return [
+    `-- This role is also used in: ${commentText(role.other_databases.join(", "))}.`,
+    "-- DROP ROLE fails until these two lines have been run there, connected to each one:",
+    `--   REASSIGN OWNED BY ${name} TO CURRENT_USER;`,
+    `--   DROP OWNED BY ${name};`,
+  ];
+}
+
+/** Leave a PostgreSQL role with nothing in this database. */
+function emptyRoleStatements(index: AccessIndex, role: RoleInfo): string[] {
+  const { access } = index;
+  const name = roleSql(role, "postgres");
+  const isAdmin = index.rolesById.get(access.current_role)?.is_admin;
+  const actsAsRole = (index.reachedRoles.get(access.current_role) ?? []).some(
+    ({ id, isAutomatic }) => id === role.id && isAutomatic,
+  );
+  // `DROP OWNED` leaves the grants that neither the owner nor the connected role made.
+  const madeByOthers = access.table_grants
+    .filter((grant) => grant.role === role.id && otherGrantor(index, grant) !== null)
+    .map(({ table, privilege }) => ({ roleId: role.id, table, privilege, isGranted: false }));
+  const passedOn = access.table_grants
+    .filter((grant) => grant.role === role.id)
+    .flatMap((grant) => passedOnTo(index, role.id, grant.table, grant.privilege));
+  return [
+    ...(isAdmin || actsAsRole
+      ? []
+      : ["-- Only a member of the role may hand over what it has.", `GRANT ${name} TO CURRENT_USER;`]),
+    ...postgresRevokes(index, role, madeByOthers),
+    ...(role.owns_objects
+      ? ["-- What it owns in this database becomes yours.", `REASSIGN OWNED BY ${name} TO CURRENT_USER;`]
+      : []),
+    // Once its objects are handed over, only its rights are left to drop.
+    "-- Takes back the rights it has in this database.",
+    ...(passedOn.length > 0
+      ? [`-- Also takes them back from those it passed them on to (${commentText(roleNames(index, passedOn))}).`]
+      : []),
+    `DROP OWNED BY ${name};`,
+  ];
 }
 
 /** Make `member` a member of `role`, or no longer one. */
