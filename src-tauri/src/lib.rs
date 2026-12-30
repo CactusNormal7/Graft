@@ -83,6 +83,8 @@ pub fn run() {
             db::apply_row_changes,
             db::execute_parameterized_sql,
             db::introspect_schema,
+            db::access::read_access,
+            db::access::set_role_password,
             db::test_connection,
             db::reset_session,
             db::transaction_state,

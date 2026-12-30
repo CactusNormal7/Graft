@@ -285,15 +285,15 @@ pub async fn server_version(
 
 /// Schemas the user owns: system schemas and the temporary schemas of other
 /// sessions are left out.
-const USER_SCHEMAS: &str = "n.nspname NOT IN ('pg_catalog', 'information_schema') \
+pub(super) const USER_SCHEMAS: &str = "n.nspname NOT IN ('pg_catalog', 'information_schema') \
      AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp\\_%'";
 
 /// Tables, views and foreign tables.
-const RELATION_KINDS: &str = "c.relkind IN ('r', 'p', 'v', 'm', 'f')";
+pub(super) const RELATION_KINDS: &str = "c.relkind IN ('r', 'p', 'v', 'm', 'f')";
 
 /// How SQL refers to relation `c` of schema `n`: bare when the `search_path`
 /// finds it, `schema.table` otherwise.
-const RELATION_NAME: &str = "CASE WHEN pg_table_is_visible(c.oid) THEN c.relname::text \
+pub(super) const RELATION_NAME: &str = "CASE WHEN pg_table_is_visible(c.oid) THEN c.relname::text \
      ELSE n.nspname || '.' || c.relname END";
 
 /// `pg_trigger.tgtype` bits (see `catalog/pg_trigger.h`).

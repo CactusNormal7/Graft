@@ -1651,15 +1651,19 @@ dependencies = [
 name = "graft"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "dirs 5.0.1",
  "futures-util",
  "getrandom 0.2.17",
+ "hmac 0.12.1",
  "keyring",
  "libsqlite3-sys",
  "rmcp",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx",
+ "stringprep",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
