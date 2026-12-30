@@ -42,6 +42,11 @@ function useTableEntries(): string[] {
   );
 }
 
+function tableOfEntry(entry: string): { id: string; databaseId: string; table: string } {
+  const [id, databaseId, table] = splitEntry(entry);
+  return { id, databaseId, table };
+}
+
 export function useDependencyLinks(storedLinks: LinkEdge[], isEnabled: boolean): LinkEdge[] {
   const blockSqlEntries = useBlockSqlEntries();
   const tableEntries = useTableEntries();
@@ -49,7 +54,7 @@ export function useDependencyLinks(storedLinks: LinkEdge[], isEnabled: boolean):
   const derived = useMemo(() => {
     if (!isEnabled) return [];
     const blocks = blockSqlEntries.map(splitEntry).map(([id, databaseId, sql]) => ({ id, databaseId, sql }));
-    const tables = tableEntries.map(splitEntry).map(([id, databaseId, table]) => ({ id, databaseId, table }));
+    const tables = tableEntries.map(tableOfEntry);
     return deriveDependencyLinks(blocks, tables);
   }, [blockSqlEntries, tableEntries, isEnabled]);
 
@@ -77,7 +82,7 @@ export function useForeignKeyLinks(): LinkEdge[] {
   const dbSchema = useGraftStore((state) => state.dbSchema);
 
   return useMemo(() => {
-    const tables = tableEntries.map(splitEntry).map(([id, table]) => ({ id, table }));
+    const tables = tableEntries.map(tableOfEntry);
     return deriveForeignKeyLinks(tables, dbSchema).map((link) => ({
       id: makeLinkId("reference", link.source, link.target),
       type: "link" as const,
